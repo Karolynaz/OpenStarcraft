@@ -57,10 +57,7 @@ void load_stage(unsigned scenario,const char* stage,const char* detail="") {
         static_cast<unsigned long>(linearSpaceFree()),detail);
     std::fclose(f);
 }
-const char* scenario_name(unsigned s) {
-    static const char* names[] = {"Empty map", "Two marines", "Manual base", "AI vs AI", "Player vs AI", "Gas AI vs AI", "All Terran battle", "Terran laboratory", "All Protoss battle", "Protoss laboratory", "All Zerg battle", "Zerg laboratory", "Protoss AI vs AI", "Protoss player vs AI", "Zerg AI vs AI", "Zerg player vs AI", "Terran 1: Wasteland", "Zerg 1: Among the Ruins", "Protoss 1: First Strike", "BW Protoss 1: Escape from Aiur", "BW Terran 1: First Strike", "BW Zerg 1: Vile Disruption"};
-    return s<sizeof(names)/sizeof(names[0])?names[s]:"Unknown scenario";
-}
+
 }
 
 int main() {
@@ -285,12 +282,12 @@ int main() {
         bool audio_paused_last=true;
         u64 last_log_flush_us=0;
         const char* action = "Loading player vs AI...";
-        C2D_Text diagnostics{}, commands{}, message{}, option_hint{};
+        C2D_Text message{};
         C2D_Text menu_rows[9]{},resource_values[3]{};
         // 40 controlled units per side plus the map's neutral resources.
         constexpr unsigned unit_view_capacity=512;
         // Reused frame scratch stays off the 256 KiB stack during map and save loading.
-        static port3ds::UnitView units[unit_view_capacity];
+        static port3ds::UnitMarker units[unit_view_capacity];
         static port3ds::UnitView selected_units[port3ds::Engine::unit_capacity];
         static port3ds::SpriteView images[2048];
         unsigned missing_images = 0;
@@ -396,7 +393,7 @@ int main() {
                 mission_camera_serial=0;
                 if (engine.ready()) {
                     controls.map_size(state.width, state.height);
-                    const auto count = engine.visible_units(units, unit_view_capacity);
+                    const auto count = engine.visible_markers(units, unit_view_capacity);
                     for (std::size_t i = 0; i != count; ++i) if (units[i].owner == 0) {
                         controls.focus(units[i].x, units[i].y);
                         break;
@@ -431,18 +428,20 @@ int main() {
                 if(pages>1){auto& next=option_rows[8];next={};next.code=0xffff0004;next.enabled=true;next.icon=229;std::snprintf(next.label,sizeof next.label,"Next page");option_count=9;}
             };
             auto open_options=[&](port3ds::OptionPage page){option_page=page;catalogue_page=0;refresh_catalogue();choice=0;menu=option_count?Menu::catalogue:Menu::none;};
-            auto production_grid=[&](){const auto s=engine.snapshot();return (s.selected_building || s.selected_larva) && s.selected==1 && engine.selection_info().own;};
             auto refresh_world=[&](){
-                for(auto& row:option_rows)row={};option_count=9;const auto selected=engine.snapshot();engine.movement_options(option_rows);
-                if(!selected.selected){option_count=0;return;}
-                if(!engine.selection_info().own){option_count=0;return;}
-                if(production_grid()){
+                const auto selected=engine.selection_summary();
+                for(auto& row:option_rows)row={};
+                option_count=0;
+                if(!selected.own)return;
+                option_count=9;
+                if(selected.production){
                     port3ds::MenuOption all[64],extra[32];unsigned total=engine.options(port3ds::OptionPage::primary,all,64),n=engine.options(port3ds::OptionPage::secondary,extra,32);
                     for(unsigned i=0;i<n && total<64;++i){bool duplicate=false;for(unsigned j=0;j<total;++j)duplicate|=all[j].code==extra[i].code;if(!duplicate)all[total++]=extra[i];}
                     const unsigned per=total>9?8:9,pages=std::max(1u,(total+per-1)/per);ability_page%=pages;option_count=0;
                     for(unsigned i=ability_page*per;i<total && option_count<per;++i)option_rows[option_count++]=all[i];
                     if(pages>1){auto& next=option_rows[8];next.code=0xffff0003;next.enabled=true;next.icon=229;std::snprintf(next.label,64,"More actions");option_count=9;}return;
                 }
+                engine.movement_options(option_rows);
                 if(selected.workers_only){
                     option_rows[4].code=0xffff0001;option_rows[4].enabled=true;option_rows[4].icon=selected.workers_only?228:229;
                     option_rows[5].code=0xffff0002;option_rows[5].enabled=true;option_rows[5].icon=230;
@@ -457,7 +456,7 @@ int main() {
             if(menu==Menu::catalogue)refresh_catalogue();
             bool exit_requested=false;
             auto use_option=[&](const port3ds::MenuOption& option) {
-                if(option.code==0xffff0001 || option.code==0xffff0002){const bool worker=engine.snapshot().workers_only;open_options(worker?(option.code==0xffff0001?port3ds::OptionPage::basic:port3ds::OptionPage::advanced):(option.code==0xffff0001?port3ds::OptionPage::primary:port3ds::OptionPage::secondary));return;}
+                if(option.code==0xffff0001 || option.code==0xffff0002){const bool worker=engine.selection_summary().workers_only;open_options(worker?(option.code==0xffff0001?port3ds::OptionPage::basic:port3ds::OptionPage::advanced):(option.code==0xffff0001?port3ds::OptionPage::primary:port3ds::OptionPage::secondary));return;}
                 if(option.code==0xffff0003){++ability_page;refresh_world();return;}
                 if(option.code==0xffff0004){++catalogue_page;refresh_catalogue();return;}
                 if(!option.enabled){action="Unavailable: research, energy, resources or queue";return;}
@@ -560,16 +559,17 @@ int main() {
             frame.start=down&KEY_START; frame.select=down&KEY_SELECT;if(result_shown)frame.select=false; frame.l=held&KEY_L; frame.r=held&KEY_R;frame.l_pressed=down&KEY_L;frame.r_pressed=down&KEY_R; if(overlay(menu))frame.r=frame.l=false; frame.time=now;
             if(down&KEY_DUP) frame.direction=0; else if(down&KEY_DRIGHT) frame.direction=1;
             else if(down&KEY_DDOWN) frame.direction=2; else if(down&KEY_DLEFT) frame.direction=3;
-                        if(menu==Menu::none && !placing && !attacking && !frame.l && !frame.r && !engine.snapshot().selected && (down&KEY_A)){drag_pending=true;drag_box=false;drag_x=controls.world_x();drag_y=controls.world_y();frame.a=false;}
+                        if(menu==Menu::none && !placing && !attacking && !frame.l && !frame.r && (down&KEY_A) && !engine.selection_summary().count){drag_pending=true;drag_box=false;drag_x=controls.world_x();drag_y=controls.world_y();frame.a=false;}
             if(drag_pending){frame.a=false;if(std::abs(controls.world_x()-drag_x)+std::abs(controls.world_y()-drag_y)>7)drag_box=true;if(hidKeysUp()&KEY_A){if(drag_box)engine.select_area(std::min(drag_x,controls.world_x()),std::min(drag_y,controls.world_y()),std::abs(drag_x-controls.world_x()),std::abs(drag_y-controls.world_y()));else click_unit(true);drag_pending=drag_box=false;}}
-            const bool direct_production=menu==Menu::none && !placing && !attacking && production_grid();
-            if(direct_production)refresh_world();else production_focus=false;
+            const bool direct_production=menu==Menu::none && !placing && !attacking && engine.selection_summary().production;
+            if(!direct_production)production_focus=false;
             if(std::abs(circle.dx)>20 || std::abs(circle.dy)>20)production_focus=false;
             const bool world_shortcut=direct_production && (frame.select || (frame.direction>=0 && (frame.l || frame.r)));
             const auto event=input.read(frame,!world_shortcut && (menu!=Menu::none || direct_production),!world_shortcut && (menu==Menu::catalogue || direct_production));
             using I=port3ds::InputAction;
             if(event.action!=I::none && event.action!=I::confirm){drag_pending=drag_box=false;double_click.reset();}
             const bool was_overlay=overlay(menu);
+            if(direct_production && (event.action==I::hotkey || event.action==I::previous || event.action==I::next || (event.action==I::confirm && production_focus)))refresh_world();
             switch(event.action) {
             case I::system:
                 if(result_shown){menu=Menu::result;choice=0;break;}
@@ -657,7 +657,8 @@ int main() {
             }
             if(exit_requested)break;
             if(!watching)engine.deselect_passengers();
-            const auto state = engine.snapshot();
+            const u64 sample_time=now_us();
+            const auto state=engine.snapshot(log && sample_time-interval>=1000000);
             if(!paused && state.observer && auto_camera && now>=camera_manual_until) {
                 int x=0,y=0; if(engine.observer_focus(x,y)) controls.follow(x,y,ui_seconds);
             }
@@ -682,14 +683,13 @@ int main() {
             const auto sound_stats=sound.stats();
             const bool flush_pending=paused && !audio_paused_last;
             audio_paused_last=paused;
-            const auto heap = mallinfo();
-            const u32 linear_used = __ctru_linear_heap_size - linearSpaceFree();
-            const u64 sample_time = now_us();
             if (sample_time - interval >= 1000000) {
                 const double seconds = (sample_time - interval) / 1000000.0;
                 fps = renders / seconds; tps = ticks / seconds;
                 mean = ticks ? tick_sum / ticks : 0; worst = tick_max;
                 if (log) {
+                    const auto heap=mallinfo();
+                    const u32 linear_used=__ctru_linear_heap_size-linearSpaceFree();
                     char row[1400];std::snprintf(row,sizeof row, "%u,%lu,%u,%.2f,%.2f,%.1f,%.1f,%d,%lu,%llu,%u,%u,%u,%u,%u,%d,%u,%u,%u,%u,%d,%u,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%d,%d,%llu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s\n",
                         loaded_scenario, static_cast<unsigned long>(state.frame), state.units,
                         fps, tps, mean, worst, heap.uordblks, static_cast<unsigned long>(linear_used),
@@ -706,24 +706,9 @@ int main() {
             if(flush_pending && log)log.flush();
             last_log_flush_us=log.stats().flush_us;
             if (sample_time >= next_text || down) {
-                char status[900], help[800], error[220];
-                std::snprintf(status, sizeof status,
-                    "OpenBW / ORIGINAL 3DS\n%s  Core: %s   DSP: %s\n"
-                    "%s  Frame %lu  Units %u\nFPS %.1f   TPS %.1f / 24\n"
-                    "Tick avg %.1f / max %.1f us\nHeap %d KiB  Linear %lu KiB\n"
-                    "Debt %llu  Camera %.0f,%.0f  CSV %s\n"
-                    "%s  Selected %u\nAtlas %lu KiB  Missing sprites %u\nAudio %s  FX %u  Gaps %u / IO %u",
-                    port3ds::source_id,self_test ? "PASS" : "FAIL", R_SUCCEEDED(audio) ? "ready" : "off",
-                    !engine.ready() ? "NOT LOADED" : paused ? "PAUSED" : "RUNNING",
-                    static_cast<unsigned long>(state.frame), state.units, fps, tps, mean, worst,
-                    heap.uordblks / 1024, static_cast<unsigned long>(linear_used / 1024),
-                    static_cast<unsigned long long>(scheduler.backlog()),
-                    controls.camera_x, controls.camera_y, log.stats().errors?"ERR":log ? "ON" : "OFF", scenario_name(loaded_scenario), state.selected,
-                    static_cast<unsigned long>(graphics.texture_bytes()/1024), missing_images,
-                    sound_stats.ready?"ON":"OFF",sound_stats.played,sound_stats.music_underruns,sound_stats.io_errors);
-                if(menu==Menu::none && attacking)std::snprintf(help,sizeof help,"%.64s\nA confirm target\nB cancel targeting\nCircle Pad: aim",target_help);
-                else if(menu==Menu::none) std::snprintf(help,sizeof help,"A action / B cancel\nSELECT all / R+X army / R+Y workers\nX/Y powers / L+X/L+Y more\nL+D-pad: save group\nR+D-pad: recall group\nTwice: center camera\nSTART pause/menu\nSTART menu");
-                else {
+                char error[220];
+                C2D_TextBufClear(text_buf);
+                if(menu_count()){
                     const char* system[]={"Save Game","Load Game","End Game","Options","Return to Game (B)"};
                     char music_label[32],effects_label[32];
                     std::snprintf(music_label,sizeof music_label,"Music: %u%%",front.music_volume);
@@ -735,34 +720,24 @@ int main() {
                     const char* modes[]={"All Zerg battle","Zerg laboratory","All Protoss battle","Protoss laboratory","All Terran battle","Terran laboratory","Player vs AI","More scenarios..."};
                     const char* legacy[]={"Zerg AI vs AI","Zerg player vs AI","Protoss AI vs AI","Protoss player vs AI","Gas AI vs AI","Marines AI vs AI","Two Marines","Manual base"};
                     if(menu==Menu::catalogue)choice=std::min(choice,option_count?option_count-1:0u);
-                    unsigned used=0;
-                    for(unsigned i=0;i<menu_count();++i)used+=std::snprintf(help+used,sizeof help-used,"%s\n",menu==Menu::save_slots || menu==Menu::load_slots?save_slots.slots[i].label.c_str():menu==Menu::result?port3ds::ResultScreen::label(i,result_defeat,result_save_failed):menu==Menu::system?system[i]:menu==Menu::options?options[i]:menu==Menu::dev?dev[i]:menu==Menu::ai_tests?(i<port3ds::ai_observer_tests.size()?port3ds::ai_observer_tests[i].label:"Back (B)"):menu==Menu::notice?notice[i]:menu==Menu::end_confirm?ending[i]:menu==Menu::scenarios?modes[i]:menu==Menu::legacy?legacy[i]:option_rows[i].label);
-                }
-
-                std::snprintf(error, sizeof error, "%s\n%.100s", action, !engine.ready()?engine.error():!sound_stats.ready ? sound.error() : graphics.ready() ? engine.error() : graphics.error());
-                C2D_TextBufClear(text_buf);
-                C2D_TextParse(&diagnostics, text_buf, status); C2D_TextOptimize(&diagnostics);
-                C2D_TextParse(&commands, text_buf, help); C2D_TextOptimize(&commands);
-                if(menu_count()) {
-                    char* line=help;
-                    for(unsigned i=0;i<menu_count();++i) {
-                        char* end=std::strchr(line,'\n');if(end) *end=0;
-                        C2D_TextParse(&menu_rows[i],text_buf,line);C2D_TextOptimize(&menu_rows[i]);
-                        if(end) line=end+1;
+                    for(unsigned i=0;i<menu_count();++i){
+                        const char* label=menu==Menu::save_slots || menu==Menu::load_slots?save_slots.slots[i].label.c_str():menu==Menu::result?port3ds::ResultScreen::label(i,result_defeat,result_save_failed):menu==Menu::system?system[i]:menu==Menu::options?options[i]:menu==Menu::dev?dev[i]:menu==Menu::ai_tests?(i<port3ds::ai_observer_tests.size()?port3ds::ai_observer_tests[i].label:"Back (B)"):menu==Menu::notice?notice[i]:menu==Menu::end_confirm?ending[i]:menu==Menu::scenarios?modes[i]:menu==Menu::legacy?legacy[i]:option_rows[i].label;
+                        C2D_TextParse(&menu_rows[i],text_buf,label);
+                        C2D_TextOptimize(&menu_rows[i]);
                     }
                 }
+                std::snprintf(error, sizeof error, "%s\n%.100s", action, !engine.ready()?engine.error():!sound_stats.ready ? sound.error() : graphics.ready() ? engine.error() : graphics.error());
                 C2D_TextParse(&message, text_buf, error); C2D_TextOptimize(&message);
                 char values[3][32];
                 std::snprintf(values[0],sizeof values[0],"%d",state.minerals);
                 std::snprintf(values[1],sizeof values[1],"%d",state.gas);
                 std::snprintf(values[2],sizeof values[2],"%d/%d",state.supply,state.supply_max);
                 for(unsigned i=0;i<3;++i){C2D_TextParse(&resource_values[i],text_buf,values[i]);C2D_TextOptimize(&resource_values[i]);}
-                C2D_TextParse(&option_hint,text_buf,menu==Menu::catalogue && option_count?option_rows[choice].label:"");C2D_TextOptimize(&option_hint);
                 next_text = sample_time + 250000;
             }
             const u64 render_begin=now_us();
-            const auto count = engine.visible_units(units, unit_view_capacity);
-            const auto group_count=engine.selected_units(selected_units,port3ds::Engine::unit_capacity);
+            const auto count=menu==Menu::result?0:engine.visible_markers(units,unit_view_capacity);
+            const auto group_count=menu==Menu::result?0:engine.selected_units(selected_units,port3ds::Engine::unit_capacity);
             const u32 bg = C2D_Color32(8, 16, 24, 255), grid = C2D_Color32(25, 49, 57, 255);
             const u32 green = C2D_Color32(100, 240, 180, 255), white = C2D_Color32(215, 230, 235, 255);
             const u64 wait_begin=now_us();
@@ -784,11 +759,11 @@ int main() {
                 for (int y = -static_cast<int>(controls.camera_y) % 32; y < 240; y += 32)
                     C2D_DrawLine(0, y, grid, 400, y, grid, 1, 0);
             }
-            for (std::size_t i = 0; i != count; ++i) {
+            if(!graphics.ready())for (std::size_t i = 0; i != count; ++i) {
                 const auto& u = units[i];
                 const float x = u.x - controls.camera_x, y = u.y - controls.camera_y;
                 if (x < -8 || x > 408 || y < -8 || y > 248) continue;
-                if (!graphics.ready()) C2D_DrawRectSolid(x - 4, y - 4, 0, 8, 8, u.owner == 0 ? green : C2D_Color32(240, 110, 100, 255));
+                C2D_DrawRectSolid(x - 4, y - 4, 0, 8, 8, u.owner == 0 ? green : C2D_Color32(240, 110, 100, 255));
             }
             const u64 collect_begin=now_us();
             const auto image_count=engine.visible_images(images,2048,controls.camera_x,controls.camera_y,true);
@@ -847,10 +822,11 @@ int main() {
             }
             if(!watching && menu==Menu::none)refresh_world();
             if(!watching && (menu==Menu::none || menu==Menu::catalogue)){
+                const bool production=menu==Menu::catalogue || engine.selection_summary().production;
                 for(unsigned i=0;i<option_count;++i){if(!option_rows[i].label[0])continue;auto cell=port3ds::CommandGrid::cell(i);
                     graphics.ui_image(engine.command_icon(option_rows[i].icon,option_rows[i].enabled),cell.x,cell.y,1,engine);
-                    if((menu==Menu::catalogue || (menu==Menu::none && production_focus && production_grid())) && i==choice)port3ds::ui_border({cell.x,cell.y,36,34},green);
-                    const char* keys=(menu==Menu::catalogue || production_grid())?port3ds::CommandGrid::key(i):i<4?(i==0?"A":i==1?"R+A":i==2?"R+B":"L+A"):(i==4?"X":i==5?"Y":i==6?"L+X":i==7?"L+Y":"L+R");
+                    if((menu==Menu::catalogue || (menu==Menu::none && production_focus && production)) && i==choice)port3ds::ui_border({cell.x,cell.y,36,34},green);
+                    const char* keys=production?port3ds::CommandGrid::key(i):i<4?(i==0?"A":i==1?"R+A":i==2?"R+B":"L+A"):(i==4?"X":i==5?"Y":i==6?"L+X":i==7?"L+Y":"L+R");
                     char badge[24];std::snprintf(badge,sizeof badge,"key_%s",keys);unsigned bw=0,bh=0;
                     if(hud_art.size(badge,bw,bh))hud_art.draw(badge,cell.x+(36-int(bw))/2,port3ds::CommandGrid::badge_y(i));
 

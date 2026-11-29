@@ -23,6 +23,10 @@ constexpr unsigned format_version = 2;
 constexpr unsigned simulation_version = 1;
 constexpr unsigned simulation_field = 31;
 constexpr unsigned rules_field = 40;
+constexpr unsigned snapshot_size_field = 41;
+constexpr unsigned snapshot_version_field = 42;
+constexpr unsigned snapshot_version = 1;
+constexpr unsigned max_snapshot_size = 12 * 1024 * 1024;
 constexpr unsigned early_bw_zerg_scenario = 21;
 enum class Rules : unsigned { current, early_bw_zerg, authored_hangars, preplaced_hangars, dark_origin_pause };
 inline unsigned rules_version(Rules rules) {
@@ -47,6 +51,7 @@ inline uint32_t hash(uint32_t h,const void* data,size_t n){auto* p=static_cast<c
 struct Header {
  std::array<unsigned char,header_size> bytes{};
  unsigned field(unsigned i)const{return get(bytes.data()+8+i*4);}void field(unsigned i,unsigned v){put(bytes.data()+8+i*4,v);}
+ size_t journal_bytes() const {return field(3)+size_t(field(2))*record_size;}
  bool supported_format() const {
   return std::memcmp(bytes.data(), "OB3SAVE1", 8) == 0 &&
          (field(0) == legacy_version || field(0) == format_version);
@@ -100,7 +105,7 @@ class Writer {
  ~Writer(){close();}void close(){if(file_)std::fclose(file_);file_=nullptr;events=depth=0;failed=false;}
  bool active()const{return file_ && !failed;}bool flush(){if(!active())return false;if(std::fflush(file_)){failed=true;return false;}return true;}
  bool open(const char* name,const Header& h,FILE* map){close();header=h;path=name;file_=std::fopen(name,"wb+");if(!file_)return false;failed=std::fwrite(h.bytes.data(),1,header_size,file_)!=header_size || !copy(map,file_,h.field(3));if(failed){close();return false;}return true;}
- bool clone(const char* save,const char* session,const Header& h){close();FILE* in=std::fopen(save,"rb");if(!in)return false;file_=std::fopen(session,"wb+");bool ok=file_ && copy(in,file_,header_size+h.field(3)+size_t(h.field(2))*record_size);std::fclose(in);if(!ok){close();return false;}header=h;events=h.field(2);path=session;return true;}
+ bool clone(const char* save,const char* session,const Header& h){close();FILE* in=std::fopen(save,"rb");if(!in)return false;file_=std::fopen(session,"wb+");bool ok=file_ && copy(in,file_,header_size+h.journal_bytes());std::fclose(in);if(!ok){close();return false;}header=h;events=h.field(2);path=session;return true;}
  void append(const Record& r){if(!active())return;if(events>=max_events || r.frame>max_frames){failed=true;return;}unsigned char b[record_size];encode(r,b);if(std::fwrite(b,1,sizeof b,file_)!=sizeof b)failed=true;else ++events;}
  struct Guard {Writer& w;Guard(Writer& writer,Record r):w(writer){if(w.depth++==0)w.append(r);}~Guard(){--w.depth;}};
 };

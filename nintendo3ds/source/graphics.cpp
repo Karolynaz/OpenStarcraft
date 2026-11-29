@@ -21,7 +21,7 @@ void Graphics::clear() {
     for(auto& texture:fog_texture_){if(texture.data)C3D_TexDelete(&texture);texture={};}fog_slot_=0;fog_frame_=~0u;
     for(auto& texture:cursor_texture_){if(texture.data)C3D_TexDelete(&texture);texture={};}cursor_key_=~0u;cursor_slot_=0;
     for (unsigned i=0;i<page_count_;++i) C3D_TexDelete(&pages_[i]);
-    if(terrain_file_){std::fclose(terrain_file_);terrain_file_=nullptr;}terrain_slots_={};terrain_lookup_.clear();terrain_age_=0;
+    if(terrain_file_){std::fclose(terrain_file_);terrain_file_=nullptr;}terrain_slots_={};terrain_lookup_.clear();terrain_age_=0;terrain_view_={};
     page_count_=0; loaded_=false;
     tiles_.clear(); map_.clear(); sprites_.clear();decltype(cache_){}.swap(cache_);std::vector<uint16_t>().swap(scratch_);terrain_pages_=0;std::memset(occupied_,0,sizeof occupied_);
 }
@@ -112,11 +112,16 @@ void Graphics::draw(const Rect& r, float x, float y, float sx, float sy, bool fl
 }
 Graphics::Rect Graphics::terrain_rect(unsigned slot)const {
     // First page reserves its top-left 4x4 cells for the 128px minimap.
-    unsigned cell=slot;
-    if(slot<240){for(unsigned i=0;i<256;++i)if(i%16>=4 || i/16>=4){if(!cell)return {0,(i%16)*32,(i/16)*32,32,32};--cell;}}
-    cell=slot-240;return {1,(cell%16)*32,(cell/16)*32,32,32};
+    if(slot<240){
+        const unsigned cell=slot<48?(slot/12)*16+4+slot%12:slot+16;
+        return {0,(cell%16)*32,(cell/16)*32,32,32};
+    }
+    const unsigned cell=slot-240;
+    return {1,(cell%16)*32,(cell/16)*32,32,32};
 }
 bool Graphics::stream_terrain(unsigned x0,unsigned y0,unsigned x1,unsigned y1){
+    const std::array<unsigned,4> view{{x0,y0,x1,y1}};
+    if(view==terrain_view_)return true;
     ++terrain_age_;
     // Pin all already-resident viewport tiles before evicting old locations.
     for(unsigned y=y0;y<y1;++y)for(unsigned x=x0;x<x1;++x){const unsigned id=map_[y*width_+x];const int slot=terrain_lookup_[id];if(slot>=0)terrain_slots_[slot].age=terrain_age_;}
@@ -129,10 +134,11 @@ bool Graphics::stream_terrain(unsigned x0,unsigned y0,unsigned x1,unsigned y1){
             const auto r=terrain_rect(slot);auto* out=static_cast<uint16_t*>(pages_[r.page].data);
             for(unsigned row=0;row<32;++row)for(unsigned col=0;col<32;++col){const unsigned px=r.x+col,py=r.y+row,m=(px&1)|((py&1)<<1)|((px&2)<<1)|((py&2)<<2)|((px&4)<<2)|((py&4)<<3);out[((py/8)*64+px/8)*64+m]=pixels[row*32+col];}
             const auto old=terrain_slots_[slot].tile;if(old<terrain_lookup_.size())terrain_lookup_[old]=-1;
-            terrain_slots_[slot].tile=id;terrain_lookup_[id]=short(slot);dirty[r.page]=true;
+            terrain_slots_[slot].tile=id;terrain_lookup_[id]=short(slot);tiles_[id]=r;dirty[r.page]=true;
         }
-        terrain_slots_[slot].age=terrain_age_;tiles_[id]=terrain_rect(slot);
+        terrain_slots_[slot].age=terrain_age_;
     }
+    terrain_view_=view;
     for(unsigned i=0;i<2;++i)if(dirty[i])C3D_TexFlush(&pages_[i]);return true;
 }
 void Graphics::terrain(int cx,int cy) {
@@ -184,8 +190,20 @@ unsigned Graphics::sprites(const SpriteView* views,std::size_t count,int cx,int 
     if(!ready())return count;++frame_;bool dirty[8]{};
     // Pin every texture used by this frame before any eviction/upload. No
     // queued Citro2D sprite can reference a rectangle overwritten this frame.
-    for(size_t i=0;i<count;++i){auto it=cache_.find(sprite_key(views[i].image,views[i].frame,views[i].owner));if(it!=cache_.end())it->second.age=frame_;}
-    bool fits=true;for(size_t i=0;i<count;++i)if(!cache_frame(views[i],engine,dirty)){fits=false;break;}
+    const Cached* ready[2048];
+    const bool bounded=count<=2048;
+    bool all_cached=true;
+    for(size_t i=0;i<count;++i){
+        auto it=cache_.find(sprite_key(views[i].image,views[i].frame,views[i].owner));
+        if(it==cache_.end())all_cached=false;
+        else it->second.age=frame_;
+        if(bounded)ready[i]=it==cache_.end()?nullptr:&it->second;
+    }
+    bool fits=true;
+    if(!all_cached)for(size_t i=0;i<count;++i){
+        if(bounded && ready[i])continue;
+        if(!cache_frame(views[i],engine,dirty)){fits=false;break;}
+    }
     if(!fits){
         cache_.clear();std::memset(occupied_,0,sizeof occupied_);
         std::vector<size_t> sorted(count);for(size_t i=0;i<count;++i)sorted[i]=i;
@@ -197,7 +215,6 @@ unsigned Graphics::sprites(const SpriteView* views,std::size_t count,int cx,int 
     bool changed=false;for(unsigned p=terrain_pages_;p<page_count_;++p)changed=changed||dirty[p];
     if(changed){C2D_Flush();C3D_TexBind(0,&pages_[terrain_pages_]);}
     unsigned missing=0;
-    const Cached* ready[2048]{};
     auto set_blend=[](bool additive){
         C2D_Flush();
         C3D_AlphaBlend(GPU_BLEND_ADD,GPU_BLEND_ADD,GPU_SRC_ALPHA,additive?GPU_ONE:GPU_ONE_MINUS_SRC_ALPHA,GPU_ONE,GPU_ONE_MINUS_SRC_ALPHA);
@@ -212,7 +229,11 @@ unsigned Graphics::sprites(const SpriteView* views,std::size_t count,int cx,int 
         if(additive)set_blend(false);
         return missing;
     }
-    for(size_t i=0;i<count;++i) {
+    if(!all_cached)for(size_t i=0;i<count;++i) {
+        // Repacking invalidates all prior pointers. Incremental insertions
+        // preserve references to pinned unordered_map entries.
+        if(fits && ready[i])continue;
+        ready[i]=nullptr;
         const auto& v=views[i];auto it=cache_.find(sprite_key(v.image,v.frame,v.owner));
         if(it==cache_.end()){++missing;++cache_overflows_;continue;}
         ready[i]=&it->second;
@@ -247,10 +268,16 @@ bool Graphics::update_fog(const Engine& engine) {
     if(!ready() || !engine.fog_enabled())return false;
     const auto frame=engine.frame();if(frame==fog_frame_)return true;
     C2D_Flush();fog_slot_^=1;auto* out=static_cast<uint16_t*>(fog_texture_[fog_slot_].data);
-    for(unsigned y=0;y<fog_side_;++y)for(unsigned x=0;x<fog_side_;++x){
-        const auto cell=engine.fog_cell(x,y);const uint16_t alpha=cell==FogCell::visible?0:cell==FogCell::explored?10:15;
-        const unsigned morton=(x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3);
-        out[((y/8)*(fog_side_/8)+x/8)*64+morton]=alpha;
+    uint8_t alpha[256];
+    constexpr unsigned x_offset[8]={0,1,4,5,16,17,20,21};
+    for(unsigned y=0;y<fog_side_;++y){
+        engine.fog_alpha_row(y,alpha,fog_side_);
+        const unsigned row_offset=(y&1)*2+(y&2)*4+(y&4)*8;
+        auto* row=out+(y/8)*fog_side_*8+row_offset;
+        for(unsigned x=0;x<fog_side_;x+=8){
+            auto* block=row+x*8;
+            for(unsigned i=0;i<8;++i)block[x_offset[i]]=alpha[x+i];
+        }
     }
     C3D_TexFlush(&fog_texture_[fog_slot_]);fog_frame_=frame;return true;
 }

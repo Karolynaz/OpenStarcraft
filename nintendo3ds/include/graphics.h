@@ -13,6 +13,7 @@ class Graphics {
  FILE* terrain_file_=nullptr;long terrain_offset_=0;
  struct TerrainSlot {unsigned tile=~0u;std::uint64_t age=0;};
  std::array<TerrainSlot,496> terrain_slots_{};std::vector<short> terrain_lookup_;std::uint64_t terrain_age_=0;
+ std::array<unsigned,4> terrain_view_{};
  Rect terrain_rect(unsigned slot)const;bool stream_terrain(unsigned x0,unsigned y0,unsigned x1,unsigned y1);
  unsigned fog_side_=64,fog_slot_=0;std::uint32_t fog_frame_=~0u;
  bool update_fog(const Engine&);

@@ -107,4 +107,16 @@ inline unsigned route_index(const std::string& key){
 inline unsigned race(unsigned value){auto i=index(value);return i<count?play_race(missions[i]):1;}
 inline unsigned adjacent(unsigned current,int step){if(current>=count)return 0;const auto& m=missions[current];for(unsigned n=1;n<=count;++n){unsigned next=(current+count+(step>0?n:count-n))%count;if(missions[next].scenario!=tutorial_scenario && !bonus(missions[next]) && missions[next].brood==m.brood && missions[next].race==m.race)return next;}return current;}
 inline unsigned opening(bool brood,unsigned race){for(unsigned i=0;i<count;++i)if(missions[i].brood==brood && missions[i].race==race)return i;return 0;}
+inline unsigned next_after(unsigned current,const std::string& filename){
+ if(current>=count)return ~0u;
+ const auto scenario_id=missions[current].scenario;
+ if(scenario_id==tutorial_scenario)return opening(false,1);
+ const auto authored=route_index(next_key(scenario_id,filename));
+ // Some maps initialize the next-map field to their own filename.
+ if(authored<count && authored>current && !same_chapter(current,authored))return authored;
+ if(scenario_id==dark_origin_scenario)return index(omega_scenario);
+ auto next=adjacent(current,1);
+ while(next>current && same_chapter(current,next))next=adjacent(next,1);
+ return next>current?next:~0u;
+}
 }}

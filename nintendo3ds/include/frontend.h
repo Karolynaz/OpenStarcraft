@@ -32,22 +32,23 @@ struct Frontend {
  std::vector<unsigned> mission_choices;
  static UiRect mission_button(unsigned row){return {26,62+int(row)*24,268,22};}
  unsigned mission_page()const{return mission_row==0?0:(mission_row-1)/5*5;}
+ bool chapter_completed(unsigned mission_index)const{
+  for(unsigned i=0;i<campaign::count;++i)
+   if(completed[i] && campaign::same_chapter(i,mission_index))return true;
+  return false;
+ }
  void open_episode(unsigned opening){
   episode_opening=episode_resume=opening;mission_row=0;mission_choices.clear();
   const auto& first=campaign::missions[opening];
-  const auto done=[&](unsigned m){
-   for(unsigned i=0;i<campaign::count;++i)
-    if(completed[i] && campaign::same_chapter(i,m))return true;
-   return false;
-  };
   unsigned current=opening;
   do {
-   if(!done(current))break;
+   if(!chapter_completed(current))break;
    current=campaign::adjacent(current,1);
   } while(current!=opening);
   const auto route=campaign::route_index(next_missions[(first.brood?3:0)+first.race]);
-  if(route<campaign::count && !completed[route])current=route;
-  episode_finished=current==opening && done(current);
+  if(route<campaign::count && !chapter_completed(route) &&
+     (route>=current || campaign::bonus(campaign::missions[route])))current=route;
+  episode_finished=current==opening && chapter_completed(current);
   episode_resume=current;
   if(!first.brood && first.race==1){
    if(FILE* tutorial=std::fopen((campaign_folder()+"tutorial.brief").c_str(),"rb")){
@@ -223,14 +224,17 @@ struct Frontend {
   done[i]=true;
   const auto& entry=campaign::missions[i];
   const auto episode=(entry.brood?3:0)+entry.race;
-  const auto next=campaign::next_key(scenario,filename);
+  const auto next=campaign::next_after(i,filename);
   const auto selected_bonus=campaign::index(campaign::dark_origin_scenario);
-  const auto* bonus_key=campaign::missions[selected_bonus].key;
-  const bool unlocked=bonus_unlocked || routes[3]==bonus_key ||
-    (scenario==campaign::reckoning_scenario && next==bonus_key);
-  // Replaying a bonus chapter must not displace the current main chapter.
-  if(scenario!=campaign::tutorial_scenario && !completed[i] &&
-     (!campaign::bonus(entry) || routes[episode]==entry.key))routes[episode]=next;
+  const auto saved_route=campaign::route_index(routes[episode]);
+  const bool unlocked=bonus_unlocked || campaign::route_index(routes[3])==selected_bonus ||
+    (scenario==campaign::reckoning_scenario && next==selected_bonus);
+  // Keep the episode's furthest resume point when an older save or another
+  // deployment of a completed chapter is played again.
+  if(scenario!=campaign::tutorial_scenario && !chapter_completed(i) &&
+     (saved_route>=campaign::count || saved_route<=i) &&
+     (!campaign::bonus(entry) || saved_route==i))
+   routes[episode]=next<campaign::count?campaign::missions[next].key:"";
   const auto path=progress_path(),temp=path+".tmp";
   FILE* out=std::fopen(temp.c_str(),"w");
   if(!out)return false;

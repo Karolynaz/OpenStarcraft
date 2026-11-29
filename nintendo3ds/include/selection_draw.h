@@ -57,7 +57,7 @@ inline void draw_selection_info(const SelectionInfo& info,Graphics& graphics,con
   else std::snprintf(text,sizeof text,"Kills: %d",info.kills);
   selection_text(art,text,stats_y);
  }
- if(!graphics.ui_image(engine.selection_wireframe(),27,51,1,engine))graphics.ui_image(engine.command_icon(info.type),41,66,1,engine);
+ if(!graphics.ui_image(engine.unit_wireframe(info.type,info.hp,info.max_hp,info.shields),27,51,1,engine))graphics.ui_image(engine.command_icon(info.type),41,66,1,engine);
  std::snprintf(text,sizeof text,"%d/%d",info.hp,info.max_hp);selection_text(art,text,120,'G');
  if(info.max_shields){std::snprintf(text,sizeof text,"%d/%d",info.shields,info.max_shields);selection_text(art,text,134,'B');}
  else if(info.supply_provided){std::snprintf(text,sizeof text,"Supply %d/%d",info.supply_used,info.supply_total);selection_text(art,text,134);}

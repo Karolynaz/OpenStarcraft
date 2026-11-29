@@ -278,6 +278,32 @@ public:
   bool expansion=false;unsigned pc=entry(id,expansion);if(!pc)throw std::runtime_error("Missing original campaign AI script");auto& thread=launch(pc,owner,expansion,center,f.st.current_frame,location?*location:rect{{0,0},{int(f.st.game->map_width),int(f.st.game->map_height)}});interpret(f,thread);
  }
  void step(state_functions& f){for(auto& t:threads_)if(t.active && f.st.current_frame>=t.wake)interpret(f,t);update_expansions(f);update_guards(f);defend(f);wander(f);for(unsigned p=0;p<8;++p){nuclear(f,p);economy(f,p);}}
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(committed_,defended_,valued_,defending_owners_,roaming_,roaming_owner_,
+                 site_count_,sites_ready_,use_location_alliances,use_valued_regions);
+  if(site_count_>=sites_.size())throw std::runtime_error("Invalid campaign resource sites");
+  for(auto& site:sites_)archive.value(site.center);
+  for(auto& town:towns_)archive.fields(town.active,town.owner,town.center);
+  for(auto& expansion:expansions_){
+   archive.fields(expansion.active,expansion.brood,expansion.owner,expansion.site,expansion.pc,
+                  expansion.search,expansion.position,expansion.located,expansion.worker,expansion.depot);
+   if(expansion.owner>=8 || expansion.site>site_count_)throw std::runtime_error("Invalid campaign expansion");
+  }
+  for(auto& thread:threads_){
+   archive.fields(thread.pc,thread.wake,thread.owner,thread.brood,thread.active,thread.center,
+                  thread.calls,thread.depth,thread.killable,thread.kill_pending,thread.area);
+   if(thread.owner>=8 || thread.depth>thread.calls.size())throw std::runtime_error("Invalid campaign AI thread");
+  }
+  for(auto& side:sides_)
+   archive.fields(side.enabled,side.suicide,side.target_expansion,side.center,side.search,
+                  side.build_frame,side.builder,side.nuclear,side.nuke_minutes,side.nuke_due,
+                  side.spotter,side.missile,side.desired,side.defense,side.attack,side.maximum,
+                  side.upgrades,side.tech);
+  for(auto& guard:guards_){
+   archive.fields(guard.active,guard.owner,guard.type,guard.deaths,guard.unit,guard.position);
+   if(guard.owner>=8 || guard.type>=228)throw std::runtime_error("Invalid campaign guard");
+  }
+ }
  template<class Add>void digest(Add add,bool include_valued_regions=true)const{for(const auto& t:towns_){add(t.active);add(t.owner);add(t.center.x);add(t.center.y);}add(sites_ready_);add(site_count_);for(unsigned i=1;i<=site_count_;++i){add(sites_[i].center.x);add(sites_[i].center.y);}for(const auto& e:expansions_){add(e.active);add(e.brood);add(e.owner);add(e.site);add(e.pc);add(e.search);add(e.position.x);add(e.position.y);add(e.located);add(e.worker.raw_value);add(e.depot.raw_value);}add(defending_owners_);for(auto region:defended_)add(region);if(include_valued_regions)for(auto region:valued_)add(region);for(const auto& g:guards_){add(g.active);add(g.owner);add(g.type);add(g.deaths);add(g.unit.raw_value);add(g.position.x);add(g.position.y);}for(auto id:committed_)add(id);for(unsigned i=0;i<roaming_.size();++i){add(roaming_[i]);add(roaming_owner_[i]);}for(const auto& t:threads_){add(t.pc);add(t.wake);add(t.owner);add(t.brood);add(t.active);add(t.center.x);add(t.center.y);add(t.depth);for(auto pc:t.calls)add(pc);add(t.killable);add(t.kill_pending);add(t.area.from.x);add(t.area.from.y);add(t.area.to.x);add(t.area.to.y);}for(const auto& s:sides_){add(s.enabled);add(s.suicide);add(s.target_expansion);add(s.nuclear);add(s.nuke_minutes);add(s.nuke_due);add(s.spotter.raw_value);add(s.missile.raw_value);add(s.center.x);add(s.center.y);add(s.search);add(s.build_frame);add(s.builder.raw_value);for(auto n:s.maximum)add(n);for(auto n:s.desired)add(n);for(auto n:s.defense)add(n);for(auto n:s.attack)add(n);for(auto n:s.upgrades)add(n);for(auto n:s.tech)add(n);}}
 };
 }}

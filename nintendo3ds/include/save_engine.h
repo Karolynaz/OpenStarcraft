@@ -15,8 +15,13 @@ bool checked_save(const char* path,savegame::Header& h,char* error,size_t capaci
   for(unsigned p=0;p<3;++p)valid=valid && info.setup.races[p]>=-1 && info.setup.races[p]<=2 && info.setup.teams[p]<=2 && info.setup.side_difficulty[p]>=-1 && info.setup.side_difficulty[p]<=1;
   for(float v:{info.view.camera_x,info.view.camera_y,info.view.cursor_x,info.view.cursor_y})valid=valid && std::isfinite(v) && std::abs(v)<1000000;
   if(!valid){fail("Invalid save settings");break;}
+  const unsigned snapshot_size=h.field(savegame::snapshot_size_field);
+  const unsigned snapshot_version=h.field(savegame::snapshot_version_field);
+  if(snapshot_size>savegame::max_snapshot_size || bool(snapshot_size)!=bool(snapshot_version)){
+   fail("Invalid mission snapshot size");break;
+  }
   if(!verify_payload){
-   const long size=long(savegame::header_size)+h.field(3)+long(h.field(2))*savegame::record_size;
+   const long size=long(savegame::header_size+h.journal_bytes()+snapshot_size);
    if(std::fseek(file,0,SEEK_END) || std::ftell(file)!=size){fail("Save file has an invalid length");break;}
    ok=true;break;
   }
@@ -40,7 +45,7 @@ bool checked_save(const char* path,savegame::Header& h,char* error,size_t capaci
    }
    remaining-=count;
   }
-  if(!valid || digest!=h.field(7) || std::fgetc(file)!=EOF || std::ferror(file)){fail("Save checksum failed or file truncated");break;}ok=true;
+  if(!valid || !savegame::copy(file,nullptr,snapshot_size,&digest) || digest!=h.field(7) || std::fgetc(file)!=EOF || std::ferror(file)){fail("Save checksum failed or file truncated");break;}ok=true;
  }while(false);std::fclose(file);return ok;
 }
 }
@@ -71,6 +76,18 @@ bool Engine::start_recording(const char* path){
  if(size<=0 || size>savegame::max_map){std::fclose(map);return false;}savegame::Header h;std::memcpy(h.bytes.data(),"OB3SAVE1",8);h.set_current_version();savegame::set_rules(h,impl_->rules);h.field(3,unsigned(size));h.field(4,chk_path(impl_->initial_map));SaveInfo info;info.scenario=unsigned(impl_->initial_scenario);info.setup=impl_->initial_setup;h.setup(info);
  const bool ok=impl_->journal.open(path,h,map);std::fclose(map);return ok;
 }
+void Engine::transfer_snapshot(FILE* file,bool reading){
+ detail::StateArchive archive(file,reading);
+ detail::NativeSnapshot(archive,*impl_->sound).transfer();
+ impl_->sound->campaign.transfer_snapshot(archive);
+ impl_->sound->campaign_ai.transfer_snapshot(archive);
+ impl_->ai.transfer_snapshot(archive);
+ impl_->battle.transfer_snapshot(archive);
+ impl_->memory.transfer_snapshot(archive);
+ archive.fields(impl_->selected,impl_->groups,impl_->fog,impl_->alert_hp,
+                impl_->alert_ids,impl_->alert_frame,impl_->alert);
+ if(reading)impl_->sound->fog=impl_->fog;
+}
 bool Engine::save_game(const char* path,const SaveView& view,std::uint64_t saved_at){
  auto fail=[&](const char* s){std::snprintf(impl_->message,sizeof impl_->message,"%s",s);return false;};auto& writer=impl_->journal;
  if(!ready() || !writer.flush())return fail("Save unavailable: session journal failed");
@@ -78,7 +95,22 @@ bool Engine::save_game(const char* path,const SaveView& view,std::uint64_t saved
  auto h=writer.header;h.set_current_version();savegame::set_rules(h,impl_->rules);h.field(1,frame());h.field(2,writer.events);h.field(5,state_digest());h.view(view);if(!saved_at){const auto now=std::time(nullptr);if(now>0)saved_at=std::uint64_t(now);}h.field(29,uint32_t(saved_at));h.field(30,uint32_t(saved_at>>32));h.field(28,0);
  const std::string temp=std::string(path)+".tmp",backup=std::string(path)+".bak";FILE* in=std::fopen(writer.path.c_str(),"rb");if(!in)return fail("Cannot read session journal");FILE* out=std::fopen(temp.c_str(),"wb+");if(!out){std::fclose(in);return fail("Cannot create save on SD");}
  bool ok=std::fwrite(h.bytes.data(),1,h.bytes.size(),out)==h.bytes.size() && std::fseek(in,savegame::header_size,SEEK_SET)==0;uint32_t checksum=2166136261u;
- if(ok)ok=savegame::copy(in,out,h.field(3)+size_t(h.field(2))*savegame::record_size,&checksum);std::fclose(in);h.field(7,checksum);h.field(28,savegame::hash(2166136261u,h.bytes.data(),h.bytes.size()));
+ if(ok)ok=savegame::copy(in,out,h.journal_bytes(),&checksum);
+ std::fclose(in);
+ if(ok){
+  const auto snapshot_start=std::ftell(out);
+  try {
+   transfer_snapshot(out,false);
+   const auto length=std::ftell(out)-snapshot_start;
+   detail::require_snapshot(snapshot_start>=0 && length>0 && length<=savegame::max_snapshot_size);
+   h.field(savegame::snapshot_size_field,unsigned(length));
+   h.field(savegame::snapshot_version_field,savegame::snapshot_version);
+   ok=std::fseek(out,snapshot_start,SEEK_SET)==0 && savegame::copy(out,nullptr,length,&checksum);
+  } catch(const std::exception& e){
+   std::fclose(out);std::remove(temp.c_str());return fail(e.what());
+  }
+ }
+ h.field(7,checksum);h.field(28,savegame::hash(2166136261u,h.bytes.data(),h.bytes.size()));
  if(ok)ok=std::fseek(out,0,SEEK_SET)==0 && std::fwrite(h.bytes.data(),1,h.bytes.size(),out)==h.bytes.size();if(std::fclose(out))ok=false;
  if(!ok){std::remove(temp.c_str());return fail("Save write failed; previous save retained");}
  SaveInfo check;char reason[192];if(!inspect_save(temp.c_str(),check,reason,sizeof reason)){std::remove(temp.c_str());return fail(reason);}
@@ -170,6 +202,25 @@ bool Engine::load_journal(const char* root,const char* path,const char* session,
   if(!progress(0,reader.end_frame))throw std::runtime_error("Load cancelled");
  };
  if(!load_with_rules(root,map_path.c_str(),Scenario(info.scenario),&info.setup,progress?std::function<void()>(poll_loading):std::function<void()>{},savegame::rules(h)))return false;
+
+ if(session && h.field(savegame::snapshot_version_field)==savegame::snapshot_version){
+  const long offset=long(savegame::header_size+h.journal_bytes());
+  try {
+   detail::require_snapshot(std::fseek(reader.file.get(),offset,SEEK_SET)==0);
+   transfer_snapshot(reader.file.get(),true);
+   if(std::ftell(reader.file.get())!=offset+h.field(savegame::snapshot_size_field))throw std::runtime_error("Snapshot length mismatch");
+   if(frame()!=reader.end_frame || state_digest()!=reader.digest)throw std::runtime_error("Restored state differs from saved state");
+   reader.file.reset();
+   if(!impl_->journal.clone(path,session,h))throw std::runtime_error("Cannot create resumed session journal");
+   impl_->sound->count=0;impl_->sound->dropped=0;
+   view=info.view;impl_->command_message="Saved game loaded";
+   return true;
+  } catch(const std::exception& e){
+   impl_->loaded=false;
+   std::snprintf(impl_->message,sizeof impl_->message,"Mission snapshot: %.155s",e.what());
+   return false;
+  }
+ }
 
  // Old effects must never be queued or visibility-tested during restore.
  impl_->sound->mute=session!=nullptr;

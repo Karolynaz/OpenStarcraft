@@ -41,6 +41,10 @@ struct PlayerView {
     unsigned scouts=0,casts=0,drop_units=0;AiDifficulty difficulty=AiDifficulty::medium;
 };
 struct PlacementView { int x = 0, y = 0, width = 0, height = 0; bool valid = false; };
+struct SelectionSummary {
+    unsigned count=0;
+    bool own=false,workers_only=false,production=false;
+};
 struct Snapshot {
     std::uint32_t frame = 0;
     unsigned units = 0;
@@ -65,6 +69,7 @@ struct Snapshot {
     unsigned minerals_gathered=0,gas_gathered=0;
 };
 struct SoundEvent { unsigned id = 0; int x = 0, y = 0; };
+struct UnitMarker {int x,y;unsigned owner;bool selected;};
 struct UnitView {
     int x = 0, y = 0;
     unsigned owner = 0;
@@ -117,7 +122,8 @@ public:
     PlacementView placement_unit(unsigned type,int x,int y) const;
     std::size_t drain_sounds(SoundEvent* output, std::size_t capacity);
     unsigned dropped_sounds() const;
-    Snapshot snapshot() const;
+    Snapshot snapshot(bool count_units=true) const;
+    SelectionSummary selection_summary() const;
     SelectionInfo selection_info() const;
     bool cancel_selected_work(unsigned slot);
     SpriteView selection_wireframe() const;
@@ -143,6 +149,7 @@ public:
     bool command(Command command, int world_x = 0, int world_y = 0);
     const char* command_status() const;
     PlacementView placement(Command building, int world_x, int world_y) const;
+    std::size_t visible_markers(UnitMarker* output,std::size_t capacity) const;
     std::size_t visible_units(UnitView* output, std::size_t capacity) const;
     static constexpr unsigned unit_capacity=1700;
     std::size_t selected_units(UnitView* output, std::size_t capacity) const;
@@ -151,6 +158,7 @@ public:
     std::uint32_t frame() const;
     bool fog_enabled() const;
     void set_fog_enabled(bool enabled);
+    void fog_alpha_row(unsigned y,uint8_t* alpha,unsigned count) const;
     FogCell fog_cell(unsigned tile_x,unsigned tile_y) const;
     CursorKind cursor_kind(int world_x,int world_y,bool targeting=false) const;
     SpriteView resource_icon(unsigned kind) const;
@@ -163,6 +171,7 @@ public:
     std::uint32_t terrain_signature() const;
 private:
     bool load_with_rules(const char* root,const char* path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules);
+    void transfer_snapshot(FILE* file,bool reading);
     bool load_journal(const char* root,const char* path,const char* session,const char* extracted,SaveView& view,const std::function<bool(unsigned,unsigned)>& progress);
     bool apply_journal_commands(savegame::Reader& reader);
     bool journal_matches(const savegame::Reader& reader) const;

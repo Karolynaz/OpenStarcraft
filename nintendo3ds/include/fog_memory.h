@@ -14,7 +14,53 @@ class FogMemory {
     };
     std::array<Building,64> buildings_;
     std::vector<unsigned char> creep_;unsigned width_=0,height_=0;
+    // Between creep changes only blocks with an unseen difference can gain
+    // new information when the player's vision moves.
+    static constexpr size_t block_size=64;
+    std::vector<unsigned char> pending_;
+    uint32_t revision_=0;
+    bool first_update_=true;
+    void update_creep(const bwgame::state& st) {
+        const bool rescan=first_update_ || revision_!=st.creep_revision;
+        for(size_t block=0;block<pending_.size();++block){
+            if(!rescan && !pending_[block])continue;
+            bool hidden_difference=false;
+            const size_t end=std::min(creep_.size(),(block+1)*block_size);
+            for(size_t i=block*block_size;i<end;++i){
+                const auto& tile=st.tiles[i];
+                const bool current=(tile.flags&bwgame::tile_t::flag_has_creep)!=0;
+                if(!(tile.visible&1))creep_[i]=current;
+                else if(creep_[i]!=current)hidden_difference=true;
+            }
+            pending_[block]=hidden_difference;
+        }
+        revision_=st.creep_revision;
+        first_update_=false;
+    }
 public:
+    template<class Archive> void transfer_snapshot(Archive& archive) {
+        archive.fields(width_,height_);
+        if(width_>256 || height_>256)throw std::runtime_error("Invalid remembered map dimensions");
+        if(archive.reading()){
+            creep_.resize(size_t(width_)*height_);
+            pending_.resize((creep_.size()+block_size-1)/block_size);
+            first_update_=true;
+        }
+        archive.bytes(creep_.data(),creep_.size());
+        for(auto& building:buildings_){
+            archive.value(building.active);
+            if(!building.active)continue;
+            archive.fields(building.id,building.x,building.y,building.owner,building.type,
+                           building.stamp,building.count,building.visible);
+            if(building.count>building.images.size())throw std::runtime_error("Invalid remembered building");
+            for(unsigned i=0;i<building.count;++i){
+                auto& image=building.images[i];
+                archive.fields(image.x,image.y,image.image,image.frame,image.owner,image.flipped,
+                               image.shadow,image.order,image.opacity,image.additive);
+            }
+        }
+    }
+
     static bool image(const bwgame::state_functions& f,const bwgame::sprite_t& sprite,const bwgame::image_t& img,unsigned layer,SpriteView& out) {
         using namespace bwgame;
         if((img.flags&image_t::flag_hidden) && !(img.modifier>=2 && img.modifier<=7) && !(sprite.flags&sprite_t::flag_burrowed))return false;
@@ -28,12 +74,12 @@ public:
             ((img.modifier>=2 && img.modifier<=7) || (sprite.flags&sprite_t::flag_burrowed))?112u:img.modifier==12?96u:trail?128u:img.modifier==9?(glow?255u:128u):255u,glow};
         return true;
     }
-    void reset(){for(auto& b:buildings_){b.active=false;b.visible=false;b.count=0;}std::fill(creep_.begin(),creep_.end(),0);}
+    void reset(){first_update_=true;for(auto& b:buildings_){b.active=false;b.visible=false;b.count=0;}std::fill(creep_.begin(),creep_.end(),0);}
     void update(const bwgame::state_functions& f) {
         using namespace bwgame;const auto& st=f.st;
         const unsigned w=st.game->map_tile_width,h=st.game->map_tile_height;
-        if(width_!=w || height_!=h){creep_.assign(size_t(w)*h,0);width_=w;height_=h;}
-        for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)if(!(st.tiles[y*w+x].visible&1))creep_[y*w+x]=(st.tiles[y*w+x].flags&tile_t::flag_has_creep)?1:0;
+        if(width_!=w || height_!=h){creep_.assign(size_t(w)*h,0);pending_.resize((creep_.size()+block_size-1)/block_size);first_update_=true;width_=w;height_=h;}
+        update_creep(st);
         for(auto& b:buildings_)b.visible=false;
         for(const auto* u:ptr(st.visible_units)) {
             if(u->owner==0 || f.unit_dead(u) || (!f.ut_building(u) && !f.unit_is_mineral_field(u) && !f.unit_is(u,UnitTypes::Resource_Vespene_Geyser)) || f.u_flying(u) ||

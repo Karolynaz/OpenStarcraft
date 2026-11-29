@@ -28,6 +28,20 @@ int main(int argc,char** argv){
  const auto memories=engine.remembered_units(units,512);bool nexus_memory=false;
  for(unsigned i=0;i<memories;++i){assert(!units[i].selected && units[i].hp==0);if(units[i].type==unsigned(UnitTypes::Protoss_Nexus) && units[i].x==enemy.x && units[i].y==enemy.y)nexus_memory=true;}
  assert(nexus_memory);n=engine.visible_units(units,512);for(unsigned i=0;i<n;++i)assert(units[i].owner!=1);
+ UnitMarker markers[512];
+ assert(engine.visible_markers(markers,512)==n);
+ bool marked_probe=false;
+ for(size_t i=0;i<n;++i){
+  assert(markers[i].x==units[i].x && markers[i].y==units[i].y);
+  assert(markers[i].owner==units[i].owner && markers[i].selected==units[i].selected);
+  marked_probe|=markers[i].selected;
+ }
+ assert(marked_probe);
+ uint8_t padded[128];
+ engine.fog_alpha_row(0,padded,128);
+ for(unsigned x=64;x<128;++x)assert(padded[x]==15);
+ engine.fog_alpha_row(64,padded,128);
+ for(auto alpha:padded)assert(alpha==15);
  const auto frozen=engine.visible_images(images,2048,enemy.x-200,enemy.y-120);std::vector<SpriteView> memory_images(images,images+frozen);
  for(unsigned i=0;i<24;++i)assert(engine.tick());assert(engine.visible_images(images,2048,enemy.x-200,enemy.y-120)==frozen);
  for(unsigned i=0;i<frozen;++i)assert(images[i].image==memory_images[i].image && images[i].frame==memory_images[i].frame && images[i].x==memory_images[i].x && images[i].y==memory_images[i].y);

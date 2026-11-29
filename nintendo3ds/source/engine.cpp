@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "native_snapshot.h"
 #include "actions.h"
 #include "graphics_format.h"
 #include "battle_ai.h"
@@ -98,6 +99,7 @@ struct Engine::Impl {
     std::array<uint8_t,128> team{};
     std::array<std::array<uint16_t,256>,4> team_palette;
     std::array<std::array<uint16_t,256>,7> lights;
+    template<class Emit>std::size_t visit_visible(std::size_t capacity,Emit emit) const;
     UnitView unit_view(const unit_t* unit,bool selected) const;
     unit_t* first_selected() const {
         if (!loaded) return nullptr;
@@ -599,7 +601,26 @@ std::size_t Engine::drain_sounds(SoundEvent* out, std::size_t capacity) {
 }
 unsigned Engine::dropped_sounds() const { return impl_->sound?impl_->sound->dropped:0; }
 void Engine::advance_wall_time(std::uint64_t us) {if(ready() && impl_->battle.enabled())impl_->journal.append({frame(),savegame::elapsed,int(uint32_t(us)),int(uint32_t(us>>32))});if(ready())impl_->battle.elapsed(impl_->player->funcs(),us);}
-Snapshot Engine::snapshot() const {
+SelectionSummary Engine::selection_summary() const {
+    SelectionSummary result;
+    if(!ready())return result;
+    const auto& f=impl_->player->funcs();
+    bool workers_only=true;
+    for(auto id:impl_->selected){
+        const auto* u=f.get_unit(id);
+        if(!u || f.unit_dead(u))continue;
+        if(!f.ut_worker(u))workers_only=false;
+        if(impl_->fog && !player_sees(f,u))continue;
+        if(result.count++==0){
+            result.own=u->owner==0;
+            result.production=result.own && (f.ut_building(u) || f.unit_is(u,UnitTypes::Zerg_Larva));
+        }
+    }
+    result.production=result.production && result.count==1;
+    result.workers_only=workers_only && result.count>0;
+    return result;
+}
+Snapshot Engine::snapshot(bool count_units) const {
     Snapshot s;
     if (!impl_->loaded) return s;
     auto& st = impl_->player->st();
@@ -626,8 +647,8 @@ Snapshot Engine::snapshot() const {
         s.selection=funcs.ut_worker(u) ? SelectionKind::workers : funcs.unit_is(u,UnitTypes::Terran_Command_Center) ?
             SelectionKind::command_center : funcs.unit_is(u,UnitTypes::Terran_Barracks) ? SelectionKind::barracks : SelectionKind::other;
     }
-    for(auto id:impl_->selected) if(auto* u=funcs.get_unit(id)) if(!funcs.unit_dead(u) && (!impl_->fog || player_sees(funcs,u))) ++s.selected;
-    s.workers_only=s.selected>0;for(auto id:impl_->selected)if(auto* u=funcs.get_unit(id))if(!funcs.unit_dead(u) && !funcs.ut_worker(u))s.workers_only=false;
+    const auto selection=selection_summary();
+    s.selected=selection.count;s.workers_only=selection.workers_only;
     s.campaign=campaign::scenario(unsigned(impl_->initial_scenario));s.scripted=impl_->sound->campaign.active;s.countdown_active=s.scripted && impl_->sound->campaign.countdown_active;s.countdown_seconds=impl_->sound->campaign.countdown();
 
 
@@ -642,24 +663,25 @@ Snapshot Engine::snapshot() const {
         const auto player_race=static_cast<unsigned>(st.players[p].race);
         v.supply=st.supply_used[p][player_race].integer_part(); v.supply_max=std::min(200,st.supply_available[p][player_race].integer_part());
         v.ai=impl_->ai.enabled(p) || (p<2 && impl_->battle.enabled()); v.trained=impl_->ai.trained(p); v.built=impl_->ai.built(p); v.waves=impl_->ai.waves(p); v.lost=p<2 && impl_->battle.enabled()?impl_->battle.lost(p):impl_->ai.lost(p);
-        for(const auto& u:st.player_units[p]) if(!funcs.unit_dead(&u) && !funcs.ut_turret(&u)) {
+        if(count_units || s.winner>=0)for(const auto& u:st.player_units[p]) if(!funcs.unit_dead(&u) && !funcs.ut_turret(&u)) {
             ++v.live;
             if(funcs.ut_worker(&u)) ++v.workers;
             else if(funcs.ut_building(&u)) ++v.buildings;
             else ++v.army;
         }
     }
-    for (unsigned p = 0; p != 12; ++p)
+    if(count_units)for (unsigned p = 0; p != 12; ++p)
         for (const auto& u : st.player_units[p]) { (void)u; ++s.units; }
     return s;
 }
 SelectionInfo Engine::selection_info()const {
     SelectionInfo out;if(!ready())return out;const auto* u=impl_->first_selected();if(!u)return out;
-    const auto& f=impl_->player->funcs();const auto* t=u->unit_type;const auto snap=snapshot();
-    out.valid=true;out.count=snap.selected;out.own=u->owner==0;out.type=unsigned(t->id);out.name=unit_name(u);
+    const auto& f=impl_->player->funcs();const auto* t=u->unit_type;const auto& st=impl_->player->st();
+    out.valid=true;out.count=selection_summary().count;out.own=u->owner==0;out.type=unsigned(t->id);out.name=unit_name(u);
     if(f.ut_worker(u) && u->worker.powerup)out.carried_powerup=unsigned(u->worker.powerup->unit_type->id);
-    out.building=f.ut_building(u);out.completed=f.u_completed(u);out.hp=snap.selected_hp;out.max_hp=snap.selected_max_hp;
-    out.shields=snap.selected_shields;out.max_shields=snap.selected_max_shields;out.energy=snap.selected_energy;out.max_energy=snap.selected_max_energy;
+    out.building=f.ut_building(u);out.completed=f.u_completed(u);out.hp=u->hp.integer_part();out.max_hp=t->hitpoints.integer_part();
+    if(t->has_shield){out.shields=u->shield_points.integer_part();out.max_shields=t->shield_points;}
+    if(f.ut_has_energy(u)){out.energy=u->energy.integer_part();out.max_energy=f.unit_max_energy(u).integer_part();}
     out.armor=f.unit_armor(u).integer_part();out.kills=u->kill_count;out.armor_level=f.player_upgrade_level(u->owner,t->armor_upgrade);if(t->has_shield)out.shield_level=f.player_upgrade_level(u->owner,UpgradeTypes::Protoss_Plasma_Shields);
     auto add_icon=[&](int icon,int level){
         if(icon<=0)return;
@@ -678,7 +700,8 @@ SelectionInfo Engine::selection_info()const {
     add_upgrade(armor_icon,out.armor_level);if(t->has_shield)add_upgrade(UpgradeTypes::Protoss_Plasma_Shields,out.shield_level);
     if(const auto* w=f.unit_or_subunit_ground_weapon(u)){out.ground_weapon=true;out.ground_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.ground_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_icon(w->icon,out.ground_level);}
     if(const auto* w=f.unit_or_subunit_air_weapon(u)){out.air_weapon=true;out.air_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.air_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_icon(w->icon,out.air_level);}
-    out.supply_used=snap.players[u->owner<3?u->owner:0].supply;out.supply_total=snap.players[u->owner<3?u->owner:0].supply_max;out.supply_provided=t->supply_provided.integer_part();
+    const unsigned owner=u->owner<3?u->owner:0,race=unsigned(st.players[owner].race);
+    out.supply_used=st.supply_used[owner][race].integer_part();out.supply_total=std::min(200,st.supply_available[owner][race].integer_part());out.supply_provided=t->supply_provided.integer_part();
     out.queue_count=std::min<unsigned>(5,u->build_queue.size());for(unsigned i=0;i<out.queue_count;++i)out.queue[i]=unsigned(u->build_queue[i]->id);
     auto unit_work=[&](WorkKind kind,const unit_type_t* type,int remaining){out.work=kind;out.work_icon=unsigned(type->id);out.work_name=zerg::name(type->id);if(!out.work_name)out.work_name=protoss::name(type->id);if(!out.work_name)out.work_name=terran::name(type->id);out.total=type->build_time;out.remaining=remaining;};
     if(f.unit_is_morphing_building(u) || (!out.completed && f.unit_race(u)==race_t::zerg && !out.building)){
@@ -1281,18 +1304,29 @@ UnitView Engine::Impl::unit_view(const unit_t* u,bool is_selected) const {
         }
         return view;
 }
-std::size_t Engine::visible_units(UnitView* output, std::size_t capacity) const {
-    if(!ready())return 0;
-    const auto& funcs=impl_->player->funcs();
-    std::array<bool,unit_capacity> selected{};
-    for(auto id:impl_->selected)if(const auto* unit=funcs.get_unit(id))selected[unit->index]=true;
+template<class Emit>
+std::size_t Engine::Impl::visit_visible(std::size_t capacity,Emit emit) const {
+    if(!loaded)return 0;
+    const auto& funcs=player->funcs();
+    std::array<bool,Engine::unit_capacity> marked{};
+    for(auto id:selected)if(const auto* unit=funcs.get_unit(id))marked[unit->index]=true;
     std::size_t n=0;
-    for(const auto* unit:ptr(impl_->player->st().visible_units)){
+    for(const auto* unit:ptr(player->st().visible_units)){
         if(n==capacity)break;
-        if(funcs.unit_dead(unit) || funcs.ut_turret(unit) || (impl_->fog && !player_sees(funcs,unit)))continue;
-        output[n++]=impl_->unit_view(unit,selected[unit->index]);
+        if(funcs.unit_dead(unit) || funcs.ut_turret(unit) || (fog && !player_sees(funcs,unit)))continue;
+        emit(n++,unit,marked[unit->index]);
     }
     return n;
+}
+std::size_t Engine::visible_units(UnitView* output,std::size_t capacity) const {
+    return impl_->visit_visible(capacity,[&](size_t i,const unit_t* unit,bool selected){
+        output[i]=impl_->unit_view(unit,selected);
+    });
+}
+std::size_t Engine::visible_markers(UnitMarker* output,std::size_t capacity) const {
+    return impl_->visit_visible(capacity,[&](size_t i,const unit_t* unit,bool selected){
+        output[i]={unit->sprite->position.x,unit->sprite->position.y,unsigned(unit->owner),selected};
+    });
 }
 std::size_t Engine::selected_units(UnitView* output,std::size_t capacity) const {
     if(!ready())return 0;
@@ -1325,6 +1359,21 @@ FogCell Engine::fog_cell(unsigned x,unsigned y) const {
     if(!impl_->fog)return FogCell::visible;
     const auto& tile=st.tiles[y*st.game->map_tile_width+x];
     return !(tile.visible&1)?FogCell::visible:!(tile.explored&1)?FogCell::explored:FogCell::unexplored;
+}
+void Engine::fog_alpha_row(unsigned y,uint8_t* alpha,unsigned count) const {
+    unsigned width=0;
+    if(ready()){
+        const auto& st=impl_->player->st();
+        if(y<st.game->map_tile_height){
+            width=std::min<unsigned>(count,st.game->map_tile_width);
+            const auto* row=st.tiles.data()+y*st.game->map_tile_width;
+            if(impl_->fog){
+                for(unsigned x=0;x<width;++x)
+                    alpha[x]=!(row[x].visible&1)?0:!(row[x].explored&1)?10:15;
+            }else std::fill_n(alpha,width,0);
+        }
+    }
+    std::fill(alpha+width,alpha+count,15);
 }
 CursorKind Engine::cursor_kind(int x,int y,bool targeting) const {
     if(!ready())return CursorKind::arrow;

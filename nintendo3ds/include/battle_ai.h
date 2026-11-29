@@ -237,6 +237,17 @@ class BattleAI {
   }
  }
 public:
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(active_,custom_,gas_,winner_,observing_,teams_);
+  for(auto& side:sides_){
+   archive.fields(side.enabled,side.building,side.difficulty,side.builder,side.plan,
+                  side.search,side.trained,side.built,side.waves,side.lost,side.researches,
+                  side.build_frame,side.attack_frame,side.visited_starts,side.sector,
+                  side.target,side.previous);
+   side.tactics.transfer_snapshot(archive);
+   for(auto& building:side.known)archive.fields(building.id,building.position,building.valid);
+  }
+ }
  static constexpr unsigned unit_budget=ai_unit_budget;
  void reset(bool red,bool blue,bool gas=false,bool=false,bool=false){custom_=false;observing_=false;teams_={{0,1,2}};active_={{true,true,false}};gas_=gas;sides_={};sides_[0].enabled=red;sides_[1].enabled=blue;winner_=-1;}
  void configure(const MatchSetup& setup){custom_=true;observing_=setup.observer;teams_=setup.teams;gas_=true;sides_={};winner_=-1;for(unsigned p=0;p<3;++p){active_[p]=setup.races[p]>=0;sides_[p].enabled=(setup.observer || p!=0) && active_[p];sides_[p].difficulty=setup.side_difficulty[p]<0?setup.difficulty:setup.side_difficulty[p]==0?AiDifficulty::easy:AiDifficulty::medium;}}

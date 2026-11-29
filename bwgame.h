@@ -197,6 +197,7 @@ struct state_base_copyable {
 	game_state* game;
 
 	int update_tiles_countdown;
+	uint32_t creep_revision = 0;
 
 	int order_timer_counter;
 	int secondary_order_timer_counter;
@@ -19633,6 +19634,7 @@ struct state_functions {
 
 	void set_tile_creep(xy_t<size_t> tile_pos, bool has_creep = true) {
 		size_t index = tile_pos.y * game_st.map_tile_width + tile_pos.x;
+		if (bool(st.tiles[index].flags & tile_t::flag_has_creep) != has_creep) ++st.creep_revision;
 		if (has_creep) st.tiles[index].flags |= tile_t::flag_has_creep;
 		else st.tiles[index].flags &= ~tile_t::flag_has_creep;
 

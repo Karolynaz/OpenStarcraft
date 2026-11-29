@@ -65,6 +65,11 @@ int main(){using namespace port3ds;
  assert(ground_zero<campaign::count && birds<campaign::count && emperors_flight<campaign::count);
  assert(ResultScreen::next_mission(unsigned(Scenario::bw_terran_campaign_4),true,"Terran05a.scx")==ground_zero);
  assert(ResultScreen::next_mission(unsigned(Scenario::bw_terran_campaign_4),true,"Terran05b.scx")==birds);
+ // A provisional self-route or bad filename must not strand a victory.
+ assert(ResultScreen::next_mission(unsigned(Scenario::bw_terran_campaign_4),true,"Terran04.scx")==ground_zero);
+ assert(ResultScreen::next_mission(unsigned(Scenario::bw_terran_campaign_4),true,"Terran99.scx")==ground_zero);
+ assert(ResultScreen::next_mission(unsigned(Scenario::bw_terran_campaign_4),true,"Zerg04.scx")==ground_zero);
+ assert(ResultScreen::next_mission(53,true,"")==campaign::key_index("terran11"));
  assert(ResultScreen::next_mission(campaign::missions[ground_zero].scenario,true,"Terran06.scx")==emperors_flight);
  assert(ResultScreen::next_mission(campaign::missions[ground_zero].scenario,true,"")==emperors_flight);
  assert(ResultScreen::next_mission(campaign::missions[birds].scenario,true,"Terran06.scx")==emperors_flight);
@@ -93,6 +98,21 @@ int main(){using namespace port3ds;
  assert(ResultScreen::next_mission(campaign::reckoning_scenario,true,"Bonus.scx")==dark_origin);
  assert(ResultScreen::next_mission(campaign::dark_origin_scenario,true,"Zerg10.scx")==omega);
  assert(ResultScreen::finale(campaign::omega_scenario));
+ const unsigned chapter_counts[2][3]={{10,10,10},{10,8,8}};
+ for(unsigned expansion=0;expansion<2;++expansion)for(unsigned race=0;race<3;++race){
+  auto chapter=campaign::opening(expansion!=0,race);
+  unsigned visited=0;
+  while(chapter<campaign::count){
+   const auto& entry=campaign::missions[chapter];
+   assert(entry.brood==(expansion!=0) && entry.race==race && !campaign::bonus(entry));
+   assert(++visited<=chapter_counts[expansion][race]);
+   const auto next=ResultScreen::next_mission(entry.scenario,true,"");
+   assert(ResultScreen::finale(entry.scenario)==(next>=campaign::count));
+   chapter=next;
+  }
+  assert(visited==chapter_counts[expansion][race]);
+ }
+
  Frontend zerg_route;
  zerg_route.init(root.c_str());
  for(unsigned j=brood_zerg;j!=reckoning;j=campaign::adjacent(j,1))zerg_route.completed[j]=true;
@@ -130,6 +150,27 @@ int main(){using namespace port3ds;
  branch.completed[ground_zero]=true;
  branch.open_episode(brood_terran);
  assert(branch.episode_resume==emperors_flight && !branch.completed[birds]);
+ branch.next_missions[4]="expterran05b";
+ branch.open_episode(brood_terran);
+ assert(branch.episode_resume==emperors_flight);
+
+ // An imported win on the other variant cannot rewind a later resume target.
+ branch.user_root=root;
+ branch.completed[birds]=true;
+ branch.completed[ground_zero]=false;
+ branch.next_missions[4]="expterran08";
+ assert(branch.complete_mission(campaign::missions[ground_zero].scenario,"Terran06.scx"));
+ assert(branch.completed[ground_zero] && branch.next_missions[4]=="expterran08");
+ Frontend imported;imported.init(root.c_str());
+ imported.open_episode(brood_terran);
+ assert(imported.episode_resume==beast);
+ // Finishing a late mission from a portable save may have no earlier profile.
+ imported.brood=true;
+ assert(imported.complete_mission(unsigned(Scenario::bw_protoss_campaign_5),""));
+ Frontend restored_route;restored_route.init(root.c_str());
+ restored_route.open_episode(campaign::opening(true,2));
+ assert(restored_route.episode_resume==campaign::index(unsigned(Scenario::bw_protoss_campaign_6)));
+
  assert(patriots_blood<campaign::count && beast<campaign::count);
  assert(campaign::adjacent(campaign::index(unsigned(Scenario::bw_terran_campaign_6)),1)==patriots_blood);
  assert(campaign::adjacent(patriots_blood,1)==beast);

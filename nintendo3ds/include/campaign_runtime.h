@@ -51,6 +51,12 @@ struct CampaignRuntime {
  std::array<std::array<uint8_t,20>,64> properties{};
  unsigned ping_frame=0;bwgame::xy ping{};
  bwgame::xy camera{};
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(active,cinematic,suppress_deaths,use_authored_hangars,honor_game_pause,
+    game_paused,mission,next_scenario,objective,message,message_until,camera_serial,
+    countdown_frames,countdown_paused,countdown_active,switches,scores,deaths,kills,
+    death_ids,ping_frame,ping,camera);
+ }
  std::string text(const bwgame::state& st,unsigned id)const{
   if(!id || id>st.game->map_strings.size())return {};
   if(mission==0 && id==20)return "TIP\nCircle Pad moves the cursor. A selects or gives an order; B cancels. Select selects units on screen. R+X selects the army; R+Y selects workers.";
