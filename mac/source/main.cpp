@@ -146,6 +146,18 @@ int main(int argc, char** argv) {
 				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
 				std::printf("shot %s frame=%u minerals=%d ai_workers=%u ai_army=%u ai_buildings=%u\n", arg, app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0, app.engine ? app.engine->snapshot(true, false).players[1].workers : 0, app.engine ? app.engine->snapshot(true, false).players[1].army : 0, app.engine ? app.engine->snapshot(true, false).players[1].buildings : 0);
 			}
+			else if (op == "gather" && g && app.engine) {
+				// Send the selection to the nearest visible mineral field.
+				std::vector<port3ds::UnitView> units(port3ds::Engine::unit_capacity);
+				const auto n = app.engine->visible_units(units.data(), units.size());
+				const int cx = g->cam_x + 320, cy = g->cam_y + 180;
+				long best = -1; int bx = 0, by = 0;
+				for (size_t i = 0; i < n; ++i) if (units[i].mineral) {
+					const long d = long(units[i].x - cx) * (units[i].x - cx) + long(units[i].y - cy) * (units[i].y - cy);
+					if (best < 0 || d < best) { best = d; bx = units[i].x; by = units[i].y; }
+				}
+				if (best >= 0) app.engine->command(port3ds::Command::context, bx, by);
+			}
 			else if (op == "quit") app.quit = true;
 		}
 		if (screenshot && script.empty() && ++rendered >= shot_frames) {

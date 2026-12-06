@@ -449,6 +449,23 @@ struct GameScreen {
 		v.draw_tiles(d, screen_w);
 		v.draw_sprites(d, screen_w);
 		if (v.fog_player >= 0) v.draw_fog(d, screen_w);
+		if (placing) {
+			// Ghost of the building under the cursor, drawn every other pixel.
+			const unsigned type = target_code & 0xffff;
+			const auto p = engine.placement_unit(type, world_x(mouse_x), world_y(mouse_y));
+			if (p.width && type < 228) {
+				const auto* ut = v.get_unit_type(UnitTypes(type));
+				if (ut && ut->flingy && ut->flingy->sprite && ut->flingy->sprite->image) {
+					const auto* grp = v.global_st.image_grp[size_t(ut->flingy->sprite->image->id)];
+					if (grp && !grp->frames.empty()) {
+						const int cx = p.x + p.width / 2 - cam_x, cy = p.y + p.height / 2 - cam_y;
+						int n = 0;
+						blit_grp(*grp, 0, cx - int(grp->width / 2), cy - int(grp->height / 2), d, screen_w, screen_w, screen_h,
+							[&](uint8_t c) { return uint8_t((++n & 1) ? c : 0); });
+					}
+				}
+			}
+		}
 		if (dragging && std::abs(mouse_x - drag_x) + std::abs(mouse_y - drag_y) > 6) {
 			rect r{{std::min(drag_x, mouse_x), std::min(drag_y, mouse_y)}, {std::max(drag_x, mouse_x), std::max(drag_y, mouse_y)}};
 			v.line_rectangle(d, screen_w, r, 117);
