@@ -27,7 +27,7 @@ struct LaunchRequest {
 struct MenuItem { std::string label; bool enabled = true; std::string value; };
 
 struct App {
-	enum class Screen { main, episodes, missions, skirmish, load, options, loading, briefing, game, pause, save, objectives, end_mission, result };
+	enum class Screen { title, main, episodes, missions, skirmish, load, options, loading, briefing, game, pause, save, objectives, end_mission, result };
 	Assets& assets;
 	std::string root, user_dir;
 	Audio& audio;
@@ -53,10 +53,62 @@ struct App {
 	double tick_debt = 0;
 	uint32_t result_delay = 0;
 	bool victory = false;
+	port3ds::Snapshot final_snapshot;
 	unsigned next_mission = ~0u;
 	std::map<std::string, Pcx> backgrounds;
 	int mouse_x = 320, mouse_y = 240;
 	std::string error_text;
+	struct Briefing {
+		std::vector<std::string> pages;
+		std::vector<unsigned> voices, portraits, ms;
+		std::string objectives;
+		unsigned page = 0;
+		uint32_t page_start = 0;
+		std::map<unsigned, std::vector<uint16_t>> portrait_cache;
+	} brief;
+	void load_briefing(unsigned mission) {
+		brief = Briefing();
+		const std::string stem = root + "/campaign/" + port3ds::campaign::missions[mission].key;
+		std::ifstream f(stem + ".brief", std::ios::binary);
+		std::string page; char c;
+		while (f.get(c)) { if (c == '\f') { brief.pages.push_back(page); page.clear(); } else if (c != '\r') page += c; }
+		if (!page.empty()) brief.pages.push_back(page);
+		std::ifstream a(stem + ".brief-audio"), info(stem + ".brief-info");
+		for (size_t i = 0; i < brief.pages.size(); ++i) {
+			unsigned v = 0, type = 0, portrait = 110, ms = 0;
+			if (!(a >> v)) v = 0;
+			if (!(info >> type >> portrait >> ms)) { portrait = 110; ms = 0; }
+			brief.voices.push_back(v >= 1200 && v < 2300 ? v : 0);
+			brief.portraits.push_back(portrait);
+			brief.ms.push_back(ms);
+		}
+		if (!brief.pages.empty() && brief.pages[0].find("- ") != std::string::npos && !brief.voices[0]) {
+			brief.objectives = brief.pages[0];
+			brief.pages.erase(brief.pages.begin()); brief.voices.erase(brief.voices.begin());
+			brief.portraits.erase(brief.portraits.begin()); brief.ms.erase(brief.ms.begin());
+		}
+		brief.page = 0;
+		brief.page_start = elapsed_ms;
+		if (!brief.pages.empty() && brief.voices[0]) audio.play(brief.voices[0], 0, 1);
+	}
+	const std::vector<uint16_t>& portrait_pixels(unsigned id) {
+		auto it = brief.portrait_cache.find(id);
+		if (it != brief.portrait_cache.end()) return it->second;
+		std::vector<uint16_t> px;
+		if (FILE* f = std::fopen((root + "/portraits/" + std::to_string(id) + ".bin").c_str(), "rb")) {
+			px.resize(60 * 56);
+			if (std::fread(px.data(), 2, px.size(), f) != px.size()) px.clear();
+			std::fclose(f);
+		}
+		return brief.portrait_cache.emplace(id, std::move(px)).first->second;
+	}
+	void next_brief_page() {
+		if (brief.page + 1 >= brief.pages.size()) return;
+		++brief.page;
+		brief.page_start = elapsed_ms;
+		audio.stop_effects();
+		if (brief.voices[brief.page]) audio.play(brief.voices[brief.page], 0, 1);
+	}
 
 	App(Assets& a, std::string r, std::string u, Audio& au) : assets(a), root(std::move(r)), user_dir(std::move(u)), audio(au) {
 		mkdir((user_dir + "saves").c_str(), 0755);
@@ -67,6 +119,7 @@ struct App {
 		audio.load_bank(root + "/audio/effects-all.bin", false) || audio.load_bank(root + "/audio/effects.bin", false);
 		menu_music();
 		show_main();
+		screen = Screen::title;
 	}
 
 	// ---- Persistence --------------------------------------------------------
@@ -242,7 +295,8 @@ struct App {
 		open(Screen::pause, "Game Menu", {{"Return to Game"}, {"Save Game"}, {"Load Game"}, {"Options"}, {"Mission Objectives", engine && engine->snapshot(false).campaign}, {"End Mission"}}, Screen::game);
 	}
 	void show_end_mission() {
-		open(Screen::end_mission, "End Mission", {{"Restart Mission"}, {"Quit Mission"}, {"Exit Program"}, {"Previous Menu"}}, Screen::pause);
+		const bool campaign = current_mission < port3ds::campaign::count;
+		open(Screen::end_mission, "End Mission", {{"Restart Mission", current.kind != LaunchRequest::load}, {campaign ? "Quit Mission" : "Surrender"}, {"Exit Program"}, {"Previous Menu"}}, Screen::pause);
 	}
 
 	// ---- Launching ----------------------------------------------------------
@@ -315,8 +369,9 @@ struct App {
 		if (current_mission < port3ds::campaign::count && r.kind == LaunchRequest::campaign) {
 			screen = Screen::briefing;
 			title = port3ds::campaign::missions[current_mission].title;
-			items = {{"Start"}, {"Cancel"}};
+			items = {{"Start"}, {"Next"}, {"Cancel"}};
 			selected = 0;
+			load_briefing(current_mission);
 		} else screen = Screen::game;
 	}
 	void leave_game() {
@@ -395,13 +450,15 @@ struct App {
 			break;
 		case Screen::end_mission:
 			if (index == 0) launch(current);
-			else if (index == 1) leave_game();
+			else if (index == 1) { if (items[1].label == "Surrender" && engine->surrender()) screen = Screen::game; else leave_game(); }
 			else if (index == 2) quit = true;
 			else show_pause();
 			break;
 		case Screen::objectives: show_pause(); break;
 		case Screen::briefing:
-			if (index == 0) screen = Screen::game; else leave_game();
+			if (index == 0) { audio.stop_effects(); screen = Screen::game; }
+			else if (index == 1) next_brief_page();
+			else leave_game();
 			break;
 		case Screen::result:
 			if (label == "Continue" && next_mission < port3ds::campaign::count) { LaunchRequest r; r.kind = LaunchRequest::campaign; r.mission = next_mission; launch(r); }
@@ -464,6 +521,10 @@ struct App {
 			}
 			return;
 		}
+		if (screen == Screen::title) {
+			if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_KEYDOWN) screen = Screen::main;
+			return;
+		}
 		if (!in_menu()) return;
 		switch (e.type) {
 		case SDL_MOUSEMOTION: hover = hit_item(e.motion.x, e.motion.y); break;
@@ -495,7 +556,12 @@ struct App {
 		elapsed_ms += uint32_t(dt * 1000);
 		audio.poll();
 		if (screen == Screen::loading) { if (++load_frames >= 2) finish_launch(); return; }
-		if (!game || !engine) return;
+		if (screen == Screen::title && elapsed_ms > 4000) screen = Screen::main;
+		if (screen == Screen::briefing && brief.page < brief.ms.size()) {
+			const uint32_t ms = brief.ms[brief.page] ? brief.ms[brief.page] + 900 : 6000;
+			if (elapsed_ms - brief.page_start > ms) next_brief_page();
+		}
+				if (!game || !engine) return;
 		game->anim_ms = elapsed_ms;
 		if (screen != Screen::game) return;
 		const uint8_t* keys = SDL_GetKeyboardState(nullptr);
@@ -542,9 +608,10 @@ struct App {
 	void check_result(uint64_t) {
 		const auto snap = engine->snapshot(false, false);
 		if (snap.winner < 0) return;
-		if (!result_delay) { result_delay = elapsed_ms + 2500; return; }
-		if (elapsed_ms < result_delay) return;
+		if (!result_delay) { result_delay = engine->frame() + 60; return; }
+		if (engine->frame() < result_delay) return;
 		victory = snap.winner == 0;
+		final_snapshot = engine->snapshot(true, false);
 		next_mission = ~0u;
 		std::vector<MenuItem> list;
 		if (victory && current_mission < port3ds::campaign::count) {
@@ -643,6 +710,9 @@ struct App {
 		case Screen::game:
 			game->render(out);
 			return;
+		case Screen::title:
+			draw_background(out, "glue\\title\\title.pcx", std::min(1.f, elapsed_ms / 600.f));
+			return;
 		case Screen::loading:
 			draw_background(out, "glue\\palmm\\backgnd.pcx", 0.35f);
 			text_center(out, assets.font16, "Loading...", 320, 230, gold);
@@ -661,12 +731,35 @@ struct App {
 			} else draw_list(out);
 			break;
 		case Screen::briefing: {
-			draw_background(out, "glue\\palmm\\backgnd.pcx", 0.3f);
+			draw_background(out, "glue\\palnl\\backgnd.pcx", 0.3f);
 			const auto& m = port3ds::campaign::missions[current_mission];
-			text_center(out, assets.font16, episode_name(mission_episode(current_mission)), 320, 40, 0xffa0a0a0u);
-			text_center(out, assets.font16, m.title, 320, 70, gold);
-			text(out, assets.font16, "Objectives", 80, 120, gold);
-			wrapped(out, engine ? engine->campaign_objectives() : "", 80, 150, 480, 0xffffffffu);
+			text_center(out, assets.font10, episode_name(mission_episode(current_mission)), 320, 14, 0xffa0a0a0u);
+			text_center(out, assets.font16, m.title, 320, 32, gold);
+			// Speaker portrait (doubled, as in the briefing room).
+			shade_rect(out, 28, 78, 156, 198, 0.3f);
+			frame_rect(out, 28, 78, 156, 198, 0xff408040u);
+			if (brief.page < brief.portraits.size() && brief.portraits[brief.page] < 110) {
+				const auto& px = portrait_pixels(brief.portraits[brief.page]);
+				if (!px.empty()) for (int y = 0; y < 112; ++y) for (int x = 0; x < 120; ++x) {
+					const uint16_t p = px[(y / 2) * 60 + x / 2];
+					if (!(p & 1)) continue;
+					out[(82 + y) * screen_w + 32 + x] = 0xff000000u | ((p >> 11 & 31) * 255 / 31) << 16 | ((p >> 6 & 31) * 255 / 31) << 8 | ((p >> 1 & 31) * 255 / 31);
+				}
+			}
+			shade_rect(out, 176, 78, 612, 198, 0.35f);
+			frame_rect(out, 176, 78, 612, 198, 0xff408040u);
+			text(out, assets.font16, "Objectives", 188, 84, gold);
+			wrapped(out, brief.objectives.empty() && engine ? engine->campaign_objectives() : brief.objectives, 188, 108, 410, 0xffffffffu);
+			shade_rect(out, 28, 214, 612, 404, 0.35f);
+			frame_rect(out, 28, 214, 612, 404, 0xff408040u);
+			if (brief.page < brief.pages.size()) {
+				std::string page = brief.pages[brief.page];
+				const uint32_t shown = (elapsed_ms - brief.page_start) / 25 + 1;
+				if (page.size() > shown) page.resize(shown);
+				wrapped(out, page, 40, 224, 560, 0xff60ff60u);
+				char pg[32]; std::snprintf(pg, sizeof pg, "%u / %zu", brief.page + 1, brief.pages.size());
+				text(out, assets.font8, pg, 570, 388, 0xffa0a0a0u);
+			}
 			draw_buttons(out);
 			break;
 		}
@@ -674,6 +767,23 @@ struct App {
 			draw_background(out, "glue\\palmm\\backgnd.pcx", 0.3f);
 			text_center(out, assets.font16, title, 320, 150, victory ? 0xff60ff60u : 0xffff5050u);
 			if (current_mission < port3ds::campaign::count) text_center(out, assets.font10, port3ds::campaign::missions[current_mission].title, 320, 190, gold);
+			{
+				const auto& f = final_snapshot;
+				const unsigned secs = f.frame * 42 / 1000;
+				char line[96];
+				shade_rect(out, 170, 220, 470, 380, 0.4f);
+				frame_rect(out, 170, 220, 470, 380, 0xff408040u);
+				const std::pair<const char*, long> rows[] = {
+					{"Units produced", long(f.units_completed)}, {"Structures constructed", long(f.buildings_completed)},
+					{"Minerals mined", long(f.minerals_gathered)}, {"Vespene gas harvested", long(f.gas_gathered)}};
+				int y = 236;
+				std::snprintf(line, sizeof line, "%u:%02u:%02u", secs / 3600, secs / 60 % 60, secs % 60);
+				text(out, assets.font10, "Game time", 190, y, gold); text(out, assets.font10, line, 450 - assets.font10.width(line), y, 0xffffffffu); y += 26;
+				for (auto& r : rows) {
+					std::snprintf(line, sizeof line, "%ld", r.second);
+					text(out, assets.font10, r.first, 190, y, gold); text(out, assets.font10, line, 450 - assets.font10.width(line), y, 0xffffffffu); y += 26;
+				}
+			}
 			draw_buttons(out);
 			break;
 		default:

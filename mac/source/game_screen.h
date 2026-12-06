@@ -291,6 +291,12 @@ struct GameScreen {
 				const auto& b = card[i];
 				if (x >= b.x && y >= b.y && x < b.x + 36 && y < b.y + 34) { use_button(b); return; }
 			}
+			{
+				const auto info = engine.selection_info();
+				if (info.valid && info.count == 1 && info.own && info.work == port3ds::WorkKind::training && info.queue_count > 1 && y >= 432 && y < 466 && x >= 250 && x < 250 + 5 * 38) {
+					engine.cancel_selected_work(unsigned((x - 250) / 38)); report(); return;
+				}
+			}
 			if (in_minimap(x, y)) {
 				int wx, wy; minimap_world(x, y, wx, wy);
 				if (placing || targeting) { issue_target(wx, wy); return; }
@@ -425,6 +431,7 @@ struct GameScreen {
 			if (info.max_shields > 0) { std::snprintf(buf, sizeof buf, "%d/%d", info.shields, info.max_shields); text8_center(assets.font8, buf, 204, 448, text_normal); }
 			int line = 412;
 			if (info.max_energy > 0) { std::snprintf(buf, sizeof buf, "%d/%d", info.energy, info.max_energy); text8_center(assets.font8, buf, 204, 438, text_normal); }
+			if (info.work == port3ds::WorkKind::training && info.queue_count > 1) line = 400;
 			if (info.work != port3ds::WorkKind::none && info.total > 0) {
 				const int done = std::max(0, std::min(100, (info.total - info.remaining) * 100 / std::max(1, info.total)));
 				std::snprintf(buf, sizeof buf, "%s %d%%", info.work_name && *info.work_name ? info.work_name : "Working", done);
@@ -529,7 +536,20 @@ struct GameScreen {
 				blit_sprite(out, w, 168 + int(i / 2) * 38, 396 + int(i % 2) * 38);
 			}
 		}
-		// Command card.
+		// Training queue: five slots under the progress bar, as in the original.
+		if (info.valid && info.count == 1 && info.own && info.work == port3ds::WorkKind::training && info.queue_count > 1) {
+			for (unsigned i = 0; i < 5; ++i) {
+				const int x = 250 + int(i) * 38, y = 432;
+				for (int yy = y; yy < y + 34; ++yy) for (int xx = x; xx < x + 36; ++xx)
+					if (yy == y || yy == y + 33 || xx == x || xx == x + 35) out[yy * screen_w + xx] = 0xff306030u;
+				if (i < info.queue_count && info.queue[i] != ~0u) {
+					const auto icon = engine.command_icon(info.queue[i], true);
+					const auto ii = engine.sprite_info(icon.image, icon.frame);
+					blit_sprite(out, icon, x + (36 - int(ii.width)) / 2, y + (34 - int(ii.height)) / 2);
+				}
+			}
+		}
+				// Command card.
 		const auto button = engine.command_button();
 		for (unsigned i = 0; i < card_count; ++i) {
 			const auto& b = card[i];

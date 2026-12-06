@@ -35,6 +35,7 @@ std::string find_data_root(const char* argv0, const char* override_root) {
 		candidates.push_back(b + "openbw");                 // inside .app/Contents/Resources
 		candidates.push_back(b + "../../../openbw");        // next to the .app
 		candidates.push_back(b + "../../../../nintendo3ds/local-data/3ds/openbw");
+		candidates.push_back(b + "../../../../../nintendo3ds/local-data/3ds/openbw");
 	}
 	if (char* pref = SDL_GetPrefPath("OpenBW", "OpenBW")) { candidates.push_back(std::string(pref) + "data"); SDL_free(pref); }
 	candidates.push_back(dirname(argv0) + "/../nintendo3ds/local-data/3ds/openbw");
@@ -112,6 +113,9 @@ int main(int argc, char** argv) {
 		const uint64_t now = now_ms();
 		app.update(float(std::min<uint64_t>(now - last, 250)) / 1000.f, now, screenshot != nullptr);
 		last = now;
+		// Keep the cursor inside the window while playing so edge scrolling works.
+		const bool want_grab = app.screen == pc::App::Screen::game && !screenshot;
+		if (bool(SDL_GetWindowGrab(window)) != want_grab) SDL_SetWindowGrab(window, want_grab ? SDL_TRUE : SDL_FALSE);
 		app.render(frame.data());
 		SDL_UpdateTexture(texture, nullptr, frame.data(), pc::screen_w * 4);
 		SDL_RenderClear(renderer);

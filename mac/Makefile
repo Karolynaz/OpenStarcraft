@@ -10,7 +10,7 @@ CXXFLAGS := -std=gnu++14 -O2 -g -fno-strict-aliasing -Wno-deprecated-declaration
 OBJ := build/main.o build/engine.o build/sdl2.o
 HEADERS := $(wildcard source/*.h) $(ROOT)/ui/ui.h $(wildcard $(PORT)/include/*.h) $(ROOT)/bwgame.h
 
-.PHONY: all app clean run
+.PHONY: all app clean run icon
 all: build/openbw-mac
 
 build:
@@ -36,7 +36,7 @@ APP := build/OpenBW.app
 DATA ?= $(PORT)/local-data/3ds/openbw
 SDL2_DYLIB := $(shell otool -L build/openbw-mac 2>/dev/null | awk '/libSDL2/{print $$1}')
 SDL3_DYLIB := $(firstword $(wildcard /opt/homebrew/lib/libSDL3.0.dylib /usr/local/lib/libSDL3.0.dylib))
-app: build/openbw-mac
+app: build/openbw-mac icon
 	rm -rf $(APP)
 	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Frameworks $(APP)/Contents/Resources
 	cp build/openbw-mac $(APP)/Contents/MacOS/OpenBW
@@ -54,3 +54,14 @@ app: build/openbw-mac
 		for d in campaign audio portraits maps ui; do if [ -d "$(DATA)/$$d" ]; then cp -R "$(DATA)/$$d" $(APP)/Contents/Resources/openbw/; fi; done; fi
 	codesign --force --deep --sign - $(APP)
 	@echo "Built $(APP)"
+
+# App icon cut from the title art in the player's own data (not committed).
+build/export-pcx: tools/export_pcx.cpp build/engine.o build/sdl2.o
+	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+icon: build/export-pcx
+	build/export-pcx "$(DATA)" 'glue\title\title.pcx' 205 105 270 build/icon.bmp
+	rm -rf build/OpenBW.iconset && mkdir -p build/OpenBW.iconset
+	for s in 16 32 64 128 256 512 1024; do sips -s format png -z $$s $$s build/icon.bmp --out build/OpenBW.iconset/s$$s.png >/dev/null; done
+	cd build/OpenBW.iconset && mv s16.png icon_16x16.png && cp s32.png icon_16x16@2x.png && mv s32.png icon_32x32.png && cp s64.png icon_32x32@2x.png && rm s64.png && \
+		mv s128.png icon_128x128.png && cp s256.png icon_128x128@2x.png && mv s256.png icon_256x256.png && cp s512.png icon_256x256@2x.png && mv s512.png icon_512x512.png && mv s1024.png icon_512x512@2x.png
+	iconutil -c icns build/OpenBW.iconset -o build/OpenBW.icns
