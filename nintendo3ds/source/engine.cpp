@@ -955,6 +955,18 @@ SpriteView Engine::unit_wireframe(unsigned type,int hp,int max_hp,int shields,bo
 }
 const char* Engine::error() const { return impl_->message; }
 bool Engine::ready() const { return impl_->loaded; }
+const void* Engine::native_state() const { return impl_->loaded?&impl_->player->st():nullptr; }
+std::size_t Engine::selected_indices(unsigned* output,std::size_t capacity) const {
+    if(!ready())return 0;
+    const auto& funcs=impl_->player->funcs();std::size_t n=0;
+    for(auto id:impl_->selected){
+        if(n==capacity)break;
+        const auto* unit=funcs.get_unit(id);
+        if(!unit || funcs.unit_dead(unit) || funcs.us_hidden(unit) || (impl_->fog && !player_sees(funcs,unit)))continue;
+        output[n++]=unsigned(unit->index);
+    }
+    return n;
+}
 // Reign of Fire's authored movie was framed for 640x480. Follow its actual
 // SCV transport / attacked generators until the rescued Drones begin normal gameplay.
 bool Engine::cinematic_focus(int& x,int& y)const{

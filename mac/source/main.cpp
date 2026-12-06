@@ -1,0 +1,161 @@
+// OpenBW desktop client for macOS: the port engine (campaigns, AI, saves)
+// presented in the original 640x480 PC interface.
+#include "game_screen.h"
+#include "menus.h"
+#include "mac_audio.h"
+#include <SDL.h>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <sys/stat.h>
+#include <fstream>
+#include <vector>
+
+namespace bwgame { namespace ui {
+void log_str(a_string s) { fwrite(s.data(), s.size(), 1, stdout); fflush(stdout); }
+void fatal_error_str(a_string s) { std::fprintf(stderr, "fatal error: %s\n", s.c_str()); std::terminate(); }
+}}
+
+namespace {
+uint64_t now_ms() {
+	using namespace std::chrono;
+	return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+bool file_exists(const std::string& p) { struct stat s{}; return !stat(p.c_str(), &s); }
+std::string dirname(const std::string& p) { auto i = p.find_last_of('/'); return i == std::string::npos ? "." : p.substr(0, i); }
+
+std::string find_data_root(const char* argv0, const char* override_root) {
+	auto ok = [](const std::string& d) { return file_exists(d + "/StarDat.mpq") || file_exists(d + "/stardat.mpq"); };
+	std::vector<std::string> candidates;
+	if (override_root) candidates.push_back(override_root);
+	if (const char* env = std::getenv("OPENBW_DATA")) candidates.push_back(env);
+	if (char* base = SDL_GetBasePath()) {
+		const std::string b = base; SDL_free(base);
+		candidates.push_back(b + "openbw");                 // inside .app/Contents/Resources
+		candidates.push_back(b + "../../../openbw");        // next to the .app
+		candidates.push_back(b + "../../../../nintendo3ds/local-data/3ds/openbw");
+	}
+	if (char* pref = SDL_GetPrefPath("OpenBW", "OpenBW")) { candidates.push_back(std::string(pref) + "data"); SDL_free(pref); }
+	candidates.push_back(dirname(argv0) + "/../nintendo3ds/local-data/3ds/openbw");
+	candidates.push_back("nintendo3ds/local-data/3ds/openbw");
+	candidates.push_back("../nintendo3ds/local-data/3ds/openbw");
+	for (auto& c : candidates) if (ok(c)) return c;
+	return {};
+}
+}
+
+int main(int argc, char** argv) {
+	const char* data_arg = nullptr;
+	pc::LaunchRequest direct;
+	const char* screenshot = nullptr;
+	unsigned shot_frames = 48;
+	bool fullscreen = false, mute = false;
+	std::vector<std::string> script;
+	unsigned wait_frames = 0;
+	for (int i = 1; i < argc; ++i) {
+		const std::string a = argv[i];
+		auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
+		if (a == "--data") data_arg = next();
+		else if (a == "--map") { direct.kind = pc::LaunchRequest::skirmish; direct.map = next(); }
+		else if (a == "--race") { const std::string r = next(); direct.race = r == "z" ? 0 : r == "p" ? 2 : 1; }
+		else if (a == "--campaign") { direct.kind = pc::LaunchRequest::campaign; direct.mission = unsigned(std::atoi(next())); }
+		else if (a == "--load") { direct.kind = pc::LaunchRequest::load; direct.map = next(); }
+		else if (a == "--screenshot") screenshot = next();
+		else if (a == "--frames") shot_frames = unsigned(std::atoi(next()));
+		else if (a == "--fullscreen") fullscreen = true;
+		else if (a == "--mute") mute = true;
+		else if (a == "--script") { std::ifstream f(next()); std::string l; while (std::getline(f, l)) if (!l.empty() && l[0] != '#') script.push_back(l); }
+	}
+	if (screenshot) SDL_setenv("SDL_VIDEODRIVER", "dummy", 1), SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
+		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
+		return 1;
+	}
+	const std::string root = find_data_root(argv[0], data_arg);
+	if (root.empty()) {
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenBW",
+			"Game data was not found.\n\nCopy StarDat.mpq, BrooDat.mpq and Patch_rt.mpq (plus the prepared campaign folder) into\n~/Library/Application Support/OpenBW/OpenBW/data\nor start with --data <folder>.", nullptr);
+		return 1;
+	}
+	std::printf("Data: %s\n", root.c_str());
+	pc::Assets assets;
+	if (!assets.init(root)) {
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenBW", ("Could not read the game data: " + assets.error).c_str(), nullptr);
+		return 1;
+	}
+	std::string user_dir;
+	if (char* pref = SDL_GetPrefPath("OpenBW", "OpenBW")) { user_dir = pref; SDL_free(pref); }
+	else user_dir = "./";
+
+	SDL_Window* window = SDL_CreateWindow("OpenBW", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 960,
+		SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
+	SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+	if (!renderer) renderer = SDL_CreateRenderer(window, -1, 0);
+	SDL_RenderSetLogicalSize(renderer, pc::screen_w, pc::screen_h);
+	SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, pc::screen_w, pc::screen_h);
+	SDL_ShowCursor(SDL_DISABLE);
+
+	pc::Audio audio(assets.load, mute || screenshot);
+	pc::App app(assets, root, user_dir, audio);
+	if (direct.kind != pc::LaunchRequest::none) app.launch(direct);
+
+	std::vector<uint32_t> frame(pc::screen_w * pc::screen_h);
+	uint64_t last = now_ms();
+	unsigned rendered = 0;
+	while (!app.quit) {
+		SDL_Event e;
+		while (SDL_PollEvent(&e)) {
+			if (e.type == SDL_QUIT) app.quit = true;
+			else app.event(e, now_ms());
+		}
+		const uint64_t now = now_ms();
+		app.update(float(std::min<uint64_t>(now - last, 250)) / 1000.f, now, screenshot != nullptr);
+		last = now;
+		app.render(frame.data());
+		SDL_UpdateTexture(texture, nullptr, frame.data(), pc::screen_w * 4);
+		SDL_RenderClear(renderer);
+		SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+		SDL_RenderPresent(renderer);
+		// Test hook: --script FILE runs one line per frame once a match is up:
+		// click X Y | rclick X Y | drag X0 Y0 X1 Y1 | key NAME | wait FRAMES | shot PATH | menu INDEX
+		if (!script.empty() && wait_frames) --wait_frames;
+		else if (!script.empty()) {
+			const std::string line = script.front(); script.erase(script.begin());
+			char cmd[32] = {}, arg[512] = {}; int a = 0, b = 0, c = 0, d = 0;
+			std::sscanf(line.c_str(), "%31s", cmd);
+			const std::string op = cmd;
+			auto* g = app.game.get();
+			const auto t = now_ms();
+			if (op == "click" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_up(SDL_BUTTON_LEFT, a, b, t); }
+			else if (op == "rclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, false); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
+			else if (op == "move" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->mouse_move(a, b);
+			else if (op == "drag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
+			else if (op == "key" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				SDL_Event e{}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDL_GetKeyFromName(arg); app.event(e, t);
+			}
+			else if (op == "wait" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) wait_frames = unsigned(a);
+			else if (op == "menu" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) app.activate(a);
+			else if (op == "camera" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->center_on(a, b);
+			else if (op == "shot" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
+				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
+				std::printf("shot %s frame=%u minerals=%d\n", arg, app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0);
+			}
+			else if (op == "quit") app.quit = true;
+		}
+		if (screenshot && script.empty() && ++rendered >= shot_frames) {
+			SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
+			SDL_SaveBMP(s, screenshot);
+			SDL_FreeSurface(s);
+			std::printf("Saved %s\n", screenshot);
+			break;
+		}
+		if (screenshot) SDL_Delay(1);
+	}
+	SDL_DestroyTexture(texture);
+	SDL_DestroyRenderer(renderer);
+	SDL_DestroyWindow(window);
+	SDL_Quit();
+	return 0;
+}

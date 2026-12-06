@@ -204,6 +204,10 @@ public:
     bool sprite_atlas_pixels(unsigned image,unsigned frame,unsigned owner,std::uint16_t* out,unsigned x,unsigned y) const;
     std::size_t image_types(unsigned* output, std::size_t capacity) const;
     std::uint32_t terrain_signature() const;
+    // Desktop renderer access: read-only native bwgame::state and the unit
+    // indices of the current selection. Never used by the 3DS build.
+    const void* native_state() const;
+    std::size_t selected_indices(unsigned* output,std::size_t capacity) const;
 private:
     // Advances when simulation or player actions can change HUD or map markers.
     std::uint64_t view_revision_=0;

@@ -601,6 +601,11 @@ struct ui_functions: ui_util_functions {
 	std::array<apm_t, 12> apm;
 	ui_functions(game_player player) : ui_util_functions(player.st(), current_action_state, current_replay_state), player(std::move(player)) {
 	}
+	// Render-only view of a state owned elsewhere (the desktop client draws
+	// the port engine's simulation without owning it).
+	explicit ui_functions(state& external_st) : ui_util_functions(external_st, current_action_state, current_replay_state) {
+		create_window = false;
+	}
 
 	std::function<void(a_vector<uint8_t>&, a_string)> load_data_file;
 
@@ -1201,6 +1206,8 @@ struct ui_functions: ui_util_functions {
 		// old body colour (sprite owner) but belongs to neutral, whose ring is yellow.
 		size_t color_index = st.players[u->owner].color;
 		uint8_t color = img.player_unit_colors.at(color_index)[0];
+		// Desktop play: rings by relation to the local player, as in the original.
+		if (local_player >= 0) color = u->owner == local_player ? ring_own : u->owner == 11 ? ring_neutral : ring_enemy;
 		if (unit_is_mineral_field(u) || unit_is(u, UnitTypes::Resource_Vespene_Geyser)) {
 			color = tileset_img.resource_minimap_color;
 		}
@@ -1559,19 +1566,22 @@ struct ui_functions: ui_util_functions {
 		} else if (game_st.map_height < game_st.map_width) {
 			minimap_height = minimap_height * minimap_height * game_st.map_tile_height / (minimap_width* game_st.map_tile_width);
 		}
-		if (minimap_scale > 1) {
+		if (minimap_scale > 1 || (minimap_scale > 0 && minimap_scale < 1)) {
 			minimap_width = (size_t)(minimap_width / minimap_scale + 0.5);
 			minimap_height = (size_t)(minimap_height / minimap_scale + 0.5);
 		}
 		if (screen_width < minimap_width || screen_height < minimap_height) return {};
-		int map_screen_x = 4;
-		int map_screen_y = screen_height - 4 - minimap_height;
+		int map_screen_x = minimap_x;
+		int map_screen_y = screen_height - minimap_bottom - minimap_height;
 		rect area;
 		area.from = {map_screen_x, map_screen_y};
 		area.to = area.from + xy{(int)minimap_width, (int)minimap_height};
 		return area;
 	}
 
+	int minimap_x = 4, minimap_bottom = 4;
+	int local_player = -1;
+	uint8_t ring_own = 0, ring_neutral = 0, ring_enemy = 0;
 	bool minimap_terrain = true;
 	// View zoom: the host renders the frame at window/zoom and upscales, so the
 	// minimap is drawn at 1/scale to come out at a constant on-screen size. The
