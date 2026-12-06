@@ -1,5 +1,6 @@
 #ifndef BWGAME_DATA_LOADING_H
 #define BWGAME_DATA_LOADING_H
+#include <cstddef>
 
 #include "util.h"
 #include "containers.h"
@@ -145,15 +146,21 @@ struct paged_reader {
 	std::array<uint8_t, page_size> page;
 	size_t current_page = ~(size_t)0;
 	size_t file_pointer = 0;
-	size_t file_size = 0;
+	size_t file_size = 0, reader_position = ~(size_t)0;
 	explicit paged_reader(base_reader_T& reader) : reader(reader) {
 		file_size = reader.size();
+	}
+	void read_at(size_t offset, uint8_t* dst, size_t count) {
+		if (reader_position != offset) reader.seek(offset);
+		reader_position = ~(size_t)0;
+		reader.get_bytes(dst, count);
+		reader_position = offset + count;
 	}
 	void get_bytes(uint8_t* dst, size_t n) {
 		if (left() < n) error("paged_reader: attempt to read past end");
 		if (n > page_size / 2) {
-			reader.seek(file_pointer);
-			reader.get_bytes(dst, n);
+			read_at(file_pointer, dst, n);
+			file_pointer += n;
 		} else {
 			while (n) {
 				size_t page_n = file_pointer / page_size;
@@ -163,12 +170,10 @@ struct paged_reader {
 					memcpy(dst, &page[page_offset], read_n);
 				} else {
 					if (read_n == page_size - page_offset) {
-						reader.seek(file_pointer);
-						reader.get_bytes(dst, read_n);
+						read_at(file_pointer, dst, read_n);
 					} else {
 						current_page = page_n;
-						reader.seek(page_n * page_size);
-						reader.get_bytes(page.data(), std::min(page_size, file_size - page_n * page_size));
+						read_at(page_n * page_size, page.data(), std::min(page_size, file_size - page_n * page_size));
 						memcpy(dst, &page[page_offset], read_n);
 					}
 				}
@@ -305,6 +310,11 @@ static auto get_crypt_table() {
 		}
 	}
 	return crypt_table;
+}
+
+inline const crypt_table_t& shared_crypt_table() {
+    static const auto table=get_crypt_table();
+    return table;
 }
 
 template<typename base_reader_T, bool default_little_endian = true>
@@ -829,6 +839,28 @@ static const uint8_t huffman_weight_tables[9][256 + 2] = {
 	0x00, 0x00 }
 };
 
+// Huffman allocates nodes monotonically. A per-call arena keeps the native
+// list's stable ordering and splice behavior without per-node heap traffic.
+struct huffman_pool {
+    alignas(std::max_align_t) unsigned char storage[520*64];
+    size_t used=0;
+};
+template<class T> struct huffman_allocator {
+    using value_type=T;
+    huffman_pool* pool;
+    explicit huffman_allocator(huffman_pool& pool):pool(&pool){}
+    template<class U> huffman_allocator(const huffman_allocator<U>& other):pool(other.pool){}
+    T* allocate(size_t count){
+        const size_t start=(pool->used+alignof(T)-1)&~(alignof(T)-1);
+        if(count>(sizeof(pool->storage)-start)/sizeof(T))throw std::bad_alloc();
+        pool->used=start+count*sizeof(T);
+        return reinterpret_cast<T*>(pool->storage+start);
+    }
+    void deallocate(T*,size_t){}
+    template<class U>bool operator==(const huffman_allocator<U>& other)const{return pool==other.pool;}
+    template<class U>bool operator!=(const huffman_allocator<U>& other)const{return pool!=other.pool;}
+};
+
 template<bool little_endian = true>
 size_t decompress_huffman(uint8_t* input, size_t input_size, uint8_t* output, size_t output_size) {
 	data_reader<little_endian> source_r(input, input + input_size);
@@ -838,14 +870,16 @@ size_t decompress_huffman(uint8_t* input, size_t input_size, uint8_t* output, si
 	const uint8_t* weights = huffman_weight_tables[weights_index];
 	
 	struct tree_node;
-	using tree_node_iterator = typename a_list<tree_node>::iterator;
+	using nodes=std::list<tree_node,huffman_allocator<tree_node>>;
+	using tree_node_iterator=typename nodes::iterator;
 	struct tree_node {
 		tree_node_iterator left;
 		tree_node_iterator parent;
 		int weight;
 		int symbol;
 	};
-	a_list<tree_node> all_nodes;
+	huffman_pool pool;
+	nodes all_nodes{huffman_allocator<tree_node>(pool)};
 	auto end = all_nodes.end();
 	all_nodes.push_back({end, end, 1, 0x101});
 	all_nodes.push_back({end, end, 1, 0x100});
@@ -953,6 +987,7 @@ static const int32_t adpcm_step_table[89] = {
 
 template<bool little_endian = true>
 size_t decompress_adpcm(uint8_t* input, size_t input_size, uint8_t* output, size_t output_size, size_t channels) {
+	if (output_size % sizeof(int16_t)) error("decompress_adpcm: odd PCM output size");
 	if (channels != 1 && channels != 2) error("decompress_adpcm: channel count");
 	if (!output_size) return 0;
 	data_reader<little_endian> r(input, input + input_size);
@@ -1172,7 +1207,7 @@ struct mpq_archive_file_reader {
 
 template<typename base_reader_T, bool default_little_endian = true>
 struct mpq_archive_reader {
-	crypt_table_t crypt_table = get_crypt_table();
+	const crypt_table_t& crypt_table = shared_crypt_table();
 	base_reader_T& r;
 
 	size_t sector_size;

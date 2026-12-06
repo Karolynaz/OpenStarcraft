@@ -25,18 +25,90 @@ inline void briefing_speaker_border(UiRect r){
 // Fit readable text by ellipsis/line limits, keeping the font size fixed.
 inline float ui_width(C2D_TextBuf buf,const char* value,float size){C2D_TextBufClear(buf);C2D_Text t;C2D_TextParse(&t,buf,value);float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);return w;}
 inline bool ui_fits(const char* value,float size,float width){auto measure=C2D_TextBufNew(256);if(!measure)return false;const bool fit=ui_width(measure,value,size)<=width;C2D_TextBufDelete(measure);return fit;}
+// Measure each word once. Split an overlong word on the first line and
+// reserve room for the ellipsis on the final line.
+template<class Emit>
+void ui_wrap(C2D_TextBuf measure,const char* value,float size,float width,unsigned lines,Emit emit){
+ const float space=ui_width(measure," ",size);
+ for(unsigned row=0;row<lines && *value;++row){
+  while(*value==' ' || *value=='\n' || *value=='\r')++value;
+  if(!*value)break;
+  char line[160]{};
+  unsigned used=0;
+  float used_width=0;
+  while(*value && *value!='\n' && *value!='\r'){
+   char word[151]{};
+   unsigned length=0;
+   while(value[length] && value[length]!=' ' && value[length]!='\n' &&
+         value[length]!='\r' && length<150){word[length]=value[length];++length;}
+   if(!length){++value;continue;}
+   const float word_width=ui_width(measure,word,size);
+   if(used && (used_width+space+word_width>width || used+length>=150))break;
+   if(used){line[used++]=' ';used_width+=space;}
+   if(word_width>width){
+    unsigned lo=0,hi=length;
+    while(lo<hi){
+     unsigned mid=(lo+hi+1)/2;
+     const char saved=word[mid];word[mid]=0;
+     const bool fits=ui_width(measure,word,size)<=width;
+     word[mid]=saved;
+     if(fits)lo=mid;else hi=mid-1;
+    }
+    length=std::max(1u,lo);
+   }
+   std::memcpy(line+used,word,length);
+   used+=length;value+=length;used_width+=word_width;
+   if(*value!=' ')break;
+   while(*value==' ')++value;
+  }
+  if(row+1==lines && *value){
+   do{
+    std::memcpy(line+used,"...",4);
+    if(ui_width(measure,line,size)<=width || !used)break;
+    --used;
+   }while(true);
+  }
+  emit(line,row);
+ }
+}
 inline void ui_limited(C2D_TextBuf buf,const char* value,float x,float y,float size,float width,unsigned lines,unsigned color){
  auto measure=C2D_TextBufNew(160);if(!measure)return;
- const char* at=value;const float line_height=size*30;
- for(unsigned row=0;row<lines && *at;++row){while(*at==' ' || *at=='\n' || *at=='\r')++at;if(!*at)break;char line[160]{};unsigned n=0,last_space=0;
-  while(at[n] && at[n]!='\n' && n<150){line[n]=at[n];line[n+1]=0;if(ui_width(measure,line,size)>width){line[n]=0;break;}if(at[n]==' ')last_space=n;++n;}
-  if(!n){++at;continue;}
-  if(at[n] && at[n]!='\n' && last_space && row+1<lines){n=last_space;line[n]=0;}
-  if(row+1==lines && at[n]){while(n && (std::snprintf(line+n,sizeof(line)-n,"..."),ui_width(measure,line,size)>width))line[--n]=0;}
-  ui_text(buf,line,x,y+row*line_height,size,color);at+=n;
- }
+ ui_wrap(measure,value,size,width,lines,[&](const char* line,unsigned row){
+  ui_text(buf,line,x,y+row*size*30,size,color);
+ });
  C2D_TextBufDelete(measure);
 }
+
+class CachedHudText {
+ C2D_TextBuf buffer_=nullptr,measure_=nullptr;
+ std::array<C2D_Text,6> lines_{};
+ unsigned count_=0;
+ std::string previous_;
+public:
+ ~CachedHudText(){if(buffer_)C2D_TextBufDelete(buffer_);if(measure_)C2D_TextBufDelete(measure_);}
+ void draw(const char* value,float x,float y,float size,unsigned color,bool centered=false,float width=0){
+  if(!buffer_)buffer_=C2D_TextBufNew(width?960:64);
+  if(!buffer_)return;
+  if(width && !measure_)measure_=C2D_TextBufNew(160);
+  if(width && !measure_)return;
+  if(previous_!=value){
+   previous_=value;
+   count_=0;
+   C2D_TextBufClear(buffer_);
+   auto parse=[&](const char* line,unsigned){
+    C2D_TextParse(&lines_[count_],buffer_,line);
+    C2D_TextOptimize(&lines_[count_++]);
+   };
+   if(width)ui_wrap(measure_,value,size,width,lines_.size(),parse);
+   else parse(value,0);
+  }
+  for(unsigned i=0;i<count_;++i){
+   float w=0,h=0;
+   if(centered)C2D_TextGetDimensions(&lines_[i],size,size,&w,&h);
+   C2D_DrawText(&lines_[i],C2D_WithColor,x-w/2,y+i*size*30-h/2,0,size,size,color);
+  }
+ }
+};
 inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf text,bool loading=false){
  const auto green=C2D_Color32(104,205,68,255),white=C2D_Color32(183,185,241,255);
  if(f.dialog==Frontend::Dialog::story && !loading){
@@ -73,7 +145,7 @@ inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,UiArt& menu,
  }
  art.room(f,animation,tick);art.portraits(f,animation,tick);
  if(f.briefing_loading){ui_centered(text,"Loading",{0,0,320,240},.65f,green);return;}
- const bool zerg=campaign::missions[f.mission].race==0;
+ const bool zerg=campaign::play_race(campaign::missions[f.mission])==0;
  const UiRect start={zerg?237:238,zerg?188:190,66,11};
  ui_centered(text,"Start",start,.40f,f.hover==116?bright:green);
  if(f.briefing_ready()){
@@ -90,7 +162,7 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
   art.draw("frame_top",8,8,.96f,224.f/240);
   const auto white=C2D_Color32(183,185,241,255);
   ui_text(text,"Mission briefing",200,22,.60f,white,true);
-  if(f.briefing_page<f.briefing.size())ui_limited(text,f.briefing[f.briefing_page].c_str(),26,56,Frontend::briefing_font,Frontend::briefing_width,Frontend::briefing_rows,white);
+  if(f.briefing_started && f.briefing_page<f.briefing.size())ui_limited(text,f.briefing[f.briefing_page].c_str(),26,56,Frontend::briefing_font,Frontend::briefing_width,Frontend::briefing_rows,white);
   return;
  }
  if(f.screen==Frontend::Screen::campaign){art.draw("title",0,0);return;}
@@ -130,7 +202,6 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
  const bool campaign=f.screen==Frontend::Screen::campaign;
  if(campaign){
   const float shift=340*f.slide();art.draw("campaign_left",-shift,0);art.draw("campaign_right",160+shift,0);
-  art.draw("title_button",112-shift,8,96.f/136,22.f/24);ui_centered(text,"AI tests",{int(112-shift),8,96,22},.49f,f.hover==6?bright:green);
   const char* races[3]={f.brood?"Terr":"Zerg",f.brood?"Prot":"Terr",f.brood?"Zerg":"Prot"};
   const char* names[3]={f.brood?"Terran":"Zerg",f.brood?"Protoss":"Terran",f.brood?"Zerg":"Protoss"};
   const char* episodes[3]={f.brood?"Episode V":"Episode II",f.brood?"Episode IV":"Episode I",f.brood?"Episode VI":"Episode III"};
@@ -205,16 +276,10 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
    ui_text(text,"B: Back",160,202,.39f,white,true);
   }
   else if(f.dialog==Frontend::Dialog::episode_complete){
-   ui_text(text,f.starcraft_finished?"StarCraft ending":"Episode complete",160,63,.61f,white,true);
+   ui_text(text,f.campaign_finished?(f.brood?"Brood War ending":"StarCraft ending"):"Episode complete",160,63,.61f,white,true);
    ui_centered(text,campaign::missions[f.mission].title,{32,94,256,24},.49f,white);
-   label(f.starcraft_finished?"Campaign Menu":"Next Episode",140,160,150,.50f);
-   if(!f.starcraft_finished)label("Campaign Menu",141,160,185,.47f);
-  }
-  else if(f.dialog==Frontend::Dialog::ai_tests){
-   ui_text(text,"AI observer scenarios",160,43,.55f,white,true);
-   const char* names[]={"Terran island AI vs AI","Protoss island AI vs AI","Zerg island AI vs AI","Medium vs 2 Easy (all races)"};
-   for(unsigned i=0;i<4;++i)ui_centered(text,names[i],{34,70+int(i)*28,252,24},.46f,f.hover==int(100+i)?bright:green);
-   label("Cancel",32,160,194,.44f);
+   label(f.campaign_finished?"Campaign Menu":"Next Episode",140,160,150,.50f);
+   if(!f.campaign_finished)label("Campaign Menu",141,160,185,.47f);
   }
   else if(f.dialog==Frontend::Dialog::map_list){
    ui_text(text,"Select map",160,40,.58f,white,true);

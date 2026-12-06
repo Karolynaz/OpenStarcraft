@@ -1,4 +1,5 @@
 #include "engine.h"
+#include "native_snapshot.h"
 #include "actions.h"
 #include "graphics_format.h"
 #include "battle_ai.h"
@@ -11,6 +12,7 @@
 #include "campaign_runtime.h"
 #include "campaign_map.h"
 #include "campaign_ai.h"
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
@@ -18,6 +20,8 @@
 namespace port3ds {
 using namespace bwgame;
 namespace {
+constexpr unsigned first_selection_ring=unsigned(ImageTypes::IMAGEID_Selection_Circle_22pixels);
+constexpr unsigned last_selection_ring=unsigned(ImageTypes::IMAGEID_Selection_Circle_Dashed_224pixels);
 bool player_sees(const state_functions& f,const unit_t* unit) {
     return unit->owner==0 || ((unit->sprite->visibility_flags&1) && !f.unit_is_undetected(unit,0));
 }
@@ -36,8 +40,16 @@ struct Engine::Impl {
             if(owner!=0)return state_functions::execute_trigger_action(ets,owner,rt,ra,a);
             auto camera=[&](){if(a.location>0 && unsigned(a.location)<=st.locations.size()){const auto& area=st.locations[a.location-1].area;campaign.camera=(area.from+area.to)/2;++campaign.camera_serial;}};
             switch(a.type){
-            case 5:case 30:campaign.cinematic=true;return true;
-            case 6:case 31:campaign.cinematic=false;return true;
+            case 5:
+                campaign.game_paused=campaign.honor_game_pause;
+                campaign.cinematic=true;
+                return true;
+            case 6:
+                campaign.game_paused=false;
+                campaign.cinematic=false;
+                return true;
+            case 30:campaign.cinematic=true;return true;
+            case 31:campaign.cinematic=false;return true;
             case 7:{
                 if(!(ra.flags&1)){if(a.sound_index>0 && campaign_sound_base+unsigned(a.sound_index)<audio_sound_limit)play_sound(campaign_sound_base+a.sound_index,{},nullptr,false);campaign.message=a.string_index;campaign.message_until=st.current_frame+std::max(96,a.time_n*24/1000);}
                 auto wait=a;wait.type=4;wait.time_n=std::max(1000,a.time_n);return state_functions::execute_trigger_action(ets,owner,rt,ra,wait);
@@ -65,25 +77,50 @@ struct Engine::Impl {
         }
     };
     std::unique_ptr<game_player> player;
+    std::shared_ptr<global_state> shared_assets;
+    struct MissionText {unsigned id=~0u;std::string value;};
+    mutable MissionText objectives_text,transmission_text;
+    const std::string& mission_text(MissionText& cache,unsigned id) const {
+        if(id!=cache.id){
+            cache.value=id?sound->campaign.text(player->st(),id):std::string{};
+            cache.id=id;
+        }
+        return cache.value;
+    }
+    std::string assets_root;
+    unsigned assets_tileset=~0u;
     std::unique_ptr<SoundFunctions> sound;
     char message[192] = "Not loaded";
     bool loaded = false,fog=false;
     savegame::Writer journal;std::string initial_map,initial_root;Scenario initial_scenario=Scenario::empty;MatchSetup initial_setup;
     std::unique_ptr<savegame::Reader> replay;
     savegame::Rules rules=savegame::Rules::current;
-    static_vector<unit_id_32,192> selected;
-    std::array<static_vector<unit_id_32,192>,4> groups;
+    using Selection=static_vector<unit_id_32,Engine::unit_capacity>;
+    Selection selected;
+    std::array<Selection,4> groups;
+    // Only historical journal operations retain the original selection cap.
+    unsigned selection_limit=Engine::unit_capacity;
     detail::FogMemory memory;
     std::array<int,1700> alert_hp;std::array<unsigned,1700> alert_ids{};unsigned alert_frame=0;xy alert{};
     detail::BattleAI ai;
     detail::TerranBattle battle;
     std::unique_ptr<detail::CreepGraphics> creep;
     std::unique_ptr<detail::CommandIcons> icons;
+    unsigned icons_race=~0u;
+    mutable std::uint64_t cursor_revision=~std::uint64_t(0);
+    mutable int cursor_x=0,cursor_y=0;
+    mutable CursorKind cursor=CursorKind::arrow;
     std::array<grp_t,cursor_count> cursors;
     std::array<uint16_t,256> palette{};
     std::array<uint8_t,128> team{};
     std::array<std::array<uint16_t,256>,4> team_palette;
     std::array<std::array<uint16_t,256>,7> lights;
+    mutable std::vector<uint16_t> cached_portrait_pixels;
+    mutable unsigned cached_portrait=~0u,cached_portrait_frames=0;
+    int sprite_frame_top=0,sprite_frame_bottom=0,sprite_frame_height=0;
+    template<class Emit>std::size_t visit_visible(std::size_t capacity,Emit emit) const;
+    UnitView unit_view(const unit_t* unit,bool selected) const;
+    unsigned options_for_unit(OptionPage,MenuOption*,unsigned,const unit_t*,const Selection&) const;
     unit_t* first_selected() const {
         if (!loaded) return nullptr;
         for (auto id:selected) if (auto* u=player->funcs().get_unit(id))
@@ -139,16 +176,27 @@ const char* unit_name(const unit_t* u) {
 // Use the engine collision box with a small thumbstick tolerance. Prefer
 // the nearest center when two boxes overlap; never select dead/hidden units.
 unit_t* hit_unit(state_functions& funcs, int x, int y, bool own_only,bool fog=false,bool artefacts_only=false) {
-    unit_t* best = nullptr;
-    int distance = 0x7fffffff;
-    for (auto* u : ptr(funcs.st.visible_units)) {
-        if(artefacts_only && !funcs.is_campaign_powerup(u))continue;
-        if ((fog && !player_sees(funcs,u)) || funcs.ut_turret(u) || (own_only && u->owner != 0) || funcs.unit_dead(u) ||
-            (u->sprite->flags & sprite_t::flag_hidden)) continue;
-        const auto box = funcs.unit_inner_bounding_box(u, u->sprite->position);
-        if (x < box.from.x - 6 || y < box.from.y - 6 || x > box.to.x + 6 || y > box.to.y + 6) continue;
-        const int dx = u->sprite->position.x - x, dy = u->sprite->position.y - y;
-        if (dx * dx + dy * dy < distance || (dx * dx + dy * dy==distance && best && best->owner && !u->owner)) { best = u; distance = dx * dx + dy * dy; }
+    unit_t* best=nullptr;
+    int distance=std::numeric_limits<int>::max();
+    bool tied=false;
+    const auto consider=[&](unit_t* u) {
+        if((artefacts_only && !funcs.is_campaign_powerup(u)) || funcs.ut_turret(u) ||
+           (own_only && u->owner!=0) || funcs.unit_dead(u) ||
+           (u->sprite->flags & sprite_t::flag_hidden))return;
+        const auto box=funcs.unit_sprite_inner_bounding_box(u);
+        if(x<box.from.x-6 || y<box.from.y-6 || x>box.to.x+6 || y>box.to.y+6 ||
+           (fog && !player_sees(funcs,u)))return;
+        const int dx=u->sprite->position.x-x,dy=u->sprite->position.y-y;
+        const int squared=dx*dx+dy*dy;
+        if(squared<distance || (squared==distance && best->owner && !u->owner)){
+            best=u;distance=squared;tied=false;
+        }else if(squared==distance && (best->owner==0)==(u->owner==0))tied=true;
+    };
+    for(auto* u:funcs.find_units({{x-6,y-6},{x+7,y+7}}))consider(u);
+    // Preserve visible-list order on equal-distance selections.
+    if(tied){
+        best=nullptr;distance=std::numeric_limits<int>::max();
+        for(auto* u:ptr(funcs.st.visible_units))consider(u);
     }
     return best;
 }
@@ -233,17 +281,35 @@ bool Engine::preview_map(const char* data_root,const char* map_path,MapPreview& 
 
 Engine::Engine() : impl_(new Impl) {}
 Engine::~Engine() = default;
-bool Engine::load(const char* data_root, const char* map_path, Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress) {
-    return load_with_rules(data_root,map_path,scenario,setup,progress,savegame::Rules::current);
+void Engine::unload() {
+    ++view_revision_;
+    impl_->loaded=false;
+    impl_->journal.close();
+    impl_->replay.reset();
+    impl_->sound.reset();
+    impl_->player.reset();
+    impl_->creep.reset();
+    std::vector<uint16_t>().swap(impl_->cached_portrait_pixels);
 }
-bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules) {
+bool Engine::load(const char* data_root, const char* map_path, Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress) {
+    const bool scripted=campaign::scenario(unsigned(scenario)) || (setup && setup->enabled && setup->game_type==2);
+    auto rules=scripted?savegame::Rules::staggered_campaign:savegame::Rules::current;
+    if(scenario==Scenario::bw_zerg_bonus)rules=savegame::Rules::staggered_dark_origin;
+    return load_with_rules(data_root,map_path,scenario,setup,progress,rules);
+}
+bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules,const std::vector<std::uint8_t>* saved_map) {
+    ++view_revision_;
     impl_->replay.reset();
     impl_->rules=rules;
+    impl_->objectives_text={};impl_->transmission_text={};
     impl_->journal.close();impl_->initial_root=data_root;impl_->alert_hp.fill(-1);impl_->alert_ids.fill(0);impl_->alert_frame=0;impl_->initial_map=map_path;impl_->initial_scenario=scenario;impl_->initial_setup=setup?*setup:MatchSetup{};
+    const bool patriots_blood=scenario==Scenario::bw_terran_campaign_7;
     const bool campaign=campaign::scenario(unsigned(scenario));
     const bool custom=!campaign && setup && setup->enabled;
     const bool ums=custom && setup->game_type==2;
     const bool scripted=campaign || ums;
+    const bool honor_game_pause=rules==savegame::Rules::dark_origin_pause || rules==savegame::Rules::hostile_dark_origin || rules==savegame::Rules::staggered_dark_origin;
+    const bool load_preplaced_hangars=rules==savegame::Rules::preplaced_hangars || rules==savegame::Rules::hostile_campaign || rules==savegame::Rules::staggered_campaign || honor_game_pause;
     impl_->loaded = false;
     impl_->fog=scripted || scenario==Scenario::melee || scenario==Scenario::versus_ai || scenario==Scenario::protoss_versus_ai || scenario==Scenario::zerg_versus_ai;
     if(custom && setup->observer)impl_->fog=false;
@@ -258,13 +324,22 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
     else if(custom)impl_->ai.configure(*setup);
     impl_->sound.reset();
     impl_->creep.reset();
-    impl_->icons.reset();
     impl_->player.reset();
-    for(auto& cursor:impl_->cursors)cursor=grp_t{};
+    std::vector<uint16_t>().swap(impl_->cached_portrait_pixels);
+    impl_->cached_portrait=~0u;impl_->cached_portrait_frames=0;
+
     try {
         a_vector<uint8_t> chk;
         const a_string map(map_path);
-        if (chk_path(map)) read_file(chk, map);
+        if(saved_map){
+            if(chk_path(map))chk.assign(saved_map->begin(),saved_map->end());
+            else {
+                // The MPQ reader's interface requires mutable storage for its
+                // input view, even though decompression writes into chk.
+                data_loading::mpq_data archive(const_cast<uint8_t*>(saved_map->data()),saved_map->size());
+                archive(chk,"staredit/scenario.chk");
+            }
+        }else if (chk_path(map)) read_file(chk, map);
         else {
             data_loading::mpq_file<> archive(map);
             archive(chk, "staredit/scenario.chk");
@@ -321,25 +396,59 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         }
         a_string root(data_root);
         if (!root.empty() && root.back() != '/') root += '/';
-        impl_->player.reset(new game_player);
-        auto& player = *impl_->player;
-        // Loose classic assets also allow local extraction from a user's CASC
-        // installation. The 3DS does not need to implement the CASC filesystem.
-        if (exists(root + "arr/units.dat")) {
-            player.init([&](a_vector<uint8_t>& dst, const a_string& name) {
-                a_string path = name;
-                for (auto& c : path) if (c == '\\') c = '/';
-                read_file(dst, root + path);if(progress)progress();
-            });
-        } else {
-            auto assets = data_loading::data_files_directory(root);
-            player.init([&](a_vector<uint8_t>& dst,const a_string& name){assets(dst,name);if(progress)progress();});
+        unsigned tileset=0;
+        for(size_t at=0;at+8<=chk.size();){
+            const auto length=campaign::get(chk.data()+at+4);
+            if(!std::memcmp(chk.data()+at,"ERA ",4) && length>=2)
+                tileset=(chk[at+8]|unsigned(chk[at+9])<<8)%8;
+            at+=8+length;
         }
+        const bool same_root=impl_->shared_assets && impl_->assets_root==data_root;
+        if(!same_root){
+            impl_->shared_assets.reset();
+            impl_->assets_tileset=~0u;
+            impl_->icons.reset();
+            for(auto& cursor:impl_->cursors)cursor=grp_t{};
+        }
+        const bool loose=exists(root+"arr/units.dat");
+        if(!same_root || impl_->assets_tileset!=tileset){
+            using Archive=decltype(data_loading::data_files_directory(root));
+            auto archives=loose?std::unique_ptr<Archive>{}:std::make_unique<Archive>(data_loading::data_files_directory(root));
+            auto read=[&](a_vector<uint8_t>& dst,const a_string& name){
+                if(archives)(*archives)(dst,name);
+                else {
+                    a_string path=name;
+                    for(auto& c:path)if(c=='\\')c='/';
+                    read_file(dst,root+path);
+                }
+                if(progress)progress();
+            };
+            auto assets=same_root?impl_->shared_assets:std::make_shared<global_state>();
+            if(!same_root)global_init(*assets,read,false);
+            const char* names[]={"badlands","platform","install","AshWorld","Jungle","Desert","Ice","Twilight"};
+            const auto base=a_string("Tileset/")+names[tileset];
+            a_vector<uint8_t> vf4,cv5;
+            read(vf4,base+".vf4");
+            read(cv5,base+".cv5");
+            if(impl_->assets_tileset<8) {
+                a_vector<uint8_t>{}.swap(assets->tileset_vf4[impl_->assets_tileset]);
+                a_vector<uint8_t>{}.swap(assets->tileset_cv5[impl_->assets_tileset]);
+            }
+            assets->tileset_vf4[tileset]=std::move(vf4);
+            assets->tileset_cv5[tileset]=std::move(cv5);
+            impl_->shared_assets=std::move(assets);
+            impl_->assets_root=data_root;
+            impl_->assets_tileset=tileset;
+        }
+        impl_->player=std::make_unique<game_player>();
+        auto& player=*impl_->player;
+        player.init_shared(impl_->shared_assets);
         game_load_functions loader(player.st());
         loader.load_map_data(chk.data(), chk.size(), [&]() {
             const bool melee=scenario==Scenario::melee || scenario==Scenario::ai_battle || scenario==Scenario::versus_ai || scenario==Scenario::gas_battle || scenario==Scenario::protoss_ai_battle || scenario==Scenario::protoss_versus_ai || scenario==Scenario::zerg_ai_battle || scenario==Scenario::zerg_versus_ai;
             if(scripted){
                 loader.setup_info.create_no_units=false;loader.setup_info.victory_condition=0;loader.setup_info.starting_units=0;loader.setup_info.resource_type=0;
+                loader.setup_info.load_preplaced_hangars=load_preplaced_hangars;
                 // UMS computer slots begin allied across Force boundaries. Preserve
                 // that relationship before replacing the retail AI controller;
                 // original alliance/AI triggers may change it during the mission.
@@ -367,6 +476,10 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
                 loader.setup_info.create_melee_units_for_player[i] = active && melee;
             }
         });
+        // Maps without an authored preplaced hangar still use the previous
+        // replay profile, so both executable versions can open their saves.
+        if(rules==savegame::Rules::preplaced_hangars && !loader.has_preplaced_hangars)
+            impl_->rules=savegame::Rules::authored_hangars;
         if(custom && !ums)for(unsigned p=0;p<3;++p)for(unsigned q=0;q<3;++q)if(p!=q)player.st().alliances[p][q]=setup->teams[p]==setup->teams[q]?2:0;
         if(scripted)for(const auto& trigger:player.st().game->triggers){
             for(const auto& c:trigger.conditions){if(!c.type)break;if(c.flags&2)continue;if(c.type!=1 && c.type!=5 && c.type!=6 && c.type!=7 && c.type!=16 && c.type!=17 && c.type!=23 && c.type!=2 && c.type!=3 && c.type!=4 && c.type!=11 && c.type!=12 && c.type!=14 && c.type!=15 && c.type!=21 && c.type!=22)throw std::runtime_error("Unsupported campaign trigger condition "+std::to_string(c.type));}
@@ -415,6 +528,16 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         };
         const char* tilesets[]={"badlands","platform","install","ashworld","jungle","desert","ice","twilight"};
         const auto terrain=a_string("tileset/")+tilesets[player.st().game->tileset_index];a_vector<uint8_t> wpe;load_asset(wpe,terrain+".wpe");
+        // The frame crop can sit above or below the GRP origin. Measure the
+        // loaded art once, including overlays, shadows and effects.
+        impl_->sprite_frame_top=impl_->sprite_frame_bottom=impl_->sprite_frame_height=0;
+        for(const auto& grp:player.st().global->grps)for(const auto& frame:grp.frames){
+            const int top=int(frame.offset.y)-int(grp.height/2);
+            const int height=int(frame.size.y);
+            impl_->sprite_frame_top=std::min(impl_->sprite_frame_top,top);
+            impl_->sprite_frame_bottom=std::max(impl_->sprite_frame_bottom,top+height);
+            impl_->sprite_frame_height=std::max(impl_->sprite_frame_height,height);
+        }
         if(wpe.size()!=1024)throw std::runtime_error("Palette bounds");
         for(unsigned i=0;i<256;++i)impl_->palette[i]=((wpe[i*4]>>3)<<11)|((wpe[i*4+1]>>3)<<6)|((wpe[i*4+2]>>3)<<1)|1;
         auto team=pcx("game/tunit.pcx");if(team.size()<128)throw std::runtime_error("Team palette bounds");std::copy_n(team.begin(),128,impl_->team.begin());
@@ -438,6 +561,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         // Original cursor canvases are 128x128 with the pointer hotspot at
         // (64,64). Keep the native frame offsets; do not center cropped frames.
         auto load_cursors=[&](auto&& read){for(unsigned i=0;i<cursor_count;++i){
+            if(!impl_->cursors[i].frames.empty())continue;
             a_vector<uint8_t> bytes;read(bytes,a_string("cursor/")+cursor_file(i)+".grp");
             auto grp=read_grp(data_loading::data_reader_le(bytes.data(),bytes.data()+bytes.size()));
             if(grp.width!=128 || grp.height!=128 || grp.frames.empty() || grp.frames.size()>16)throw std::runtime_error("Cursor GRP bounds");
@@ -448,15 +572,30 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         if(scripted || scenario_race(scenario)==0 || (custom && (setup->races[1]==0 || setup->races[2]==0))){impl_->creep.reset(new detail::CreepGraphics);impl_->creep->load(player.st(),terrain,impl_->palette,load_asset);}
         // UI art is optional for loose-asset installations; core gameplay can
         // retain its text menu if the original command assets were not supplied.
-        try {impl_->icons.reset(new detail::CommandIcons);impl_->icons->load(load_asset,pcx,ums?unsigned(player.st().players[0].race):scenario_race(scenario));}
-        catch(const std::exception&){impl_->icons.reset();}
+        const unsigned race=ums?unsigned(player.st().players[0].race):scenario_race(scenario);
+        if(!impl_->icons || race!=impl_->icons_race){
+            impl_->icons.reset();
+            try {
+                auto icons=std::make_unique<detail::CommandIcons>();
+                icons->load(load_asset,pcx,race);
+                impl_->icons=std::move(icons);
+                impl_->icons_race=race;
+            }catch(const std::exception&){}
+        }
         impl_->sound.reset(new Impl::SoundFunctions(player.st()));
         impl_->sound->fog=impl_->fog;
+        impl_->sound->campaign.use_authored_hangars=rules==savegame::Rules::authored_hangars ||
+                                                  load_preplaced_hangars;
+        impl_->sound->campaign.honor_game_pause=honor_game_pause;
         impl_->sound->campaign.active=scripted;impl_->sound->campaign.mission=campaign::index(unsigned(scenario));
         if(scripted)for(size_t at=0;at+8<=chk.size();){unsigned n=data_loading::value_at<uint32_t,true>(chk.data()+at+4);if(!std::memcmp(chk.data()+at,"UPRP",4)){if(n>64*20 || n%20)throw std::runtime_error("Campaign unit property bounds");for(unsigned i=0;i<n/20;++i)std::copy_n(chk.data()+at+8+i*20,20,impl_->sound->campaign.properties[i].begin());}at+=8+n;}
         if(scripted){
             impl_->sound->campaign_ai.load(load_asset);
-            impl_->sound->campaign_ai.use_valued_regions=rules==savegame::Rules::current;
+            auto& ai=impl_->sound->campaign_ai;
+            ai.stagger=rules==savegame::Rules::staggered_campaign || rules==savegame::Rules::staggered_dark_origin;
+            ai.filter_attack_targets=ai.stagger || rules==savegame::Rules::hostile_campaign || rules==savegame::Rules::hostile_dark_origin;
+            impl_->sound->campaign_ai.use_valued_regions=rules!=savegame::Rules::early_bw_zerg;
+            impl_->sound->campaign_ai.use_location_alliances=patriots_blood;
         }
         presentation_assets.reset();
         if(progress)progress();
@@ -465,7 +604,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         // generators start damaged; the Psi Disrupter and other missions keep
         // their original HP and native destruction / victory triggers.
         if(scenario==Scenario::bw_zerg_campaign_2)for(auto* u:ptr(player.st().player_units[7]))if(loader.unit_is(u,UnitTypes::Special_Power_Generator) && u->hp>fp8::integer(150))loader.set_unit_hp(u,fp8::integer(150));
-        if(scenario==Scenario::bw_zerg_campaign && rules==savegame::Rules::current)detail::CampaignRuntime::prepare_burrowed_ambushers(loader);
+        if(scenario==Scenario::bw_zerg_campaign && rules!=savegame::Rules::early_bw_zerg)detail::CampaignRuntime::prepare_burrowed_ambushers(loader);
         impl_->loaded = true;
         std::snprintf(impl_->message, sizeof impl_->message, "Loaded %ux%u tiles", width, height);
         return true;
@@ -478,9 +617,68 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
 }
 // A private map-local tile bank is built while audio is unloaded. GPU terrain
 // uploads then read only the viewport's tiles, independent of map variety.
+bool Engine::load_terrain(const char* data_root,TerrainData& output) const {
+    if(!ready())return false;
+    try {
+        const auto& st=impl_->player->st();
+        const auto& game=*st.game;
+        const char* names[]={"badlands","platform","install","ashworld","jungle","desert","ice","twilight"};
+        a_string root(data_root);
+        if(!root.empty() && root.back()!='/')root+='/';
+        const auto base=a_string("tileset/")+names[game.tileset_index];
+        a_vector<uint8_t> vx4,vr4;
+        if(exists(root+"arr/units.dat")){
+            read_file(vx4,root+base+".vx4");
+            read_file(vr4,root+base+".vr4");
+        }else{
+            auto assets=data_loading::data_files_directory(root);
+            assets(vx4,base+".vx4");
+            assets(vr4,base+".vr4");
+        }
+
+        TerrainData terrain;
+        terrain.width=game.map_tile_width;
+        terrain.height=game.map_tile_height;
+        terrain.palette=impl_->palette;
+        terrain.map.reserve(st.tiles_mega_tile_index.size());
+        std::vector<int> mega_ids(vx4.size()/32,-1),mini_ids(vr4.size()/64,-1);
+        for(const unsigned id:st.tiles_mega_tile_index){
+            if(id>=mega_ids.size())throw std::runtime_error("Terrain VX4 bounds");
+            if(mega_ids[id]<0){
+                std::array<uint16_t,16> tile;
+                for(unsigned i=0;i<tile.size();++i){
+                    const unsigned offset=id*32+i*2;
+                    const unsigned entry=vx4[offset]|vx4[offset+1]<<8;
+                    const unsigned mini=entry>>1;
+                    if(mini>=mini_ids.size())throw std::runtime_error("Terrain VR4 bounds");
+                    if(mini_ids[mini]<0){
+                        mini_ids[mini]=terrain.minitiles.size();
+                        terrain.minitiles.emplace_back();
+                        std::copy_n(vr4.data()+mini*64,64,terrain.minitiles.back().begin());
+                    }
+                    tile[i]=(mini_ids[mini]<<1)|(entry&1);
+                }
+                mega_ids[id]=terrain.megatiles.size();
+                terrain.megatiles.push_back(tile);
+            }
+            terrain.map.push_back(mega_ids[id]);
+        }
+        output=std::move(terrain);
+        return true;
+    } catch(const std::exception& e) {
+        std::snprintf(impl_->message,sizeof impl_->message,"%s",e.what());
+        return false;
+    }
+}
+
 bool Engine::write_terrain(const char* data_root,const char* output){
     if(!ready())return false;
-    FILE* out=nullptr;const std::string temporary=std::string(output)+".tmp";
+    FILE* out=nullptr;
+    bool opened=false;
+    auto io_error=[](const char* stage){
+        const int code=errno;
+        return std::runtime_error(std::string(stage)+" (SD error "+std::to_string(code)+")");
+    };
     try{
         const auto& st=impl_->player->st();const auto& game=*st.game;
         const char* names[]={"badlands","platform","install","ashworld","jungle","desert","ice","twilight"};
@@ -491,29 +689,61 @@ bool Engine::write_terrain(const char* data_root,const char* output){
         auto pixel=[&](unsigned id,unsigned x,unsigned y){const auto off=id*32+((y/8)*4+x/8)*2;if(off+2>vx4.size())throw std::runtime_error("Terrain VX4 bounds");const unsigned mini=vx4[off]|vx4[off+1]<<8,src=mini/2*64+(y%8)*8+((mini&1)?7-x%8:x%8);if(src>=vr4.size())throw std::runtime_error("Terrain VR4 bounds");return impl_->palette[vr4[src]];};
         std::vector<unsigned short> ids(st.tiles_mega_tile_index.begin(),st.tiles_mega_tile_index.end());
         std::sort(ids.begin(),ids.end());ids.erase(std::unique(ids.begin(),ids.end()),ids.end());
-        out=std::fopen(temporary.c_str(),"wb");if(!out)throw std::runtime_error("Cannot create map terrain cache on SD");
-        auto put=[&](unsigned v){unsigned char b[4]={uint8_t(v),uint8_t(v>>8),uint8_t(v>>16),uint8_t(v>>24)};if(std::fwrite(b,1,4,out)!=4)throw std::runtime_error("Terrain cache write failed");};
-        if(std::fwrite("OB3DTRN1",1,8,out)!=8)throw std::runtime_error("Terrain cache write failed");
+        // This cache is disposable. Graphics validates the signature and exact
+        // file size before use and rebuilds an interrupted write on next launch.
+        out=std::fopen(output,"wb");
+        if(!out)throw io_error("Cannot open terrain cache");
+        opened=true;
+        auto put=[&](unsigned v){unsigned char b[4]={uint8_t(v),uint8_t(v>>8),uint8_t(v>>16),uint8_t(v>>24)};if(std::fwrite(b,1,4,out)!=4)throw io_error("Cannot write terrain cache");};
+        if(std::fwrite("OB3DTRN1",1,8,out)!=8)throw io_error("Cannot write terrain cache");
         put(game.map_tile_width);put(game.map_tile_height);put(terrain_signature());put(ids.size());
         for(auto id:st.tiles_mega_tile_index)put(std::lower_bound(ids.begin(),ids.end(),id)-ids.begin());
         // Minimap colors sample native map terrain, without UI start markers.
-        for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){const unsigned wx=(x*2+1)*game.map_width/256,wy=(y*2+1)*game.map_height/256;const auto value=pixel(st.tiles_mega_tile_index[wy/32*game.map_tile_width+wx/32],wx%32,wy%32);unsigned char b[2]={uint8_t(value),uint8_t(value>>8)};if(std::fwrite(b,1,2,out)!=2)throw std::runtime_error("Minimap cache write failed");}
-        for(auto id:ids){uint16_t tile[1024];for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)tile[y*32+x]=pixel(id,x,y);if(std::fwrite(tile,2,1024,out)!=1024)throw std::runtime_error("Terrain cache write failed");}
-        const int closed=std::fclose(out);out=nullptr;if(closed || std::rename(temporary.c_str(),output))throw std::runtime_error("Cannot finish map terrain cache");return true;
-    }catch(const std::exception& e){if(out)std::fclose(out);std::remove(temporary.c_str());std::snprintf(impl_->message,sizeof impl_->message,"%s",e.what());return false;}
+        for(unsigned y=0;y<128;++y)for(unsigned x=0;x<128;++x){const unsigned wx=(x*2+1)*game.map_width/256,wy=(y*2+1)*game.map_height/256;const auto value=pixel(st.tiles_mega_tile_index[wy/32*game.map_tile_width+wx/32],wx%32,wy%32);unsigned char b[2]={uint8_t(value),uint8_t(value>>8)};if(std::fwrite(b,1,2,out)!=2)throw io_error("Cannot write minimap cache");}
+        for(auto id:ids){uint16_t tile[1024];for(unsigned y=0;y<32;++y)for(unsigned x=0;x<32;++x)tile[y*32+x]=pixel(id,x,y);if(std::fwrite(tile,2,1024,out)!=1024)throw io_error("Cannot write terrain cache");}
+        if(std::fflush(out))throw io_error("Cannot flush terrain cache");
+        const int closed=std::fclose(out);
+        out=nullptr;
+        if(closed)throw io_error("Cannot close terrain cache");
+        return true;
+    }catch(const std::exception& e){
+        if(out)std::fclose(out);
+        if(opened)std::remove(output);
+        std::snprintf(impl_->message,sizeof impl_->message,"%s",e.what());
+        return false;
+    }
 }
 
-bool Engine::surrender(){savegame::Writer::Guard record(impl_->journal,{frame(),savegame::surrender});if(ready() && impl_->sound->campaign.active){impl_->sound->st.players[0].victory_state=2;return true;}return ready() && !impl_->battle.enabled() && impl_->ai.surrender();}
+bool Engine::surrender(){
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::surrender});if(ready() && impl_->sound->campaign.active){impl_->sound->st.players[0].victory_state=2;return true;}return ready() && !impl_->battle.enabled() && impl_->ai.surrender();}
 bool Engine::tick() {
+    ++view_revision_;
     if(impl_->replay)return replay_step();
     return simulate_frame();
 }
 bool Engine::simulate_frame() {
     if (!impl_->loaded) return false;
     try {
+        if(impl_->sound->campaign.game_paused){
+            // Trigger waits and transmissions advance during the authored pause.
+            ++impl_->sound->st.current_frame;
+            impl_->sound->process_triggers();
+            return true;
+        }
+        // Phase timers cost two clock reads per phase, only while profiling.
+        auto* const clock=profile_clock_;
+        std::uint64_t mark=clock?clock():0;
+        auto lap=[&](std::uint64_t& total){if(clock){const auto now=clock();total+=now-mark;mark=now;}};
+        if(clock)++phases_.ticks;
         if(impl_->sound->campaign.active){impl_->sound->campaign.advance();impl_->sound->campaign.rescue(*impl_->sound);}
+        lap(phases_.scripts_us);
         impl_->sound->next_frame();
+        lap(phases_.native_us);
+        if(impl_->sound->campaign.game_paused)return true;
         if(impl_->sound->campaign.active)impl_->sound->campaign_ai.step(*impl_->sound);
+        if(impl_->initial_scenario==Scenario::bw_zerg_campaign_5)
+            impl_->sound->campaign.true_colors_opening(*impl_->sound);
         if(impl_->initial_scenario==Scenario::bw_zerg_campaign_2 && !count_units(0,7,false)){
             auto& f=*impl_->sound;action_state state;action_functions commands(f.st,state);
             for(auto* u:ptr(f.st.visible_units))if((u->owner==1 || u->owner==2) && (f.unit_is(u,UnitTypes::Terran_Marine) || f.unit_is(u,UnitTypes::Hero_Jim_Raynor_Marine)) && u->order_type->id==Orders::AttackMove){
@@ -522,10 +752,14 @@ bool Engine::simulate_frame() {
                 if(target){commands.action_select(u->owner,u);commands.action_order(u->owner,f.get_order_type(Orders::AttackUnit),target->sprite->position,target,nullptr,false);}
             }
         }
+        lap(phases_.scripts_us);
         impl_->ai.step(*impl_->player);
+        lap(phases_.ai_us);
         impl_->battle.step(*impl_->player);
+        lap(phases_.battle_us);
         for(auto* u:ptr(impl_->player->st().player_units[0]))if(u->index<1700){unsigned id=impl_->sound->get_unit_id_32(u).raw_value;int hp=u->hp.raw_value;if(impl_->alert_ids[u->index]==id && impl_->alert_hp[u->index]>hp && u->last_attacking_player!=0){impl_->alert_frame=frame();impl_->alert=u->sprite->position;}impl_->alert_hp[u->index]=hp;impl_->alert_ids[u->index]=id;}
         if(impl_->fog)impl_->memory.update(impl_->player->funcs());
+        lap(phases_.fog_us);
         return true;
     } catch (const std::exception& e) {
         std::snprintf(impl_->message, sizeof impl_->message, "%s", e.what());
@@ -542,11 +776,48 @@ std::size_t Engine::drain_sounds(SoundEvent* out, std::size_t capacity) {
 }
 unsigned Engine::dropped_sounds() const { return impl_->sound?impl_->sound->dropped:0; }
 void Engine::advance_wall_time(std::uint64_t us) {if(ready() && impl_->battle.enabled())impl_->journal.append({frame(),savegame::elapsed,int(uint32_t(us)),int(uint32_t(us>>32))});if(ready())impl_->battle.elapsed(impl_->player->funcs(),us);}
-Snapshot Engine::snapshot() const {
+SelectionSummary Engine::selection_summary() const {
+    SelectionSummary result;
+    if(!ready())return result;
+    if(summary_revision_==view_revision_)return cached_summary_;
+    const auto& f=impl_->player->funcs();
+    bool workers_only=true;
+    for(auto id:impl_->selected){
+        const auto* u=f.get_unit(id);
+        if(!u || f.unit_dead(u))continue;
+        if(!f.ut_worker(u))workers_only=false;
+        if(impl_->fog && !player_sees(f,u))continue;
+        if(result.count++==0){
+            result.own=u->owner==0;
+            result.production=result.own && (f.ut_building(u) || f.unit_is(u,UnitTypes::Zerg_Larva));
+        }
+    }
+    result.production=result.production && result.count==1;
+    result.workers_only=workers_only && result.count>0;
+    cached_summary_=result;
+    summary_revision_=view_revision_;
+    return result;
+}
+AlertView Engine::latest_alert() const {
+    if(!ready())return {};
+    const auto& campaign=impl_->sound->campaign;
+    if(campaign.ping_frame>impl_->alert_frame)
+        return {campaign.ping_frame,campaign.ping.x,campaign.ping.y};
+    return {impl_->alert_frame,impl_->alert.x,impl_->alert.y};
+}
+const std::string& Engine::campaign_objectives() const {
+    return impl_->mission_text(impl_->objectives_text,ready()?impl_->sound->campaign.objective:0);
+}
+const std::string& Engine::campaign_transmission() const {
+    const unsigned id=ready() && frame()<impl_->sound->campaign.message_until?impl_->sound->campaign.message:0;
+    return impl_->mission_text(impl_->transmission_text,id);
+}
+Snapshot Engine::snapshot(bool count_units,bool include_campaign_text) const {
     Snapshot s;
     if (!impl_->loaded) return s;
     auto& st = impl_->player->st();
-    s.alert_frame=impl_->alert_frame;s.alert_x=impl_->alert.x;s.alert_y=impl_->alert.y;if(impl_->sound->campaign.ping_frame>s.alert_frame){s.alert_frame=impl_->sound->campaign.ping_frame;s.alert_x=impl_->sound->campaign.ping.x;s.alert_y=impl_->sound->campaign.ping.y;}
+    const auto alert=latest_alert();
+    s.alert_frame=alert.frame;s.alert_x=alert.x;s.alert_y=alert.y;
     s.frame = st.current_frame;
     s.width = st.game->map_tile_width; s.height = st.game->map_tile_height;
     s.minerals = st.current_minerals[0]; s.gas = st.current_gas[0];
@@ -569,12 +840,22 @@ Snapshot Engine::snapshot() const {
         s.selection=funcs.ut_worker(u) ? SelectionKind::workers : funcs.unit_is(u,UnitTypes::Terran_Command_Center) ?
             SelectionKind::command_center : funcs.unit_is(u,UnitTypes::Terran_Barracks) ? SelectionKind::barracks : SelectionKind::other;
     }
-    for(auto id:impl_->selected) if(auto* u=funcs.get_unit(id)) if(!funcs.unit_dead(u) && (!impl_->fog || player_sees(funcs,u))) ++s.selected;
-    s.workers_only=s.selected>0;for(auto id:impl_->selected)if(auto* u=funcs.get_unit(id))if(!funcs.unit_dead(u) && !funcs.ut_worker(u))s.workers_only=false;
+    const auto selection=selection_summary();
+    s.selected=selection.count;s.workers_only=selection.workers_only;
     s.campaign=campaign::scenario(unsigned(impl_->initial_scenario));s.scripted=impl_->sound->campaign.active;s.countdown_active=s.scripted && impl_->sound->campaign.countdown_active;s.countdown_seconds=impl_->sound->campaign.countdown();
 
 
-    if(s.scripted){const auto& c=impl_->sound->campaign;s.next_scenario=c.text(impl_->player->st(),c.next_scenario);s.objectives=c.text(impl_->player->st(),c.objective);s.transmission=frame()<c.message_until?c.text(impl_->player->st(),c.message):"";s.mission_camera_serial=c.camera_serial;s.mission_camera_x=c.camera.x;s.mission_camera_y=c.camera.y;}
+    if(s.scripted){
+        const auto& c=impl_->sound->campaign;
+        if(include_campaign_text){
+            s.next_scenario=c.text(impl_->player->st(),c.next_scenario);
+            s.objectives=campaign_objectives();
+            s.transmission=campaign_transmission();
+        }
+        s.mission_camera_serial=c.camera_serial;
+        s.mission_camera_x=c.camera.x;
+        s.mission_camera_y=c.camera.y;
+    }
     s.observer=impl_->ai.observer() || impl_->battle.enabled(); s.winner=impl_->battle.enabled()?impl_->battle.winner():impl_->ai.winner();if(s.scripted){int result=impl_->player->st().players[0].victory_state;s.winner=result>=3?0:result==2?1:-1;}
     s.benchmark=impl_->battle.enabled();s.battle_seconds=impl_->battle.seconds();s.end_reason=impl_->battle.reason();
     s.score[0]=impl_->battle.score(0);s.score[1]=impl_->battle.score(1);
@@ -585,30 +866,45 @@ Snapshot Engine::snapshot() const {
         const auto player_race=static_cast<unsigned>(st.players[p].race);
         v.supply=st.supply_used[p][player_race].integer_part(); v.supply_max=std::min(200,st.supply_available[p][player_race].integer_part());
         v.ai=impl_->ai.enabled(p) || (p<2 && impl_->battle.enabled()); v.trained=impl_->ai.trained(p); v.built=impl_->ai.built(p); v.waves=impl_->ai.waves(p); v.lost=p<2 && impl_->battle.enabled()?impl_->battle.lost(p):impl_->ai.lost(p);
-        for(const auto& u:st.player_units[p]) if(!funcs.unit_dead(&u) && !funcs.ut_turret(&u)) {
+        if(count_units || s.winner>=0)for(const auto& u:st.player_units[p]) if(!funcs.unit_dead(&u) && !funcs.ut_turret(&u)) {
             ++v.live;
             if(funcs.ut_worker(&u)) ++v.workers;
             else if(funcs.ut_building(&u)) ++v.buildings;
             else ++v.army;
         }
     }
-    for (unsigned p = 0; p != 12; ++p)
+    if(count_units)for (unsigned p = 0; p != 12; ++p)
         for (const auto& u : st.player_units[p]) { (void)u; ++s.units; }
     return s;
 }
 SelectionInfo Engine::selection_info()const {
     SelectionInfo out;if(!ready())return out;const auto* u=impl_->first_selected();if(!u)return out;
-    const auto& f=impl_->player->funcs();const auto* t=u->unit_type;const auto snap=snapshot();
-    out.valid=true;out.count=snap.selected;out.own=u->owner==0;out.type=unsigned(t->id);out.name=unit_name(u);
+    const auto& f=impl_->player->funcs();const auto* t=u->unit_type;const auto& st=impl_->player->st();
+    out.valid=true;out.count=selection_summary().count;out.own=u->owner==0;out.type=unsigned(t->id);out.name=unit_name(u);
     if(f.ut_worker(u) && u->worker.powerup)out.carried_powerup=unsigned(u->worker.powerup->unit_type->id);
-    out.building=f.ut_building(u);out.completed=f.u_completed(u);out.hp=snap.selected_hp;out.max_hp=snap.selected_max_hp;
-    out.shields=snap.selected_shields;out.max_shields=snap.selected_max_shields;out.energy=snap.selected_energy;out.max_energy=snap.selected_max_energy;
+    out.building=f.ut_building(u);out.completed=f.u_completed(u);out.hp=u->hp.integer_part();out.max_hp=t->hitpoints.integer_part();
+    if(t->has_shield){out.shields=u->shield_points.integer_part();out.max_shields=t->shield_points;}
+    if(f.ut_has_energy(u)){out.energy=u->energy.integer_part();out.max_energy=f.unit_max_energy(u).integer_part();}
     out.armor=f.unit_armor(u).integer_part();out.kills=u->kill_count;out.armor_level=f.player_upgrade_level(u->owner,t->armor_upgrade);if(t->has_shield)out.shield_level=f.player_upgrade_level(u->owner,UpgradeTypes::Protoss_Plasma_Shields);
-    auto add_upgrade=[&](UpgradeTypes id){if(id==UpgradeTypes::None)return;const auto* up=f.get_upgrade_type(id);if(up->icon<0)return;for(unsigned i=0;i<out.upgrade_count;++i)if(out.upgrades[i].icon==unsigned(up->icon))return;if(out.upgrade_count<out.upgrades.size())out.upgrades[out.upgrade_count++]={unsigned(up->icon),f.player_upgrade_level(u->owner,id)};};
-    add_upgrade(t->armor_upgrade);if(t->has_shield)add_upgrade(UpgradeTypes::Protoss_Plasma_Shields);
-    if(const auto* w=f.unit_or_subunit_ground_weapon(u)){out.ground_weapon=true;out.ground_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.ground_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_upgrade(w->damage_upgrade);}
-    if(const auto* w=f.unit_or_subunit_air_weapon(u)){out.air_weapon=true;out.air_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.air_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_upgrade(w->damage_upgrade);}
-    out.supply_used=snap.players[u->owner<3?u->owner:0].supply;out.supply_total=snap.players[u->owner<3?u->owner:0].supply_max;out.supply_provided=t->supply_provided.integer_part();
+    auto add_icon=[&](int icon,int level){
+        if(icon<=0)return;
+        for(unsigned i=0;i<out.upgrade_count;++i)if(out.upgrades[i].icon==unsigned(icon))return;
+        if(out.upgrade_count<out.upgrades.size())out.upgrades[out.upgrade_count++]={unsigned(icon),level};
+    };
+    auto add_upgrade=[&](UpgradeTypes id,int level){if(id!=UpgradeTypes::None)add_icon(f.get_upgrade_type(id)->icon,level);};
+    UpgradeTypes armor_icon=t->armor_upgrade;
+    // Static building armor uses a race icon even when no upgrade applies.
+    if(out.building && (armor_icon==UpgradeTypes::None || f.get_upgrade_type(armor_icon)->icon<=0)){
+        const auto race=f.unit_race(u);
+        if(race==race_t::terran)armor_icon=UpgradeTypes::Terran_Vehicle_Plating;
+        if(race==race_t::zerg)armor_icon=UpgradeTypes::Zerg_Carapace;
+        if(race==race_t::protoss)armor_icon=UpgradeTypes::Protoss_Ground_Armor;
+    }
+    add_upgrade(armor_icon,out.armor_level);if(t->has_shield)add_upgrade(UpgradeTypes::Protoss_Plasma_Shields,out.shield_level);
+    if(const auto* w=f.unit_or_subunit_ground_weapon(u)){out.ground_weapon=true;out.ground_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.ground_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_icon(w->icon,out.ground_level);}
+    if(const auto* w=f.unit_or_subunit_air_weapon(u)){out.air_weapon=true;out.air_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.air_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_icon(w->icon,out.air_level);}
+    const unsigned owner=u->owner<3?u->owner:0,race=unsigned(st.players[owner].race);
+    out.supply_used=st.supply_used[owner][race].integer_part();out.supply_total=std::min(200,st.supply_available[owner][race].integer_part());out.supply_provided=t->supply_provided.integer_part();
     out.queue_count=std::min<unsigned>(5,u->build_queue.size());for(unsigned i=0;i<out.queue_count;++i)out.queue[i]=unsigned(u->build_queue[i]->id);
     auto unit_work=[&](WorkKind kind,const unit_type_t* type,int remaining){out.work=kind;out.work_icon=unsigned(type->id);out.work_name=zerg::name(type->id);if(!out.work_name)out.work_name=protoss::name(type->id);if(!out.work_name)out.work_name=terran::name(type->id);out.total=type->build_time;out.remaining=remaining;};
     if(f.unit_is_morphing_building(u) || (!out.completed && f.unit_race(u)==race_t::zerg && !out.building)){
@@ -620,7 +916,9 @@ SelectionInfo Engine::selection_info()const {
     else if(out.queue_count){const auto* type=u->build_queue.front();unit_work(WorkKind::training,type,u->current_build_unit && !f.unit_dying(u->current_build_unit)?u->current_build_unit->remaining_build_time:type->build_time);}
     return out;
 }
-bool Engine::cancel_selected_work(unsigned slot){savegame::Writer::Guard record(impl_->journal,{frame(),savegame::cancel,int(slot)});
+bool Engine::cancel_selected_work(unsigned slot){
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::cancel,int(slot)});
     const auto info=selection_info();if(!info.valid || info.count!=1 || !info.own || info.work==WorkKind::none || slot>=5)return false;
     auto* u=impl_->first_selected();action_state state;action_functions a(impl_->player->st(),state);a.action_select(0,u);bool ok=false;
     if(info.work==WorkKind::training){if(slot>=info.queue_count)return false;
@@ -638,9 +936,22 @@ bool Engine::cancel_selected_work(unsigned slot){savegame::Writer::Guard record(
     impl_->command_message=ok?"Production cancelled":"Cannot cancel this production";return ok;
 }
 SpriteView Engine::selection_wireframe()const {
-    const auto info=selection_info();if(!info.valid || !impl_->icons || !impl_->icons->has_wireframes)return {};
-    const unsigned damage=info.hp>=info.max_hp?0:info.hp>info.max_hp/3?1:2,shield=info.shields>0?1:0;
-    return {0,0,detail::wireframe_image,info.type+228*(damage+3*shield),11,false,false,0,255};
+    const auto info=selection_info();
+    return info.valid?unit_wireframe(info.type,info.hp,info.max_hp,info.shields):SpriteView{};
+}
+SpriteView Engine::unit_wireframe(unsigned type,int hp,int max_hp,int shields,bool group)const {
+    if(type>=228 || !impl_->icons)return {};
+    const unsigned shield=shields>0?1:0;
+    if(group && type<impl_->icons->group_wireframes.frames.size()){
+        const auto& tile=impl_->icons->group_wireframes.frames[type];
+        if(tile.size.x && tile.size.y){
+            const unsigned damage=hp<max_hp?std::min(8,1+(max_hp-std::max(0,hp))*8/max_hp):0;
+            return {0,0,group_wireframe_image,type+228*(damage+9*shield),11,false,false,0,255};
+        }
+    }
+    if(!impl_->icons->has_wireframes)return {};
+    const unsigned damage=hp>=max_hp?0:hp>max_hp/3?1:2;
+    return {0,0,detail::wireframe_image,type+228*(damage+3*shield),11,false,false,0,255};
 }
 const char* Engine::error() const { return impl_->message; }
 bool Engine::ready() const { return impl_->loaded; }
@@ -669,7 +980,9 @@ unsigned Engine::count_units(unsigned owner,unsigned type,bool completed) const 
 }
 bool Engine::researched(unsigned tech) const {return ready() && tech<44 && impl_->player->funcs().player_has_researched(0,static_cast<TechTypes>(tech));}
 unsigned Engine::upgrade_level(unsigned type) const {return ready() && type<61?impl_->player->funcs().player_upgrade_level(0,static_cast<UpgradeTypes>(type)):0;}
-bool Engine::select(int x, int y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::select,x,y});
+bool Engine::select(int x, int y) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::select,x,y});
     if (!ready()) return false;
     auto& funcs = impl_->player->funcs();
     auto* nearest = hit_unit(funcs,x,y,false,impl_->fog);
@@ -684,19 +997,44 @@ bool Engine::select(int x, int y) {savegame::Writer::Guard record(impl_->journal
 unsigned Engine::own_unit_at(int x,int y)const{
     if(!ready())return 0;auto& f=impl_->player->funcs();auto* u=hit_unit(f,x,y,true,impl_->fog);return u?f.get_unit_id_32(u).raw_value:0;
 }
-unsigned Engine::select_similar(int x,int y,int cx,int cy){savegame::Writer::Guard record(impl_->journal,{frame(),savegame::similar,x,y,cx,cy});
+unsigned Engine::select_similar(int x,int y,int cx,int cy,int width,int height){
+    ++view_revision_;
+    // Keep the existing record for the default viewport. A zoomed viewport
+    // packs each signed map coordinate and its extent into one journal field.
+    const savegame::Record selection = width==400 && height==240
+        ? savegame::Record{frame(),savegame::similar_all,x,y,cx,cy}
+        : savegame::Record{frame(),savegame::similar_view,x,y,
+                           (width<<16)|(cx&0xffff),(height<<16)|(cy&0xffff)};
+    savegame::Writer::Guard record(impl_->journal,selection);
     if(!ready())return 0;auto& f=impl_->player->funcs();auto* target=hit_unit(f,x,y,true,impl_->fog);if(!target)return 0;
     if(f.ut_building(target)){select(x,y);return impl_->selected.size();}
     impl_->selected.clear();
     for(auto* u:ptr(f.st.player_units[0])){
         if(u->unit_type!=target->unit_type || f.unit_dead(u) || f.ut_turret(u) || f.us_hidden(u) || (impl_->fog && !player_sees(f,u)))continue;
-        const auto pos=u->sprite->position;if(pos.x<cx || pos.y<cy || pos.x>=cx+400 || pos.y>=cy+240)continue;
-        if(impl_->selected.size()==192)break;impl_->selected.push_back(f.get_unit_id_32(u));
+        const auto pos=u->sprite->position;if(pos.x<cx || pos.y<cy || pos.x>=cx+width || pos.y>=cy+height)continue;
+        if(impl_->selected.size()==impl_->selection_limit)break;impl_->selected.push_back(f.get_unit_id_32(u));
     }
     impl_->command_message="Matching units on screen selected";return impl_->selected.size();
 }
-void Engine::clear_selection() {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::clear}); impl_->selected.clear(); }
-bool Engine::activate(int x,int y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::activate,x,y});
+void Engine::clear_selection() {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::clear}); impl_->selected.clear(); }
+void Engine::deselect_passengers() {
+    if(!ready() || impl_->selected.empty())return;
+    const auto& f=impl_->player->funcs();
+    const auto end=std::remove_if(impl_->selected.begin(),impl_->selected.end(),[&](auto id){
+        const auto* unit=f.get_unit(id);
+        return unit && f.u_loaded(unit);
+    });
+    const auto size=end-impl_->selected.begin();
+    if(size==impl_->selected.size())return;
+    impl_->journal.append({frame(),savegame::deselect_passengers});
+    impl_->selected.resize(size);
+    ++view_revision_;
+}
+bool Engine::activate(int x,int y) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::activate,x,y});
     if(!ready()) return false;
     if(impl_->ai.observer() || impl_->battle.enabled()) { const bool ok=select(x,y); impl_->command_message=ok?"Observer selection":"Selection cleared"; return ok; }
     auto& f=impl_->player->funcs();
@@ -719,27 +1057,37 @@ bool Engine::activate(int x,int y) {savegame::Writer::Guard record(impl_->journa
     if(!current || current->owner!=0) { const bool ok=select(x,y); impl_->command_message=ok?"Unit selected":"Select a unit first"; return ok; }
     return command(Command::context,x,y);
 }
-unsigned Engine::select_army(int cx,int cy) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::army,cx,cy});
+unsigned Engine::select_army(int cx,int cy,int width,int height) {
+    ++view_revision_;
+    const savegame::Record selection = width==400 && height==240
+        ? savegame::Record{frame(),savegame::army_all,cx,cy}
+        : savegame::Record{frame(),savegame::army_view,cx,cy,width,height};
+    savegame::Writer::Guard record(impl_->journal,selection);
     impl_->selected.clear();
     if(!ready()) return 0;
     const auto& f=impl_->player->funcs();
     for(const auto* u:ptr(impl_->player->st().visible_units)) {
         if(u->owner!=0 || f.unit_dead(u) || f.ut_turret(u) || !f.u_completed(u) || f.ut_worker(u) || f.ut_building(u) || f.us_hidden(u) || f.unit_is(u,UnitTypes::Zerg_Larva) || f.unit_is(u,UnitTypes::Zerg_Egg) || f.unit_is(u,UnitTypes::Zerg_Cocoon) || f.unit_is(u,UnitTypes::Zerg_Lurker_Egg)) continue;
         const auto p=u->sprite->position;
-        if(p.x<cx || p.x>=cx+400 || p.y<cy || p.y>=cy+240) continue;
-        if(impl_->selected.size()==192) break;
+        if(p.x<cx || p.x>=cx+width || p.y<cy || p.y>=cy+height) continue;
+        if(impl_->selected.size()==impl_->selection_limit) break;
         impl_->selected.push_back(f.get_unit_id_32(u));
     }
     return impl_->selected.size();
 }
-unsigned Engine::select_workers(int camera_x,int camera_y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::workers,camera_x,camera_y});
+unsigned Engine::select_workers(int camera_x,int camera_y,int width,int height) {
+    ++view_revision_;
+    const savegame::Record selection = width==400 && height==240
+        ? savegame::Record{frame(),savegame::workers_all,camera_x,camera_y}
+        : savegame::Record{frame(),savegame::workers_view,camera_x,camera_y,width,height};
+    savegame::Writer::Guard record(impl_->journal,selection);
     impl_->selected.clear();
     if(!ready()) return 0;
     const auto& f=impl_->player->funcs();
     for(const auto* u:ptr(impl_->player->st().visible_units)) {
         if(u->owner!=0 || f.unit_dead(u) || !f.u_completed(u) || !f.ut_worker(u) || f.us_hidden(u)) continue;
-        const auto pos=u->sprite->position;if(camera_x>=0 && (pos.x<camera_x || pos.x>=camera_x+400 || pos.y<camera_y || pos.y>=camera_y+240))continue;
-        if(impl_->selected.size()==192) break;
+        const auto pos=u->sprite->position;if(camera_x>=0 && (pos.x<camera_x || pos.x>=camera_x+width || pos.y<camera_y || pos.y>=camera_y+height))continue;
+        if(impl_->selected.size()==impl_->selection_limit) break;
         impl_->selected.push_back(f.get_unit_id_32(u));
     }
     return impl_->selected.size();
@@ -752,12 +1100,14 @@ bool Engine::store_group(unsigned slot) {savegame::Writer::Guard record(impl_->j
         if(!f.unit_dead(u) && (!impl_->fog || player_sees(f,u))) impl_->groups[slot].push_back(id);
     return !impl_->groups[slot].empty();
 }
-bool Engine::recall_group(unsigned slot,int* x,int* y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::recall,int(slot)});
+bool Engine::recall_group(unsigned slot,int* x,int* y) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::recall,int(slot)});
     if(slot>=4 || !ready()) return false;
     impl_->selected.clear();
     const auto& f=impl_->player->funcs();
     int sx=0,sy=0;
-    static_vector<unit_id_32,192> retained;
+    Impl::Selection retained;
     for(auto id:impl_->groups[slot]) if(auto* u=f.get_unit(id)) {
         if(f.unit_dead(u) || (u->owner!=0 && !impl_->ai.observer() && !impl_->battle.enabled())) continue;
         retained.push_back(id);
@@ -827,7 +1177,9 @@ PlacementView Engine::placement(Command kind,int x,int y) const {
     if(kind!=Command::depot && kind!=Command::barracks && kind!=Command::refinery)return {};
     return placement_unit(static_cast<unsigned>(kind==Command::depot?UnitTypes::Terran_Supply_Depot:kind==Command::refinery?UnitTypes::Terran_Refinery:UnitTypes::Terran_Barracks),x,y);
 }
-bool Engine::command(Command command, int x, int y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::command,int(command),x,y});
+bool Engine::command(Command command, int x, int y) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::command,int(command),x,y});
     auto fail = [&](const char* why) { impl_->command_message = why; return false; };
     if (!ready()) return fail("Load game with L first");
     auto& player = *impl_->player;
@@ -852,6 +1204,18 @@ bool Engine::command(Command command, int x, int y) {savegame::Writer::Guard rec
         // For workers, the explicit item hit wins over Follow/selecting the
         // overlapping friendly unit; pickup still requires physical contact.
         if(funcs.ut_worker(u))if(auto* item=hit_unit(funcs,x,y,false,impl_->fog,true))target=item;
+        if (command == Command::context) {
+            const auto* order = funcs.get_default_order(funcs.default_action(u), u, {x,y}, target, nullptr);
+            message = "Move / interact / rally";
+            if (order) {
+                switch (order->id) {
+                case Orders::MoveToMinerals: message = "Gather minerals"; break;
+                case Orders::MoveToGas: message = "Gather gas"; break;
+                case Orders::AttackDefault: message = "Attack target"; break;
+                default: break;
+                }
+            }
+        }
         // Issue group actions in native batches of at most twelve. Buildings
         // are single-select; no upstream selection limits are changed.
         static_vector<unit_t*,12> batch;
@@ -871,11 +1235,8 @@ bool Engine::command(Command command, int x, int y) {savegame::Writer::Guard rec
             batch.push_back(member); if(batch.size()==12) issue();
         }
         issue();
-        if (command == Command::context) {
-            message = target && funcs.unit_is_mineral_field(target) ? "Gather minerals" :
-                target && funcs.unit_is_refinery(target) && target->owner==0 ? "Gather gas" :
-                target && target->owner > 0 && target->owner < 3 ? "Attack target" : "Move / interact / rally";
-        } else message=command==Command::stop ? "Stop" : command==Command::primary ? "Siege mode toggled" : "Attack-move to cursor";
+        if (command != Command::context)
+            message=command==Command::stop ? "Stop" : command==Command::primary ? "Siege mode toggled" : "Attack-move to cursor";
         break;
     }
     case Command::train: {
@@ -912,8 +1273,13 @@ bool Engine::command(Command command, int x, int y) {savegame::Writer::Guard rec
     return true;
 }
 unsigned Engine::options(OptionPage page,MenuOption* output,unsigned capacity) const {
-    if(!ready())return 0;const auto* u=impl_->first_selected();if(!u || u->owner!=0)return 0;
-    const auto& f=impl_->player->funcs();unsigned n=0;
+    if(!ready())return 0;
+    return impl_->options_for_unit(page,output,capacity,impl_->first_selected(),impl_->selected);
+}
+unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsigned capacity,
+                                       const unit_t* u,const Selection& selection) const {
+    if(!u || u->owner!=0)return 0;
+    const auto& f=player->funcs();unsigned n=0;
     auto add=[&](const char* name,OptionKind kind,unsigned id,bool target,bool enabled,int minerals=0,int gas=0) {
         if(n>=capacity)return;auto& o=output[n++];o.icon=~0u;o.code=option_code(kind,id);o.target=target;o.enabled=enabled;
         auto order_icon=[&](Orders order){const auto* type=f.get_order_type(order);if(type->highlight>=0)o.icon=unsigned(type->highlight);else if(unsigned(type->tech_type)<44)o.icon=unsigned(f.get_tech_type(type->tech_type)->icon);};
@@ -921,7 +1287,7 @@ unsigned Engine::options(OptionPage page,MenuOption* output,unsigned capacity) c
         case OptionKind::build:case OptionKind::addon:case OptionKind::train:case OptionKind::morph:o.icon=id;break;
         case OptionKind::research:o.icon=f.get_tech_type(TechTypes(id))->icon;break;
         case OptionKind::upgrade:o.icon=f.get_upgrade_type(UpgradeTypes(id))->icon;break;
-        case OptionKind::order:order_icon(Orders(id));if(id==unsigned(Orders::RechargeShieldsBattery))o.icon=unsigned(UnitTypes::Protoss_Shield_Battery);break;
+        case OptionKind::order:order_icon(id==unsigned(Orders::MoveUnload)?Orders::Unload:Orders(id));if(id==unsigned(Orders::RechargeShieldsBattery))o.icon=unsigned(UnitTypes::Protoss_Shield_Battery);break;
         case OptionKind::stim:o.icon=f.get_tech_type(TechTypes::Stim_Packs)->icon;break;
         case OptionKind::siege:order_icon(f.unit_is(u,UnitTypes::Terran_Siege_Tank_Siege_Mode)?Orders::Unsieging:Orders::Sieging);break;
         case OptionKind::cloak:order_icon(f.u_cloaked(u)?Orders::Decloak:Orders::Cloak);break;
@@ -982,16 +1348,21 @@ unsigned Engine::options(OptionPage page,MenuOption* output,unsigned capacity) c
     auto ability=[&](const char* name,Orders order,TechTypes tech) {
         const auto* type=f.get_tech_type(tech);char label[64];if(type->energy_cost)std::snprintf(label,sizeof label,"%s (%u energy)",name,unsigned(type->energy_cost));else if(tech==TechTypes::Spider_Mines)std::snprintf(label,sizeof label,"%s (%u left)",name,unsigned(f.unit_spider_mine_count(u)));else std::snprintf(label,sizeof label,"%s",name);
         bool enabled=false;
-        for(auto id:impl_->selected)if(const auto* caster=f.get_unit(id))if(caster->owner==0 && caster->unit_type==u->unit_type && !f.unit_dead(caster) && f.unit_can_use_tech(caster,type) && caster->energy>=fp8::integer(type->energy_cost))enabled=true;
+        for(auto id:selection)if(const auto* caster=f.get_unit(id))if(caster->owner==0 && caster->unit_type==u->unit_type && !f.unit_dead(caster) && f.unit_can_use_tech(caster,type) && caster->energy>=fp8::integer(type->energy_cost))enabled=true;
         const auto index=n;add(label,OptionKind::order,unsigned(order),true,enabled);if(n>index)output[index].icon=unsigned(type->icon);
+    };
+    auto transport_options=[&](){
+        const bool can_unload=!f.loaded_units(u).empty() && f.unit_can_receive_order(u,f.get_order_type(Orders::Unload),0);
+        add("Load unit",OptionKind::order,unsigned(Orders::PickupTransport),true,f.unit_provides_space(u));
+        add("Unload all",OptionKind::unload,0,false,can_unload);
+        add("Unload at target",OptionKind::order,unsigned(Orders::MoveUnload),true,can_unload && f.u_flying(u));
     };
     switch(u->unit_type->id) {
     case UnitTypes::Zerg_Queen:case UnitTypes::Hero_Matriarch:
         ability("Parasite",Orders::CastParasite,TechTypes::Parasite);ability("Spawn Broodlings",Orders::CastSpawnBroodlings,TechTypes::Spawn_Broodlings);ability("Ensnare",Orders::CastEnsnare,TechTypes::Ensnare);ability("Infest Command Center",Orders::CastInfestation,TechTypes::Infestation);break;
     case UnitTypes::Zerg_Defiler:case UnitTypes::Hero_Unclean_One:
         ability("Dark Swarm",Orders::CastDarkSwarm,TechTypes::Dark_Swarm);ability("Plague",Orders::CastPlague,TechTypes::Plague);ability("Consume",Orders::CastConsume,TechTypes::Consume);break;
-    case UnitTypes::Zerg_Overlord:case UnitTypes::Hero_Yggdrasill:
-        add("Load unit",OptionKind::order,unsigned(Orders::PickupTransport),true,f.unit_provides_space(u));add("Unload all",OptionKind::unload,0,false,!f.loaded_units(u).empty());break;
+    case UnitTypes::Zerg_Overlord:case UnitTypes::Hero_Yggdrasill:transport_options();break;
     case UnitTypes::Protoss_High_Templar:
         ability("Psionic Storm",Orders::CastPsionicStorm,TechTypes::Psionic_Storm);ability("Hallucination",Orders::CastHallucination,TechTypes::Hallucination);
         add("Merge nearest Templar",OptionKind::merge,0,false,true);break;
@@ -1005,7 +1376,7 @@ unsigned Engine::options(OptionPage page,MenuOption* output,unsigned capacity) c
         ability("Feedback",Orders::CastFeedback,TechTypes::Feedback);ability("Mind Control",Orders::CastMindControl,TechTypes::Mind_Control);ability("Maelstrom",Orders::CastMaelstrom,TechTypes::Maelstrom);break;
     case UnitTypes::Protoss_Arbiter:case UnitTypes::Hero_Danimoth:ability("Recall",Orders::CastRecall,TechTypes::Recall);ability("Stasis Field",Orders::CastStasisField,TechTypes::Stasis_Field);break;
     case UnitTypes::Protoss_Corsair:case UnitTypes::Hero_Raszagal:ability("Disruption Web",Orders::CastDisruptionWeb,TechTypes::Disruption_Web);break;
-    case UnitTypes::Protoss_Shuttle:add("Load unit",OptionKind::order,unsigned(Orders::PickupTransport),true,true);add("Unload all",OptionKind::unload,0,false,!f.loaded_units(u).empty());break;
+    case UnitTypes::Protoss_Shuttle:transport_options();break;
     case UnitTypes::Terran_Marine:case UnitTypes::Hero_Jim_Raynor_Marine:case UnitTypes::Terran_Firebat:case UnitTypes::Hero_Gui_Montag:add("Stim Packs",OptionKind::stim,0,false,f.unit_can_use_tech(u,f.get_tech_type(TechTypes::Stim_Packs)));break;
     case UnitTypes::Terran_Siege_Tank_Tank_Mode:case UnitTypes::Terran_Siege_Tank_Siege_Mode:case UnitTypes::Hero_Edmund_Duke_Tank_Mode:case UnitTypes::Hero_Edmund_Duke_Siege_Mode:add("Toggle Siege Mode",OptionKind::siege,0,false,f.unit_can_use_tech(u,f.get_tech_type(TechTypes::Tank_Siege_Mode)));break;
     case UnitTypes::Terran_Vulture:case UnitTypes::Hero_Jim_Raynor_Vulture:ability("Spider Mine",Orders::PlaceMine,TechTypes::Spider_Mines);break;
@@ -1016,7 +1387,7 @@ unsigned Engine::options(OptionPage page,MenuOption* output,unsigned capacity) c
     case UnitTypes::Terran_Medic:ability("Heal",Orders::MedicHeal,TechTypes::Healing);ability("Restoration",Orders::CastRestoration,TechTypes::Restoration);ability("Optical Flare",Orders::CastOpticalFlare,TechTypes::Optical_Flare);break;
     case UnitTypes::Terran_Science_Vessel:case UnitTypes::Hero_Magellan:ability("Defensive Matrix",Orders::CastDefensiveMatrix,TechTypes::Defensive_Matrix);ability("EMP Shockwave",Orders::CastEMPShockwave,TechTypes::EMP_Shockwave);ability("Irradiate",Orders::CastIrradiate,TechTypes::Irradiate);break;
     case UnitTypes::Terran_Battlecruiser:case UnitTypes::Hero_Hyperion:case UnitTypes::Hero_Norad_II:case UnitTypes::Hero_Gerard_DuGalle:ability("Yamato Gun",Orders::FireYamatoGun,TechTypes::Yamato_Gun);break;
-    case UnitTypes::Terran_Dropship:add("Load unit",OptionKind::order,unsigned(Orders::PickupTransport),true,true);add("Unload all",OptionKind::unload,0,false,!f.loaded_units(u).empty());break;
+    case UnitTypes::Terran_Dropship:transport_options();break;
     default:break;
     }
     if(page==OptionPage::secondary) {
@@ -1026,15 +1397,28 @@ unsigned Engine::options(OptionPage page,MenuOption* output,unsigned capacity) c
     }
     return n;
 }
-bool Engine::perform(unsigned code,int x,int y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::perform,int(code),x,y});
+bool Engine::perform(unsigned code,int x,int y) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::perform,int(code),x,y});
     auto fail=[&](const char* m){impl_->command_message=m;return false;};
     if(!ready())return fail("Load a scenario first");
     if(impl_->ai.enabled(0) || impl_->battle.enabled())return fail("Observer: AI controls both armies");
     const auto kind=static_cast<OptionKind>(code>>16);const unsigned id=code&65535;
-    struct SelectionRestore{Impl* p;static_vector<unit_id_32,192> saved;bool restore=false;~SelectionRestore(){if(restore)p->selected=saved;}} selection{impl_.get(),impl_->selected,false};
+    struct SelectionRestore{Impl* p;Impl::Selection saved;bool restore=false;~SelectionRestore(){if(restore)p->selected=saved;}} selection{impl_.get(),impl_->selected,false};
     if(impl_->selected.size()>1 && (kind==OptionKind::merge || kind==OptionKind::morph || kind==OptionKind::train || kind==OptionKind::stim || kind==OptionKind::siege || kind==OptionKind::cloak || kind==OptionKind::order || kind==OptionKind::unload || kind==OptionKind::burrow)){
-        unit_id_32 chosen{};for(auto uid:selection.saved){impl_->selected.clear();impl_->selected.push_back(uid);MenuOption rows[32];unsigned count=options(OptionPage::primary,rows,32);for(unsigned i=0;i<count;++i)if(rows[i].code==code && rows[i].enabled){chosen=uid;break;}if(chosen.raw_value)break;}
-        impl_->selected=selection.saved;if(chosen.raw_value && !impl_->selected.empty() && impl_->selected.front().raw_value!=chosen.raw_value){auto it=std::find(impl_->selected.begin(),impl_->selected.end(),chosen);std::rotate(impl_->selected.begin(),it,it+1);selection.restore=true;}
+        unit_id_32 chosen{};
+        const auto& funcs=impl_->player->funcs();
+        Impl::Selection candidate;
+        for(auto uid:selection.saved){
+            const auto* unit=funcs.get_unit(uid);
+            if(!unit || funcs.unit_dead(unit) || (impl_->fog && !player_sees(funcs,unit)))continue;
+            candidate.clear();candidate.push_back(uid);
+            MenuOption rows[32];
+            const unsigned count=impl_->options_for_unit(OptionPage::primary,rows,32,unit,candidate);
+            for(unsigned i=0;i<count;++i)if(rows[i].code==code && rows[i].enabled){chosen=uid;break;}
+            if(chosen.raw_value)break;
+        }
+        if(chosen.raw_value && !impl_->selected.empty() && impl_->selected.front().raw_value!=chosen.raw_value){auto it=std::find(impl_->selected.begin(),impl_->selected.end(),chosen);std::rotate(impl_->selected.begin(),it,it+1);selection.restore=true;}
     }
     auto* u=impl_->first_selected();if(!u || u->owner!=0)return fail("Select an own unit/building");
     auto& p=*impl_->player;auto& f=p.funcs();action_state state;action_functions a(p.st(),state);a.action_select(0,u);bool ok=false;
@@ -1122,10 +1506,11 @@ bool Engine::perform(unsigned code,int x,int y) {savegame::Writer::Guard record(
                 if(!f.unit_can_use_tech(member,f.get_tech_type(tech)))continue;
                 if(f.u_requires_detector(member))a.action_decloak(0);else if(member->energy>=fp8::integer(f.get_tech_type(tech)->energy_cost))a.action_cloak(0);else continue;
                 ok=true; // Native action_cloak changes state but returns false.
-            } else if(kind==OptionKind::unload) {if(!f.loaded_units(member).empty()) {a.action_unload_all(0,false);ok=true;}}
+            } else if(kind==OptionKind::unload)ok=a.action_unload_all(0,false)||ok;
             else if(kind==OptionKind::order && id<unsigned(Orders::None)) {
                 const auto order=static_cast<Orders>(id);
-                const bool ground=order==Orders::CastDarkSwarm || order==Orders::CastPlague || order==Orders::CastEnsnare || order==Orders::CastPsionicStorm || order==Orders::CastStasisField || order==Orders::CastRecall || order==Orders::CastMaelstrom || order==Orders::CastDisruptionWeb || order==Orders::PlaceMine || order==Orders::CastEMPShockwave || order==Orders::CastScannerSweep || order==Orders::NukePaint || order==Orders::AttackMove || order==Orders::Move || order==Orders::Patrol;
+                if(order==Orders::MoveUnload && (!f.u_flying(member) || f.loaded_units(member).empty()))continue;
+                const bool ground=order==Orders::CastDarkSwarm || order==Orders::CastPlague || order==Orders::CastEnsnare || order==Orders::CastPsionicStorm || order==Orders::CastStasisField || order==Orders::CastRecall || order==Orders::CastMaelstrom || order==Orders::CastDisruptionWeb || order==Orders::PlaceMine || order==Orders::CastEMPShockwave || order==Orders::CastScannerSweep || order==Orders::NukePaint || order==Orders::AttackMove || order==Orders::Move || order==Orders::Patrol || order==Orders::MoveUnload;
                 auto* target=ground?nullptr:hit_unit(f,x,y,false,impl_->fog);
                 ok=a.action_order(0,a.get_order_type(static_cast<Orders>(id)),{x,y},target,nullptr,false)||ok;
             }
@@ -1134,7 +1519,9 @@ bool Engine::perform(unsigned code,int x,int y) {savegame::Writer::Guard record(
     if(!ok)return fail("Unavailable: prerequisites, resources, energy or target");
     impl_->command_message="Command accepted";return true;
 }
-bool Engine::move_selected(int x, int y) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::move,x,y});
+bool Engine::move_selected(int x, int y) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::move,x,y});
     if (!ready() || impl_->ai.enabled(0) || impl_->battle.enabled()) return false;
     auto& player = *impl_->player;
     auto& funcs = player.funcs();
@@ -1147,20 +1534,63 @@ bool Engine::move_selected(int x, int y) {savegame::Writer::Guard record(impl_->
     commands.action_select(0, u);
     return commands.action_order(0, commands.get_order_type(Orders::Move), {x, y}, nullptr, nullptr, false);
 }
-std::size_t Engine::visible_units(UnitView* output, std::size_t capacity) const {
-    if (!ready()) return 0;
-    const auto& funcs = impl_->player->funcs();
-    std::size_t n = 0;
-    for (const auto* u : ptr(impl_->player->st().visible_units)) {
-        if (n == capacity) break;
-        if (funcs.unit_dead(u) || funcs.ut_turret(u) || (impl_->fog && !player_sees(impl_->player->funcs(),u))) continue;
+UnitView Engine::Impl::unit_view(const unit_t* u,bool is_selected) const {
+        const auto& funcs=player->funcs();
         const auto* t = u->unit_type;
-        const bool selected=std::find(impl_->selected.begin(),impl_->selected.end(),funcs.get_unit_id_32(u))!=impl_->selected.end();
         unsigned cargo=0;for(auto* passenger:funcs.loaded_units(u)){(void)passenger;++cargo;}
-        output[n++] = {u->sprite->position.x, u->sprite->position.y, static_cast<unsigned>(u->owner), selected,
+        UnitView view ={u->sprite->position.x, u->sprite->position.y, static_cast<unsigned>(u->owner), is_selected,
                        static_cast<unsigned>(t->id), u->hp.integer_part(), t->hitpoints.integer_part(),
                        t->dimensions.from.x + t->dimensions.to.x + 1, t->dimensions.from.y + t->dimensions.to.y + 1,
                        funcs.u_completed(u), funcs.ut_worker(u), funcs.unit_is_mineral_field(u),funcs.unit_is(u,UnitTypes::Resource_Vespene_Geyser),funcs.unit_is_refinery(u),funcs.u_flying(u),cargo,t->has_shield?u->shield_points.integer_part():0,t->has_shield?int(t->shield_points):0,unsigned(funcs.unit_is_carrier(u)?funcs.unit_interceptor_count(u):funcs.unit_is_reaver(u)?funcs.unit_scarab_count(u):0),unsigned(u->order_type->id),u->energy.integer_part(),funcs.u_burrowed(u),funcs.ut_worker(u) && u->worker.powerup?unsigned(u->worker.powerup->unit_type->id):0,funcs.u_disabled(u)};
+        if(is_selected){
+            const auto* sprite=u->sprite->sprite_type;
+            const unsigned ring=first_selection_ring+sprite->selection_circle;
+            const auto& grps=player->st().global->image_grp;
+            const int ring_height=ring<=last_selection_ring && grps[ring] && !grps[ring]->frames.empty()
+                ?int(grps[ring]->frames[0].size.y):view.height;
+            view.bar_width=std::max(19,sprite->health_bar_size);
+            view.bar_y=u->sprite->position.y+sprite->selection_circle_vpos+ring_height/2+6;
+            if(funcs.ut_has_energy(u))view.max_energy=funcs.unit_max_energy(u).integer_part();
+            else if(funcs.u_hallucination(u) || funcs.unit_is(u,UnitTypes::Zerg_Broodling)){
+                view.max_energy=funcs.default_remove_timer(u);
+                view.energy=u->remove_timer;
+            }
+        }
+        return view;
+}
+template<class Emit>
+std::size_t Engine::Impl::visit_visible(std::size_t capacity,Emit emit) const {
+    if(!loaded)return 0;
+    const auto& funcs=player->funcs();
+    std::array<bool,Engine::unit_capacity> marked{};
+    for(auto id:selected)if(const auto* unit=funcs.get_unit(id))marked[unit->index]=true;
+    std::size_t n=0;
+    for(const auto* unit:ptr(player->st().visible_units)){
+        if(n==capacity)break;
+        if(funcs.unit_dead(unit) || funcs.ut_turret(unit) || (fog && !player_sees(funcs,unit)))continue;
+        emit(n++,unit,marked[unit->index]);
+    }
+    return n;
+}
+std::size_t Engine::visible_units(UnitView* output,std::size_t capacity) const {
+    return impl_->visit_visible(capacity,[&](size_t i,const unit_t* unit,bool selected){
+        output[i]=impl_->unit_view(unit,selected);
+    });
+}
+std::size_t Engine::visible_markers(UnitMarker* output,std::size_t capacity) const {
+    return impl_->visit_visible(capacity,[&](size_t i,const unit_t* unit,bool selected){
+        output[i]={unit->sprite->position.x,unit->sprite->position.y,unsigned(unit->owner),selected};
+    });
+}
+std::size_t Engine::selected_units(UnitView* output,std::size_t capacity) const {
+    if(!ready())return 0;
+    const auto& funcs=impl_->player->funcs();
+    std::size_t n=0;
+    for(auto id:impl_->selected){
+        if(n==capacity)break;
+        const auto* unit=funcs.get_unit(id);
+        if(!unit || funcs.unit_dead(unit) || funcs.us_hidden(unit) || (impl_->fog && !player_sees(funcs,unit)))continue;
+        output[n++]=impl_->unit_view(unit,true);
     }
     return n;
 }
@@ -1175,7 +1605,10 @@ std::uint32_t Engine::terrain_signature() const {
 }
 std::uint32_t Engine::frame() const {return ready()?impl_->player->st().current_frame:0;}
 bool Engine::fog_enabled() const {return ready() && impl_->fog;}
-void Engine::set_fog_enabled(bool enabled) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::fog,int(enabled)});impl_->fog=enabled;if(impl_->sound)impl_->sound->fog=enabled;if(enabled && ready())impl_->memory.update(impl_->player->funcs());}
+std::uint32_t Engine::fog_revision() const {return ready()?impl_->player->st().player_vision_revision:0;}
+void Engine::set_fog_enabled(bool enabled) {
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::fog,int(enabled)});impl_->fog=enabled;if(impl_->sound)impl_->sound->fog=enabled;if(enabled && ready())impl_->memory.update(impl_->player->funcs());}
 std::size_t Engine::remembered_units(UnitView* output,std::size_t capacity)const {return fog_enabled()?impl_->memory.markers(output,capacity):0;}
 FogCell Engine::fog_cell(unsigned x,unsigned y) const {
     if(!ready())return FogCell::unexplored;
@@ -1184,13 +1617,45 @@ FogCell Engine::fog_cell(unsigned x,unsigned y) const {
     const auto& tile=st.tiles[y*st.game->map_tile_width+x];
     return !(tile.visible&1)?FogCell::visible:!(tile.explored&1)?FogCell::explored:FogCell::unexplored;
 }
+unsigned Engine::fog_dirty_blocks(unsigned row,std::uint32_t since) const {
+    const auto& st=impl_->player->st();
+    // Unsigned elapsed revisions allow the counter to wrap.
+    const auto changed=[&](std::uint32_t revision){
+        return st.player_vision_revision-revision < st.player_vision_revision-since;
+    };
+    if(changed(st.player_vision_full_revision))return 0xffff;
+    unsigned mask=0;
+    for(unsigned x=0;x<16;++x)if(changed(st.player_vision_blocks[row*16+x]))mask|=1u<<x;
+    return mask;
+}
+void Engine::fog_alpha_row(unsigned y,uint8_t* alpha,unsigned count,unsigned start) const {
+    unsigned width=0;
+    if(ready()){
+        const auto& st=impl_->player->st();
+        if(y<st.game->map_tile_height && start<st.game->map_tile_width){
+            width=std::min<unsigned>(count,st.game->map_tile_width-start);
+            const auto* row=st.tiles.data()+y*st.game->map_tile_width+start;
+            if(impl_->fog){
+                for(unsigned x=0;x<width;++x)
+                    alpha[x]=!(row[x].visible&1)?0:!(row[x].explored&1)?10:15;
+            }else std::fill_n(alpha,width,0);
+        }
+    }
+    std::fill(alpha+width,alpha+count,15);
+}
 CursorKind Engine::cursor_kind(int x,int y,bool targeting) const {
     if(!ready())return CursorKind::arrow;
-    const auto* unit=hit_unit(impl_->player->funcs(),x,y,false,impl_->fog);
-    if(!unit)return targeting?CursorKind::target:CursorKind::arrow;
-    if(unit->owner==0)return targeting?CursorKind::target:CursorKind::own;
-    if(unit->owner>0 && unit->owner<3)return targeting?CursorKind::target_enemy:CursorKind::enemy;
-    return targeting?CursorKind::target_neutral:CursorKind::neutral;
+    if(impl_->cursor_revision!=view_revision_ || impl_->cursor_x!=x || impl_->cursor_y!=y){
+        const auto* unit=hit_unit(impl_->player->funcs(),x,y,false,impl_->fog);
+        impl_->cursor=!unit?CursorKind::arrow:unit->owner==0?CursorKind::own:
+            unit->owner<3?CursorKind::enemy:CursorKind::neutral;
+        impl_->cursor_revision=view_revision_;
+        impl_->cursor_x=x;impl_->cursor_y=y;
+    }
+    if(!targeting)return impl_->cursor;
+    if(impl_->cursor==CursorKind::enemy)return CursorKind::target_enemy;
+    if(impl_->cursor==CursorKind::neutral)return CursorKind::target_neutral;
+    return CursorKind::target;
 }
 SpriteView Engine::resource_icon(unsigned kind)const {
     if(!ready() || !impl_->icons || !impl_->icons->has_resources || kind>2)return {};
@@ -1209,8 +1674,11 @@ SpriteView Engine::cursor_image(CursorKind kind,std::uint64_t elapsed_us) const 
 }
 SpriteInfo Engine::sprite_info(unsigned image,unsigned frame) const {
     if(image==65384)return {60,56,frame<110*17};
+    if(image==selection_bar_image)return {256,3,frame<6};
     if(!ready())return {};
     if(image==detail::wireframe_image)return impl_->icons && impl_->icons->has_wireframes && frame<228*6?SpriteInfo{64,64,true}:SpriteInfo{};
+    if(image==group_wireframe_image)return impl_->icons && frame<228*18 &&
+        frame%228<impl_->icons->group_wireframes.frames.size()?SpriteInfo{32,32,true}:SpriteInfo{};
     if(image==detail::resource_icon_image)return impl_->icons && impl_->icons->has_resources && frame<7?SpriteInfo{14,14,true}:SpriteInfo{};
     if(image==detail::command_icon_image)return impl_->icons?impl_->icons->info(frame):SpriteInfo{};
     if(image==detail::command_button_image)return impl_->icons && frame==0?SpriteInfo{48,40,true}:SpriteInfo{};
@@ -1222,47 +1690,124 @@ SpriteInfo Engine::sprite_info(unsigned image,unsigned frame) const {
     const auto& f=grp->frames[frame];return {unsigned(f.size.x),unsigned(f.size.y),true};
 }
 bool Engine::sprite_pixels(unsigned image,unsigned frame,unsigned owner,uint16_t* out,std::size_t capacity) const {
+    return decode_sprite(image,frame,owner,out,capacity,0,0,false);
+}
+void Engine::prepare_portrait(unsigned id) const {
+    constexpr unsigned pixels=60*56;
+    if(impl_->cached_portrait!=id){
+        impl_->cached_portrait=id;
+        impl_->cached_portrait_frames=0;
+        try {
+            impl_->cached_portrait_pixels.resize(17*pixels);
+            const auto directory=impl_->initial_root+(impl_->initial_root.empty() || impl_->initial_root.back()!='/'?"/":"")+"portraits/";
+            const auto path=directory+std::to_string(id);
+            const auto read=[&](const std::string& name,uint16_t* dst,unsigned frames){
+                FILE* file=std::fopen(name.c_str(),"rb");
+                if(!file)return 0u;
+                const auto count=std::fread(dst,2*pixels,frames,file);
+                std::fclose(file);
+                return unsigned(count);
+            };
+            auto* dst=impl_->cached_portrait_pixels.data();
+            if(read(path+".bin",dst,1))
+                impl_->cached_portrait_frames=1+read(path+"-anim.bin",dst+pixels,16);
+        } catch(const std::bad_alloc&) {
+            return;
+        }
+    }
+}
+bool Engine::sprite_atlas_pixels(unsigned image,unsigned frame,unsigned owner,uint16_t* out,unsigned x,unsigned y) const {
+    const auto info=sprite_info(image,frame);
+    if(!info.valid || x+info.width>512 || y+info.height>512)return false;
+    return decode_sprite(image,frame,owner,out,512*512,x,y,true);
+}
+#ifdef __3DS__
+__attribute__((optimize("O3")))
+#endif
+bool Engine::decode_sprite(unsigned image,unsigned frame,unsigned owner,uint16_t* out,std::size_t capacity,
+                           unsigned atlas_x,unsigned atlas_y,bool atlas) const {
+    const auto atlas_index=[&](unsigned x,unsigned y){
+        x+=atlas_x;y+=atlas_y;
+        const unsigned low=(x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3);
+        return ((y/8)*64+x/8)*64+low;
+    };
+    if(atlas && image>=65380 && image!=detail::creep_edge_image &&
+       !(image>=cursor_image_base && image<cursor_image_base+cursor_count)){
+        const auto info=sprite_info(image,frame);
+        uint16_t pixels[64*64];
+        if(!sprite_pixels(image,frame,owner,pixels,64*64))return false;
+        for(unsigned y=0;y<info.height;++y)for(unsigned x=0;x<info.width;++x)
+            out[atlas_index(x,y)]=pixels[y*info.width+x];
+        return true;
+    }
     if(image==65384){
         constexpr unsigned portraits=110,pixels=60*56;
         if(capacity<pixels || frame>=portraits*17)return false;
-        const auto directory=impl_->initial_root+(impl_->initial_root.empty() || impl_->initial_root.back()!='/'?"/":"")+"portraits/";
-        const auto path=directory+std::to_string(frame%portraits);
-        auto read=[&](const std::string& name,long offset){
-            FILE* f=std::fopen(name.c_str(),"rb");
-            if(!f)return false;
-            const bool ok=!std::fseek(f,offset,SEEK_SET) && std::fread(out,2,pixels,f)==pixels;
-            std::fclose(f);
-            return ok;
-        };
-        if(frame>=portraits && read(path+"-anim.bin",long((frame/portraits-1)*pixels*2)))return true;
-        return read(path+".bin",0);
+        const unsigned id=frame%portraits;
+        if(impl_->cached_portrait!=id)return false;
+        if(!impl_->cached_portrait_frames)return false;
+        const unsigned index=frame/portraits<impl_->cached_portrait_frames?frame/portraits:0;
+        std::copy_n(impl_->cached_portrait_pixels.data()+index*pixels,pixels,out);
+        return true;
     }
 
     const auto info=sprite_info(image,frame);if(!info.valid || info.width>512 || info.height>512 || size_t(info.width)*info.height>capacity)return false;
+    if(image==selection_bar_image){
+        constexpr unsigned colors[][3]={{73,79,84},{65,214,61},{229,189,55},{226,49,42},{65,130,245},{223,156,64}};
+        for(unsigned y=0;y<info.height;++y)for(unsigned x=0;x<info.width;++x){
+            const unsigned gain=x%3==2?27:y==0?120:y==1?100:63;
+            const auto& c=colors[frame];
+            out[y*info.width+x]=uint16_t((std::min(255u,c[0]*gain/100)>>3)<<11 |
+                (std::min(255u,c[1]*gain/100)>>3)<<6 | (std::min(255u,c[2]*gain/100)>>3)<<1 | 1);
+        }
+        return true;
+    }
     if(image==detail::wireframe_image)return impl_->icons && impl_->icons->wire_pixels(frame,out,capacity);
+    if(image==group_wireframe_image)return impl_->icons && impl_->icons->wire_pixels(frame,out,capacity,true);
     if(image==detail::resource_icon_image){std::copy(impl_->icons->resources[frame].begin(),impl_->icons->resources[frame].end(),out);return true;}
     if(image==detail::command_icon_image)return impl_->icons && impl_->icons->pixels(frame,owner==0,out,capacity);
     if(image==detail::command_button_image){std::copy(impl_->icons->button.begin(),impl_->icons->button.end(),out);return true;}
     if(image==detail::creep_tile_image){std::copy(impl_->creep->tiles[frame].begin(),impl_->creep->tiles[frame].end(),out);return true;}
     const bool cursor=image>=cursor_image_base && image<cursor_image_base+cursor_count;
     const auto& st=impl_->player->st();const auto& source=cursor?impl_->cursors[image-cursor_image_base].frames[frame]:image==detail::creep_edge_image?impl_->creep->edges.frames[frame]:st.global->image_grp[image]->frames[frame];
-    std::fill_n(out,size_t(info.width)*info.height,0);
+    if(!atlas)std::fill_n(out,size_t(info.width)*info.height,0);
     const bool edge=image==detail::creep_edge_image;
     const bool ordinary=!edge && !cursor;
     const auto& type=st.global->image_types.vec[ordinary?image:0];
     const uint16_t* colors=(edge || cursor)?impl_->palette.data():impl_->team_palette[owner<3?owner:3].data();
+    const bool ring=image>=first_selection_ring && image<=last_selection_ring;
+    const auto color=[&](unsigned index){
+        if(ring && index<8)return uint16_t(owner==0?0x3611:owner==11?0xe681:0xd2c5);
+        return colors[index];
+    };
     if(ordinary && type.modifier==9 && type.color_shift!=5 && type.color_shift>=1 && type.color_shift<=7)colors=impl_->lights[type.color_shift-1].data();
-    for(unsigned y=0;y<info.height;++y) {
-        const auto* p=source.data_container.data()+source.line_data_offset[y];unsigned x=0;
-        while(x<info.width) {
-            unsigned token=*p++,n=token&127;if(token&128){x+=n;continue;}
-            if(token&64){n=std::min(token&63,info.width-x);const auto c=colors[*p++];std::fill_n(out+y*info.width+x,n,c);x+=n;}
-            else {const unsigned end=x+std::min(n,info.width-x);while(x<end)out[y*info.width+x++]=colors[*p++];}
+    const bool shadow=ordinary && !ring && type.modifier==10;
+    auto decode=[&](auto put){
+        for(unsigned y=0;y<info.height;++y) {
+            const auto* p=source.data_container.data()+source.line_data_offset[y];
+            unsigned x=0;
+            while(x<info.width) {
+                const unsigned token=*p++;
+                const unsigned n=std::min(token&(token&128?127:63),info.width-x);
+                const unsigned end=x+n;
+                if(token&128){
+                    if(atlas)while(x<end)put(x++,y,0);
+                    else x=end;
+                }else if(token&64){
+                    const auto value=color(*p++);
+                    while(x<end)put(x++,y,shadow && (value&1)?1:value);
+                }else{
+                    const unsigned literal_end=x+std::min(token,info.width-x);
+                    while(x<literal_end){
+                        const auto value=color(*p++);
+                        put(x++,y,shadow && (value&1)?1:value);
+                    }
+                }
+            }
         }
-    }
-    // Shadow GRP indices are a coverage mask, not palette colors. Baking
-    // black into the cached mask also keeps it independent of GPU tint state.
-    if(ordinary && type.modifier==10)for(size_t i=0;i<size_t(info.width)*info.height;++i)if(out[i]&1)out[i]=1;
+    };
+    if(atlas)decode([&](unsigned x,unsigned y,uint16_t value){out[atlas_index(x,y)]=value;});
+    else decode([&](unsigned x,unsigned y,uint16_t value){out[y*info.width+x]=value;});
     return true;
 }
 std::size_t Engine::image_types(unsigned* output,std::size_t capacity) const {
@@ -1279,7 +1824,7 @@ std::size_t Engine::image_types(unsigned* output,std::size_t capacity) const {
         }
     return n;
 }
-std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int cx, int cy) const {
+std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int cx, int cy,bool selection_rings,int width,int height) const {
     if (!ready()) return 0;
     const auto& st = impl_->player->st();
     const auto& funcs = impl_->player->funcs();
@@ -1288,13 +1833,27 @@ std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int
         const int w=st.game->map_tile_width,h=st.game->map_tile_height;
         const xy dirs[]={{1,1},{0,1},{-1,1},{1,0},{-1,0},{1,-1},{0,-1},{-1,-1}};
         auto has=[&](int x,int y){return x>=0 && y>=0 && x<w && y<h && (impl_->fog?impl_->memory.creep(x,y):(st.tiles[x+y*w].flags&tile_t::flag_has_creep));};
-        for(int y=std::max(0,cy/32);y<std::min(h,(cy+271)/32);++y)for(int x=std::max(0,cx/32);x<std::min(w,(cx+431)/32);++x){
+        for(int y=std::max(0,cy/32);y<std::min(h,(cy+height+31)/32);++y)for(int x=std::max(0,cx/32);x<std::min(w,(cx+width+31)/32);++x){
             if(n==capacity || (impl_->fog && fog_cell(x,y)==FogCell::unexplored))continue;
             if(has(x,y))output[n++]={x*32,y*32,detail::creep_tile_image,detail::creep_variant(x,y),11,false,false,0,255};
             else{unsigned mask=0;for(unsigned d=0;d<8;++d)if(has(x+dirs[d].x,y+dirs[d].y))mask|=1<<d;
                 const unsigned frame=impl_->creep->edge_frames[mask];if(frame && frame<=impl_->creep->edges.frames.size()){const auto& r=impl_->creep->edges.frames[frame-1];output[n++]={x*32+int(r.offset.x),y*32+int(r.offset.y),detail::creep_edge_image,frame-1,11,false,false,0,255};}
             }
         }
+    }
+    if(selection_rings)for(auto id:impl_->selected){
+        const auto* unit=funcs.get_unit(id);
+        if(!unit || funcs.unit_dead(unit) || funcs.us_hidden(unit) || !unit->sprite ||
+           (impl_->fog && !player_sees(funcs,unit)))continue;
+        const auto& sprite=*unit->sprite;
+        const unsigned image=first_selection_ring+sprite.sprite_type->selection_circle;
+        if(image>last_selection_ring || !sprite_info(image,0).valid || n==capacity)continue;
+        const auto& grp=*st.global->image_grp[image];
+        const auto& frame=grp.frames[0];
+        const int x=sprite.position.x+int(frame.offset.x)-int(grp.width/2);
+        const int y=sprite.position.y+sprite.sprite_type->selection_circle_vpos+int(frame.offset.y)-int(grp.height/2);
+        if(x>=cx+width || y>=cy+height || x+int(frame.size.x)<=cx || y+int(frame.size.y)<=cy)continue;
+        output[n++]={x,y,image,0,unit->owner==0?0u:unit->owner==11?11u:1u,false,false,1,255};
     }
     // Detection is per unit; visual effects use the native sprite visibility.
     // The fixed native sprite pool bounds this scratch without frame allocation.
@@ -1304,7 +1863,19 @@ std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int
         if(unit->sprite->index<2500)undetected[unit->sprite->index]=true;
         if(unit->subunit && unit->subunit->sprite->index<2500)undetected[unit->subunit->sprite->index]=true;
     }
-    for (const auto& line : st.sprites_on_tile_line) for (const auto& sprite : line) {
+    // Keep the native row order for equal depths and capacity truncation.
+    // Frozen shadows use absolute map Y, so their displacement is tracked
+    // separately from ordinary iscript offsets.
+    const auto& offsets=st.sprite_render_offsets;
+    int top=impl_->sprite_frame_top+offsets.offset_min;
+    int bottom=impl_->sprite_frame_bottom+offsets.offset_max;
+    if(offsets.frozen_min<=offsets.frozen_max){
+        top=std::min(top,offsets.frozen_min);
+        bottom=std::max(bottom,offsets.frozen_max+impl_->sprite_frame_height);
+    }
+    const auto first=funcs.get_sprite_tile_line_index(cy-bottom+1);
+    const auto last=funcs.get_sprite_tile_line_index(cy+height-top-1);
+    for(auto row=first;row<=last;++row)for(const auto& sprite:st.sprites_on_tile_line[row]){
         if (sprite.flags & sprite_t::flag_hidden) continue;
         if(impl_->fog && (!(sprite.visibility_flags&1) || (sprite.index<2500 && undetected[sprite.index])))continue;
         unsigned layer = 0;
@@ -1316,7 +1887,7 @@ std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int
             if(img.modifier<0 || (img.modifier>7 && img.modifier!=9 && img.modifier!=10 && img.modifier!=12))continue;
             const auto p = funcs.get_image_map_position(&img);
             const auto& frame = img.grp->frames.at(img.frame_index);
-            if (p.x >= cx + 400 || p.y >= cy + 240 || p.x + static_cast<int>(frame.size.x) <= cx ||
+            if (p.x >= cx + width || p.y >= cy + height || p.x + static_cast<int>(frame.size.x) <= cx ||
                 p.y + static_cast<int>(frame.size.y) <= cy) continue;
             if (n == capacity) continue;
             // The Templar afterimage is a separate native iscript sprite,
@@ -1344,11 +1915,11 @@ std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int
         for(const auto& img:reverse(item->sprite->images)){
             if(img.modifier==10 || img.modifier<0 || img.modifier>7)continue;
             const auto p=funcs.get_image_map_position(&img)+shift;const auto& frame=img.grp->frames.at(img.frame_index);
-            if(p.x>=cx+400 || p.y>=cy+240 || p.x+int(frame.size.x)<=cx || p.y+int(frame.size.y)<=cy || n==capacity)continue;
+            if(p.x>=cx+width || p.y>=cy+height || p.x+int(frame.size.x)<=cx || p.y+int(frame.size.y)<=cy || n==capacity)continue;
             output[n++]={p.x,p.y,unsigned(img.image_type->id),unsigned(img.frame_index),unsigned(carrier->owner),(img.flags&image_t::flag_horizontally_flipped)!=0,false,((std::uint64_t(sprite.elevation_level)*8192+sprite.position.y)*4096+sprite.index)*64+layer++,255};
         }
     }
-    if(impl_->fog && n<capacity)n+=impl_->memory.images(output+n,capacity-n,cx,cy,funcs);
+    if(impl_->fog && n<capacity)n+=impl_->memory.images(output+n,capacity-n,cx,cy,funcs,width,height);
     std::sort(output, output + n, [](const SpriteView& a, const SpriteView& b) { return a.order < b.order; });
     return n;
 }

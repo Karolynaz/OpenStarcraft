@@ -39,6 +39,12 @@ if 'end_reason' in r[0]:
     s['csv']={k:int(peak(k)) for k in ['csv_dropped','csv_errors']}
 if 'render_cpu_us' in r[0]:
     s['rendering_mean_us']={k:mean(active,k) for k in ['render_cpu_us','frame_wait_us','sprite_collect_us','sprite_draw_us','frame_end_us','gpu_us']}
+if 'native_us' in r[0]:
+    # Per-tick simulation phases, frame budget use and pacing decisions.
+    s['tick_phase_mean_us']={k:mean(active,k) for k in ['native_us','scripts_us','ai_us','battle_us','fog_memory_us']}
+    s['pacing']={'mean_busy_frame_us':mean(active,'busy_frame_us'),'max_frame_ticks':int(peak('max_frame_ticks')),
+                 'samples_at_30fps':sum(1 for x in active if x['render_interval']=='2'),
+                 'draw_drops':sum(int(x['draw_drops']) for x in r),'cache_evictions':sum(int(x['cache_evictions']) for x in r)}
 text=json.dumps(s,indent=2)+'\n'
 if a.output:a.output.write_text(text)
 print(text,end='')

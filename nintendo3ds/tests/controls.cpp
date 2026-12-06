@@ -31,5 +31,16 @@ int main() {
     assert(c.camera_x==0 && c.camera_y==8 && c.cursor_x==73 && c.cursor_y==82);
     c.follow(800,800,1);
     assert(c.camera_x==600 && c.camera_y==680 && c.cursor_x==73 && c.cursor_y==82);
+    c.focus(512,512);
+    c.set_zoom(.75f);
+    assert(c.view_width()==534 && c.view_height()==320);
+    assert(c.world_x()==512 && c.world_y()==512);
+    c.cursor_x=350;
+    assert(c.world_x()==712);
+    assert(c.minimap_touch(301,225));
+    assert(c.camera_x+400/c.zoom()==1024 && c.camera_y+240/c.zoom()==1024);
+    c.center_camera(512,512);
+    c.set_zoom(1);
+    assert(c.camera_x==312 && c.camera_y==392);
     std::puts("Stick cursor / edge scroll / minimap-only touch PASS");
 }

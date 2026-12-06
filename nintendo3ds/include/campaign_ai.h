@@ -37,9 +37,9 @@ class CampaignAI {
   auto& side=sides_[owner];action_state state;action_functions a(f.st,state);auto remaining=side.attack;
   // Campaign attack scripts deliberately target the player's colony. Choose
   // the closest hostile target to the town, without altering map alliances.
-  unit_t* target=nullptr;int distance=0x7fffffff;for(auto* u:ptr(f.st.visible_units))if(u->owner<8 && u->owner!=owner && f.st.alliances[owner][u->owner]==0 && !f.unit_dying(u) && !f.ut_turret(u)){
+  unit_t* target=nullptr;int distance=0x7fffffff;for(auto* u:ptr(f.st.visible_units))if(u->owner<8 && attack_target(f,owner,u->owner) && !f.unit_dying(u) && !f.ut_turret(u)){
    auto d=u->sprite->position-side.center;int n=d.x*d.x+d.y*d.y;if(n<distance){distance=n;target=u;}}
-  if(side.target_expansion){unit_t* expansion=nullptr;int nearest=0x7fffffff;for(auto* u:ptr(f.st.visible_units))if(u->owner<8 && u->owner!=owner && f.st.alliances[owner][u->owner]==0 && f.ut_resource_depot(u) && !f.unit_dying(u)){auto from=u->sprite->position-f.st.game->start_locations[u->owner];auto d=u->sprite->position-side.center;int n=d.x*d.x+d.y*d.y;if(from.x*from.x+from.y*from.y>512*512 && n<nearest){nearest=n;expansion=u;}}if(expansion)target=expansion;}
+  if(side.target_expansion){unit_t* expansion=nullptr;int nearest=0x7fffffff;for(auto* u:ptr(f.st.visible_units))if(u->owner<8 && attack_target(f,owner,u->owner) && f.ut_resource_depot(u) && !f.unit_dying(u)){auto from=u->sprite->position-f.st.game->start_locations[u->owner];auto d=u->sprite->position-side.center;int n=d.x*d.x+d.y*d.y;if(from.x*from.x+from.y*from.y>512*512 && n<nearest){nearest=n;expansion=u;}}if(expansion)target=expansion;}
   if(!target)return;
   for(auto* u:ptr(f.st.player_units[owner])){unsigned type=unsigned(u->unit_type->id);if(type>=228 || f.ut_building(u) || f.ut_worker(u) || f.ut_turret(u) || !f.u_completed(u) || f.unit_dying(u) || f.us_hidden(u))continue;
    if(u->order_type->tech_type!=TechTypes::None || u->order_type->id==Orders::NukePaint || u->order_type->id==Orders::NukeTrack)continue;
@@ -47,6 +47,9 @@ class CampaignAI {
    if(!(f.unit_or_subunit_ground_weapon(u) || f.unit_or_subunit_air_weapon(u)))continue;if(!all && !remaining[type])continue;
    a.action_select(owner,u);if(a.action_order(owner,a.get_order_type(Orders::AttackMove),target->sprite->position,nullptr,nullptr,false)){if(u->index<committed_.size())committed_[u->index]=f.get_unit_id_32(u).raw_value;if(remaining[type])--remaining[type];}
   }
+ }
+ bool attack_target(state_functions& f,unsigned owner,unsigned other)const{
+  return filter_attack_targets?hostile(f,owner,other):owner!=other && !f.st.alliances[owner][other];
  }
  bool hostile(state_functions& f,unsigned owner,unsigned other)const{const auto c=f.st.players[other].controller;return owner!=other && !f.st.alliances[owner][other] && c!=player_t::controller_inactive && c!=player_t::controller_neutral && c!=player_t::controller_rescue_passive;}
  void create_nuke(state_functions& f,unsigned owner){
@@ -83,10 +86,12 @@ class CampaignAI {
   valued_[region]|=1u<<owner;defending_owners_|=1u<<owner;
  }
  void defend(state_functions& f){
-  if(!defending_owners_ || f.st.current_frame%96)return;
+  if(!defending_owners_ || (!stagger && f.st.current_frame%96))return;
   action_state state;action_functions a(f.st,state);
   for(unsigned owner=0;owner<8;++owner){
-   if(!(defending_owners_&(1u<<owner)))continue;
+   // Economy and nuclear checks occupy the first two frames of each triplet.
+   static constexpr unsigned defend_frames[]={11,14,17,20,23,35,38,41};
+   if(!(defending_owners_&(1u<<owner)) || (stagger && f.st.current_frame%96!=defend_frames[owner]))continue;
    static_vector<unit_t*,128> threats;
    for(auto* u:ptr(f.st.visible_units))if(u->owner<8 && hostile(f,owner,u->owner) && !f.unit_dying(u) && !f.u_invincible(u) && f.player_position_is_visible(owner,u->sprite->position) && !f.unit_is_undetected(u,owner)){
     auto index=f.get_region_at(u->sprite->position)->index;
@@ -107,7 +112,7 @@ class CampaignAI {
   }
  }
  void nuclear(state_functions& f,unsigned owner){
-  auto& side=sides_[owner];if(!side.nuclear || f.st.current_frame%24)return;
+  auto& side=sides_[owner];if(!side.nuclear || f.st.current_frame%24!=(stagger?owner*3+1:0))return;
   const auto interval=side.nuke_minutes*60u*24u;
   if(auto* missile=f.get_unit(side.missile))if(missile->order_type->id==Orders::NukeLaunch){side.nuke_due=f.st.current_frame+interval;side.spotter={};side.missile={};}
   if(auto* ghost=f.get_unit(side.spotter)){
@@ -134,7 +139,7 @@ class CampaignAI {
   if(chosen){action_state state;action_functions a(f.st,state);a.action_select(owner,chosen);if(a.action_order(owner,a.get_order_type(Orders::NukePaint),target->sprite->position,nullptr,nullptr,false)){side.spotter=f.get_unit_id_32(chosen);side.missile=f.get_unit_id_32(armed);}}
  }
  void place_guard(state_functions& f,unsigned owner,unsigned type,unsigned location,xy center){if(type>=228 || location>2)throw std::runtime_error("Campaign guard request bounds");xy position=center;if(location){int nearest=0x7fffffff;for(auto* u:ptr(f.st.visible_units))if(!f.unit_dying(u) && (location==1?f.unit_is_mineral_field(u):f.unit_is(u,UnitTypes::Resource_Vespene_Geyser) || (u->owner==owner && f.unit_is_refinery(u)))){auto d=u->sprite->position-center;int n=d.x*d.x+d.y*d.y;if(n<600*600 && n<nearest){nearest=n;position=u->sprite->position;}}}for(auto& g:guards_)if(!g.active){g={true,owner,type,0,{},position};return;}throw std::runtime_error("Campaign guard capacity");}
- void update_guards(state_functions& f){if(f.st.current_frame%24)return;action_state state;action_functions a(f.st,state);for(auto& g:guards_)if(g.active){auto* unit=f.get_unit(g.unit);if(g.unit.raw_value && (!unit || f.unit_dying(unit) || unit->owner!=g.owner || (unit->index<committed_.size() && committed_[unit->index]==g.unit.raw_value))){if(!unit || f.unit_dying(unit)){if(++g.deaths>=3){g.active=false;continue;}}g.unit={};unit=nullptr;}if(!unit){for(auto* candidate:ptr(f.st.player_units[g.owner]))if(unsigned(candidate->unit_type->id)==g.type && f.u_completed(candidate) && !f.unit_dying(candidate) && !f.us_hidden(candidate) && !f.ut_turret(candidate) && !(candidate->index<committed_.size() && committed_[candidate->index]==f.get_unit_id_32(candidate).raw_value)){auto id=f.get_unit_id_32(candidate);bool used=false;for(const auto& other:guards_)if(other.active && other.unit==id){used=true;break;}if(!used){unit=candidate;g.unit=id;break;}}}if(unit && idle(unit)){auto d=unit->sprite->position-g.position;if(d.x*d.x+d.y*d.y>96*96){a.action_select(g.owner,unit);a.action_order(g.owner,a.get_order_type(Orders::AttackMove),g.position,nullptr,nullptr,false);}}}}
+ void update_guards(state_functions& f){if(f.st.current_frame%24!=(stagger?2:0))return;action_state state;action_functions a(f.st,state);for(auto& g:guards_)if(g.active){auto* unit=f.get_unit(g.unit);if(g.unit.raw_value && (!unit || f.unit_dying(unit) || unit->owner!=g.owner || (unit->index<committed_.size() && committed_[unit->index]==g.unit.raw_value))){if(!unit || f.unit_dying(unit)){if(++g.deaths>=3){g.active=false;continue;}}g.unit={};unit=nullptr;}if(!unit){for(auto* candidate:ptr(f.st.player_units[g.owner]))if(unsigned(candidate->unit_type->id)==g.type && f.u_completed(candidate) && !f.unit_dying(candidate) && !f.us_hidden(candidate) && !f.ut_turret(candidate) && !(candidate->index<committed_.size() && committed_[candidate->index]==f.get_unit_id_32(candidate).raw_value)){auto id=f.get_unit_id_32(candidate);bool used=false;for(const auto& other:guards_)if(other.active && other.unit==id){used=true;break;}if(!used){unit=candidate;g.unit=id;break;}}}if(unit && idle(unit)){auto d=unit->sprite->position-g.position;if(d.x*d.x+d.y*d.y>96*96){a.action_select(g.owner,unit);a.action_order(g.owner,a.get_order_type(Orders::AttackMove),g.position,nullptr,nullptr,false);}}}}
  unsigned unit_count(state_functions& f,unsigned owner,unsigned type,bool completed)const{
   unsigned n=0;for(auto* u:ptr(f.st.player_units[owner]))if(!f.unit_dying(u) && !f.ut_turret(u)){
    if(unsigned(u->unit_type->id)==type && (!completed || f.u_completed(u)))++n;
@@ -164,7 +169,19 @@ class CampaignAI {
    case 19:case 20:case 21:case 22:{unsigned n=byte(),id=word();if(id>=228)throw std::runtime_error("Campaign AI defense bounds");side.defense[id]=std::max(side.defense[id],n);break;}
    case 23:case 24:case 25:case 26:byte();word();break; // Native guards engage nearby threats.
    case 31:{byte();side.enabled=true;side.suicide=true;side.center=t.center;attack(f,t.owner,true);break;}
-   case 32:case 33:if(t.owner){f.st.alliances[t.owner][0]=f.st.alliances[0][t.owner]=op==32?0:2;}break;
+   case 32:case 33:{
+    const int alliance=op==32?0:2;
+    if(!use_location_alliances){
+     if(t.owner)f.st.alliances[t.owner][0]=f.st.alliances[0][t.owner]=alliance;
+     break;
+    }
+    // Enmy/Ally use the owners represented in the script's target area.
+    for(auto* u:f.find_units(t.area)){
+     if(u->owner>=8 || u->owner==t.owner || f.unit_dying(u) || f.us_hidden(u))continue;
+     f.st.alliances[t.owner][u->owner]=f.st.alliances[u->owner][t.owner]=alliance;
+    }
+    break;
+   }
    case 34:byte();break;
    case 35:case 56:break;
    case 36:t.active=false;break;
@@ -201,6 +218,7 @@ class CampaignAI {
    case 104:spell_at(f,t.owner,t.center,UnitTypes::Protoss_Arbiter,Orders::CastRecall,TechTypes::Recall);break;
    case 38:{action_state state;action_functions a(f.st,state);for(auto* u:ptr(f.st.player_units[t.owner]))if((f.unit_is(u,UnitTypes::Protoss_Dark_Templar) || f.unit_is(u,UnitTypes::Hero_Dark_Templar)) && f.u_completed(u) && !f.unit_dying(u) && !f.us_hidden(u)){a.action_select(t.owner,u);a.action_order(t.owner,a.get_order_type(Orders::Move),t.center,nullptr,nullptr,false);}break;}
    case 89:nuclear_at(f,t.owner,t.center);break;
+   case 90:break; // Retail HaHe has no operand or gameplay effect.
    case 109:{xy position;position.x=word();position.y=word();if(position.x>=int(f.st.game->map_width) || position.y>=int(f.st.game->map_height))throw std::runtime_error("Campaign nuclear position bounds");nuclear_at(f,t.owner,position);break;}
    case 41:{action_state state;action_functions a(f.st,state);for(auto* bunker:ptr(f.st.player_units[t.owner]))if(f.unit_is(bunker,UnitTypes::Terran_Bunker))for(auto* u:ptr(f.st.player_units[t.owner]))if(f.unit_is(u,UnitTypes::Terran_Marine) && !f.us_hidden(u)){auto d=u->sprite->position-bunker->sprite->position;if(d.x*d.x+d.y*d.y<256*256){a.action_select(t.owner,u);a.action_default_order(t.owner,bunker->sprite->position,bunker,nullptr,false);}}break;}
    case 46:word();break; // Original force limits exceed our bounded unit request cap.
@@ -209,7 +227,7 @@ class CampaignAI {
   }
  }
  void wander(state_functions& f){
-  if(f.st.current_frame%96)return;action_state state;action_functions a(f.st,state);
+  if(f.st.current_frame%96!=(stagger?56:0))return;action_state state;action_functions a(f.st,state);
   for(unsigned i=0;i<roaming_.size();++i)if(roaming_[i]){
    auto* u=f.get_unit(unit_id_32{roaming_[i]});if(!u || f.unit_dying(u) || u->owner!=roaming_owner_[i]){roaming_[i]=0;continue;}
    if(f.us_hidden(u) || !f.u_completed(u) || f.unit_is_disabled(u) || !idle(u))continue;
@@ -217,7 +235,7 @@ class CampaignAI {
   }
  }
  void economy(state_functions& f,unsigned owner){
-  auto& side=sides_[owner];if(!side.enabled || f.st.current_frame%24)return;auto& st=f.st;action_state state;action_functions a(st,state);
+  auto& side=sides_[owner];if(!side.enabled || f.st.current_frame%24!=(stagger?owner*3:0))return;auto& st=f.st;action_state state;action_functions a(st,state);
   if(unsigned(st.players[owner].race)>=3)throw std::runtime_error("Campaign AI race bounds");
   const bool z=st.players[owner].race==race_t::zerg,p=st.players[owner].race==race_t::protoss;
   const auto worker=z?UnitTypes::Zerg_Drone:p?UnitTypes::Protoss_Probe:UnitTypes::Terran_SCV;
@@ -232,7 +250,7 @@ class CampaignAI {
    unit_t* target=nullptr;if(refinery && gas_workers<(workers.size()>7?3u:1u)){target=refinery;++gas_workers;}else {int distance=0x7fffffff;for(auto* m:ptr(st.visible_units))if(f.unit_is_mineral_field(m) && !f.unit_dying(m) && f.is_reachable(w,m)){auto d=m->sprite->position-w->sprite->position;int n=d.x*d.x+d.y*d.y;if(n<distance){distance=n;target=m;}}}
    if(target){a.action_select(owner,w);a.action_default_order(owner,target->sprite->position,target,nullptr,false);}
   }
-  if(side.suicide && st.current_frame%120==0)attack(f,owner,true);
+  if(side.suicide && st.current_frame%120==(stagger?owner*3:0))attack(f,owner,true);
   if(live>=160)return;
   auto wants=side.desired;for(unsigned i=0;i<228;++i)wants[i]=std::max(wants[i],side.defense[i]+side.attack[i]);
   unsigned r=unsigned(st.players[owner].race);if(st.supply_available[owner][r]-st.supply_used[owner][r]<=fp1::integer(4))wants[unsigned(supply)]=std::max(wants[unsigned(supply)],counts[unsigned(supply)]+1);
@@ -256,13 +274,43 @@ class CampaignAI {
   }
  }
 public:
+ // Previously released maps replay with their original port behavior.
+ bool use_location_alliances=false;
  bool use_valued_regions=true;
+ bool filter_attack_targets=false;
+ bool stagger=false;
  template<class Load>void load(Load load){load(original_,"scripts/aiscript.bin");load(brood_,"scripts/bwscript.bin");if(original_.size()>128*1024 || brood_.size()>128*1024)throw std::runtime_error("Campaign AI script size");}
  void start(state_functions& f,unsigned id,unsigned owner,xy center,const rect* location=nullptr){if(owner>=8)throw std::runtime_error("Campaign AI owner bounds");init_sites(f);
   if(id==0x63697553u){auto& s=sides_[owner];s.enabled=true;s.suicide=true;s.center=center;attack(f,owner,true);return;} // Suic
   bool expansion=false;unsigned pc=entry(id,expansion);if(!pc)throw std::runtime_error("Missing original campaign AI script");auto& thread=launch(pc,owner,expansion,center,f.st.current_frame,location?*location:rect{{0,0},{int(f.st.game->map_width),int(f.st.game->map_height)}});interpret(f,thread);
  }
  void step(state_functions& f){for(auto& t:threads_)if(t.active && f.st.current_frame>=t.wake)interpret(f,t);update_expansions(f);update_guards(f);defend(f);wander(f);for(unsigned p=0;p<8;++p){nuclear(f,p);economy(f,p);}}
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(committed_,defended_,valued_,defending_owners_,roaming_,roaming_owner_,
+                 site_count_,sites_ready_,use_location_alliances,use_valued_regions);
+  if(site_count_>=sites_.size())throw std::runtime_error("Invalid campaign resource sites");
+  for(auto& site:sites_)archive.value(site.center);
+  for(auto& town:towns_)archive.fields(town.active,town.owner,town.center);
+  for(auto& expansion:expansions_){
+   archive.fields(expansion.active,expansion.brood,expansion.owner,expansion.site,expansion.pc,
+                  expansion.search,expansion.position,expansion.located,expansion.worker,expansion.depot);
+   if(expansion.owner>=8 || expansion.site>site_count_)throw std::runtime_error("Invalid campaign expansion");
+  }
+  for(auto& thread:threads_){
+   archive.fields(thread.pc,thread.wake,thread.owner,thread.brood,thread.active,thread.center,
+                  thread.calls,thread.depth,thread.killable,thread.kill_pending,thread.area);
+   if(thread.owner>=8 || thread.depth>thread.calls.size())throw std::runtime_error("Invalid campaign AI thread");
+  }
+  for(auto& side:sides_)
+   archive.fields(side.enabled,side.suicide,side.target_expansion,side.center,side.search,
+                  side.build_frame,side.builder,side.nuclear,side.nuke_minutes,side.nuke_due,
+                  side.spotter,side.missile,side.desired,side.defense,side.attack,side.maximum,
+                  side.upgrades,side.tech);
+  for(auto& guard:guards_){
+   archive.fields(guard.active,guard.owner,guard.type,guard.deaths,guard.unit,guard.position);
+   if(guard.owner>=8 || guard.type>=228)throw std::runtime_error("Invalid campaign guard");
+  }
+ }
  template<class Add>void digest(Add add,bool include_valued_regions=true)const{for(const auto& t:towns_){add(t.active);add(t.owner);add(t.center.x);add(t.center.y);}add(sites_ready_);add(site_count_);for(unsigned i=1;i<=site_count_;++i){add(sites_[i].center.x);add(sites_[i].center.y);}for(const auto& e:expansions_){add(e.active);add(e.brood);add(e.owner);add(e.site);add(e.pc);add(e.search);add(e.position.x);add(e.position.y);add(e.located);add(e.worker.raw_value);add(e.depot.raw_value);}add(defending_owners_);for(auto region:defended_)add(region);if(include_valued_regions)for(auto region:valued_)add(region);for(const auto& g:guards_){add(g.active);add(g.owner);add(g.type);add(g.deaths);add(g.unit.raw_value);add(g.position.x);add(g.position.y);}for(auto id:committed_)add(id);for(unsigned i=0;i<roaming_.size();++i){add(roaming_[i]);add(roaming_owner_[i]);}for(const auto& t:threads_){add(t.pc);add(t.wake);add(t.owner);add(t.brood);add(t.active);add(t.center.x);add(t.center.y);add(t.depth);for(auto pc:t.calls)add(pc);add(t.killable);add(t.kill_pending);add(t.area.from.x);add(t.area.from.y);add(t.area.to.x);add(t.area.to.y);}for(const auto& s:sides_){add(s.enabled);add(s.suicide);add(s.target_expansion);add(s.nuclear);add(s.nuke_minutes);add(s.nuke_due);add(s.spotter.raw_value);add(s.missile.raw_value);add(s.center.x);add(s.center.y);add(s.search);add(s.build_frame);add(s.builder.raw_value);for(auto n:s.maximum)add(n);for(auto n:s.desired)add(n);for(auto n:s.defense)add(n);for(auto n:s.attack)add(n);for(auto n:s.upgrades)add(n);for(auto n:s.tech)add(n);}}
 };
 }}

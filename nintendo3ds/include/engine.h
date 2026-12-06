@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -11,7 +12,14 @@
 #include "campaign_catalogue.h"
 
 namespace port3ds {
-enum class Scenario { empty, two_units, melee, ai_battle, versus_ai, gas_battle, terran_battle, terran_lab, protoss_battle, protoss_lab, zerg_battle, zerg_lab, protoss_ai_battle, protoss_versus_ai, zerg_ai_battle, zerg_versus_ai, terran_campaign, zerg_campaign, protoss_campaign, bw_protoss_campaign, bw_terran_campaign, bw_zerg_campaign, terran_campaign_2, zerg_campaign_2, protoss_campaign_2, terran_campaign_3, zerg_campaign_3, protoss_campaign_3, terran_campaign_4, protoss_campaign_4, zerg_campaign_4, terran_campaign_5, bw_protoss_campaign_2, terran_campaign_6, terran_campaign_7, zerg_campaign_5, zerg_campaign_6, zerg_campaign_7, zerg_campaign_8, bw_zerg_campaign_2, bw_zerg_campaign_3, bw_terran_campaign_2, bw_protoss_campaign_3, bw_terran_campaign_3, bw_protoss_campaign_4, bw_terran_campaign_4, zerg_campaign_9, protoss_campaign_5, protoss_campaign_6, protoss_campaign_7, protoss_campaign_8, protoss_campaign_9, protoss_campaign_10, terran_campaign_8, terran_campaign_9, terran_campaign_10, zerg_campaign_10, bw_terran_campaign_6, terran_boot_camp };
+enum class Scenario { empty, two_units, melee, ai_battle, versus_ai, gas_battle, terran_battle, terran_lab, protoss_battle, protoss_lab, zerg_battle, zerg_lab, protoss_ai_battle, protoss_versus_ai, zerg_ai_battle, zerg_versus_ai, terran_campaign, zerg_campaign, protoss_campaign, bw_protoss_campaign, bw_terran_campaign, bw_zerg_campaign, terran_campaign_2, zerg_campaign_2, protoss_campaign_2, terran_campaign_3, zerg_campaign_3, protoss_campaign_3, terran_campaign_4, protoss_campaign_4, zerg_campaign_4, terran_campaign_5, bw_protoss_campaign_2, terran_campaign_6, terran_campaign_7, zerg_campaign_5, zerg_campaign_6, zerg_campaign_7, zerg_campaign_8, bw_zerg_campaign_2, bw_zerg_campaign_3, bw_terran_campaign_2, bw_protoss_campaign_3, bw_terran_campaign_3, bw_protoss_campaign_4, bw_terran_campaign_4, zerg_campaign_9, protoss_campaign_5, protoss_campaign_6, protoss_campaign_7, protoss_campaign_8, protoss_campaign_9, protoss_campaign_10, terran_campaign_8, terran_campaign_9, terran_campaign_10, zerg_campaign_10, bw_terran_campaign_6, terran_boot_camp, bw_terran_campaign_7, bw_terran_campaign_8, bw_protoss_campaign_6, bw_protoss_campaign_7, bw_protoss_campaign_8, bw_protoss_campaign_5, bw_terran_campaign_5_ground_zero, bw_terran_campaign_5_birds,
+    bw_zerg_campaign_5=campaign::true_colors_scenario,
+    bw_zerg_campaign_4a,bw_zerg_campaign_4b,bw_zerg_campaign_4c,
+    bw_zerg_campaign_4d,bw_zerg_campaign_4e,bw_zerg_campaign_4f,
+    bw_zerg_campaign_6,bw_zerg_campaign_7,bw_zerg_campaign_8,
+    bw_zerg_campaign_9=campaign::reckoning_scenario,
+    bw_zerg_campaign_10=campaign::omega_scenario,
+    bw_zerg_bonus=campaign::dark_origin_scenario };
 static_assert(unsigned(Scenario::bw_zerg_campaign)==savegame::early_bw_zerg_scenario,"Preserve saved scenario identity");
 inline bool arena_scenario(Scenario s) {return s>=Scenario::terran_battle && s<=Scenario::zerg_lab;}
 inline unsigned scenario_race(Scenario s) {
@@ -34,6 +42,14 @@ struct PlayerView {
     unsigned scouts=0,casts=0,drop_units=0;AiDifficulty difficulty=AiDifficulty::medium;
 };
 struct PlacementView { int x = 0, y = 0, width = 0, height = 0; bool valid = false; };
+struct SelectionSummary {
+    unsigned count=0;
+    bool own=false,workers_only=false,production=false;
+};
+struct AlertView {
+    std::uint32_t frame=0;
+    int x=0,y=0;
+};
 struct Snapshot {
     std::uint32_t frame = 0;
     unsigned units = 0;
@@ -58,6 +74,7 @@ struct Snapshot {
     unsigned minerals_gathered=0,gas_gathered=0;
 };
 struct SoundEvent { unsigned id = 0; int x = 0, y = 0; };
+struct UnitMarker {int x,y;unsigned owner;bool selected;};
 struct UnitView {
     int x = 0, y = 0;
     unsigned owner = 0;
@@ -68,7 +85,10 @@ struct UnitView {
     bool flying=false; unsigned cargo=0;
     int shields=0,max_shields=0; unsigned fighters=0;
     unsigned order=0;int energy=0;bool burrowed=false;unsigned carried_powerup=0;bool disabled=false;
+    int max_energy=0,bar_width=0,bar_y=0;
 };
+constexpr unsigned selection_bar_image=65385;
+constexpr unsigned group_wireframe_image=65386;
 struct SpriteInfo {unsigned width=0,height=0;bool valid=false;};
 struct SpriteView {
     int x = 0, y = 0;
@@ -79,12 +99,32 @@ struct SpriteView {
     bool additive=false;
 };
 // The platform UI never includes the engine's large implementation headers.
+struct TerrainData {
+    unsigned width=0,height=0;
+    std::array<std::uint16_t,256> palette{};
+    std::vector<std::uint16_t> map;
+    std::vector<std::array<std::uint16_t,16>> megatiles;
+    std::vector<std::array<std::uint8_t,64>> minitiles;
+
+    std::uint16_t pixel(unsigned tile,unsigned x,unsigned y) const {
+        const auto mini=megatiles[tile][(y/8)*4+x/8];
+        return palette[minitiles[mini>>1][(y&7)*8+((x&7)^((mini&1)?7:0))]];
+    }
+};
+
+// Wall time accumulated by each simulation phase while profiling is enabled.
+struct TickPhases {
+    std::uint64_t native_us=0, scripts_us=0, ai_us=0, battle_us=0, fog_us=0;
+    unsigned ticks=0;
+};
 class Engine {
 public:
     static bool preview_map(const char* data_root,const char* map_path,MapPreview& output);
     Engine();
     ~Engine();
+    void unload();
     bool load(const char* data_root, const char* map_path, Scenario scenario,const MatchSetup* setup=nullptr,const std::function<void()>& progress={});
+    bool load_terrain(const char* root,TerrainData& output) const;
     bool write_terrain(const char* data_root,const char* output);
     bool start_recording(const char* session_path);
     bool save_game(const char* path,const SaveView& view,std::uint64_t saved_at=0);
@@ -98,6 +138,9 @@ public:
     bool surrender();
     bool tick();
     void advance_wall_time(std::uint64_t microseconds);
+    // A null clock disables phase profiling (the default).
+    void set_profiling_clock(std::uint64_t (*clock_us)()) { profile_clock_=clock_us; }
+    TickPhases take_tick_phases() { const auto r=phases_; phases_={}; return r; }
     unsigned abilities(MenuOption* output,unsigned capacity) const;
     void movement_options(MenuOption* output)const;
     unsigned select_area(int x,int y,int width,int height);
@@ -107,10 +150,17 @@ public:
     PlacementView placement_unit(unsigned type,int x,int y) const;
     std::size_t drain_sounds(SoundEvent* output, std::size_t capacity);
     unsigned dropped_sounds() const;
-    Snapshot snapshot() const;
+    Snapshot snapshot(bool count_units=true,bool include_campaign_text=true) const;
+    const std::string& campaign_objectives() const;
+    const std::string& campaign_transmission() const;
+    AlertView latest_alert() const;
+    std::uint64_t view_revision() const { return view_revision_; }
+    SelectionSummary selection_summary() const;
     SelectionInfo selection_info() const;
     bool cancel_selected_work(unsigned slot);
     SpriteView selection_wireframe() const;
+    SpriteView unit_wireframe(unsigned type,int hp,int max_hp,int shields,bool group=false) const;
+    void deselect_passengers();
     const char* error() const;
     bool ready() const;
     bool cinematic_focus(int& x,int& y)const;
@@ -119,11 +169,11 @@ public:
     unsigned upgrade_level(unsigned upgrade) const;
     bool select(int world_x, int world_y);
     unsigned own_unit_at(int world_x,int world_y)const;
-    unsigned select_similar(int world_x,int world_y,int camera_x,int camera_y);
+    unsigned select_similar(int world_x,int world_y,int camera_x,int camera_y,int width=400,int height=240);
     bool activate(int world_x, int world_y);
     void clear_selection();
-    unsigned select_army(int camera_x, int camera_y);
-    unsigned select_workers(int camera_x=-1,int camera_y=-1);
+    unsigned select_army(int camera_x, int camera_y,int width=400,int height=240);
+    unsigned select_workers(int camera_x=-1,int camera_y=-1,int width=400,int height=240);
     bool store_group(unsigned slot);
     bool recall_group(unsigned slot, int* center_x = nullptr, int* center_y = nullptr);
     bool observer_focus(int& x, int& y) const;
@@ -131,12 +181,18 @@ public:
     bool command(Command command, int world_x = 0, int world_y = 0);
     const char* command_status() const;
     PlacementView placement(Command building, int world_x, int world_y) const;
+    std::size_t visible_markers(UnitMarker* output,std::size_t capacity) const;
     std::size_t visible_units(UnitView* output, std::size_t capacity) const;
-    std::size_t visible_images(SpriteView* output, std::size_t capacity, int camera_x, int camera_y) const;
+    static constexpr unsigned unit_capacity=1700;
+    std::size_t selected_units(UnitView* output, std::size_t capacity) const;
+    std::size_t visible_images(SpriteView* output, std::size_t capacity, int camera_x, int camera_y,bool selection_rings=false,int width=400,int height=240) const;
     std::size_t remembered_units(UnitView* output,std::size_t capacity) const;
     std::uint32_t frame() const;
     bool fog_enabled() const;
+    std::uint32_t fog_revision() const;
     void set_fog_enabled(bool enabled);
+    unsigned fog_dirty_blocks(unsigned row,std::uint32_t since) const;
+    void fog_alpha_row(unsigned y,uint8_t* alpha,unsigned count,unsigned start=0) const;
     FogCell fog_cell(unsigned tile_x,unsigned tile_y) const;
     CursorKind cursor_kind(int world_x,int world_y,bool targeting=false) const;
     SpriteView resource_icon(unsigned kind) const;
@@ -145,10 +201,20 @@ public:
     SpriteView cursor_image(CursorKind kind,std::uint64_t elapsed_us) const;
     SpriteInfo sprite_info(unsigned image,unsigned frame) const;
     bool sprite_pixels(unsigned image,unsigned frame,unsigned owner,std::uint16_t* output,std::size_t capacity) const;
+    bool sprite_atlas_pixels(unsigned image,unsigned frame,unsigned owner,std::uint16_t* out,unsigned x,unsigned y) const;
     std::size_t image_types(unsigned* output, std::size_t capacity) const;
     std::uint32_t terrain_signature() const;
 private:
-    bool load_with_rules(const char* root,const char* path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules);
+    // Advances when simulation or player actions can change HUD or map markers.
+    std::uint64_t view_revision_=0;
+    std::uint64_t (*profile_clock_)()=nullptr;
+    TickPhases phases_;
+    mutable std::uint64_t summary_revision_=0;
+    mutable SelectionSummary cached_summary_;
+    bool load_with_rules(const char* root,const char* path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules,const std::vector<std::uint8_t>* saved_map=nullptr);
+    void prepare_portrait(unsigned id) const;
+    bool decode_sprite(unsigned image,unsigned frame,unsigned owner,std::uint16_t* out,std::size_t capacity,unsigned atlas_x,unsigned atlas_y,bool atlas) const;
+    void transfer_snapshot(FILE* file,bool reading,unsigned version);
     bool load_journal(const char* root,const char* path,const char* session,const char* extracted,SaveView& view,const std::function<bool(unsigned,unsigned)>& progress);
     bool apply_journal_commands(savegame::Reader& reader);
     bool journal_matches(const savegame::Reader& reader) const;

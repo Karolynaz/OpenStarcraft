@@ -23,5 +23,16 @@ int main() {
         }
     }
     assert(submissions>20 && submissions<60);
-    std::puts("Display pacing / fast-frame cap / missed refresh / dual-screen / wrap PASS");
+    // Interval 2: an even 30 FPS cap that still never waits after slow work.
+    port3ds::FramePacer half;half.began(10,10);
+    assert(half.needs_sync(11,11,2));
+    assert(half.needs_sync(12,11,2)); // Both displays must advance twice.
+    assert(!half.needs_sync(12,12,2));
+    assert(!half.needs_sync(17,17,2));
+    half.began(0xffffffffu,0xffffffffu);assert(half.needs_sync(0,0,2));assert(!half.needs_sync(1,1,2));
+    unsigned paced=0,last=0;port3ds::FramePacer even;even.began(0,0);
+    for(unsigned refresh=1;refresh<=120;++refresh)
+        if(!even.needs_sync(refresh,refresh,2)){assert(refresh-last>=2);last=refresh;++paced;even.began(refresh,refresh);}
+    assert(paced==60);
+    std::puts("Display pacing / fast-frame cap / missed refresh / dual-screen / wrap / 30 FPS interval PASS");
 }

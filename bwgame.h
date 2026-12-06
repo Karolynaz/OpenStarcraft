@@ -9,6 +9,7 @@
 #include "korean.h"
 
 #include <algorithm>
+#include <bitset>
 #include <utility>
 #include <cstdlib>
 #include <cmath>
@@ -197,6 +198,7 @@ struct state_base_copyable {
 	game_state* game;
 
 	int update_tiles_countdown;
+	uint32_t creep_revision = 0;
 
 	int order_timer_counter;
 	int secondary_order_timer_counter;
@@ -281,7 +283,15 @@ struct psionic_matrix_link_f {
 	}
 };
 
+struct pathfinder_scratch {
+    bool busy=false;
+    std::array<a_vector<regions_t::contour>,4> edges;
+    a_vector<rect> visited;
+};
+
 struct state_base_non_copyable {
+
+    pathfinder_scratch path_scratch;
 
 	state_base_non_copyable() = default;
 	state_base_non_copyable(const state_base_non_copyable&) = delete;
@@ -305,6 +315,18 @@ struct state_base_non_copyable {
 
 	a_vector<intrusive_list<sprite_t, default_link_f>> sprites_on_tile_line;
 	object_container<sprite_t, 2500, 25> sprites_container;
+	// Rendering bounds only. Native lift/land code also writes offsets of 0, 7 and 42 directly.
+	struct {
+		int offset_min = 0, offset_max = 42;
+		int frozen_min = std::numeric_limits<int>::max();
+		int frozen_max = std::numeric_limits<int>::min();
+		std::bitset<2500> frozen_sprites;
+	} sprite_render_offsets;
+	uint32_t player_vision_revision = 0, player_vision_full_revision = 0;
+	std::array<uint32_t,256> player_vision_blocks{};
+	void invalidate_player_vision() {
+		player_vision_full_revision = ++player_vision_revision;
+	}
 
 	object_container<image_t, 5000, 50> images_container;
 
@@ -320,9 +342,19 @@ struct state_base_non_copyable {
 	struct unit_finder_entry {
 		unit_t* u;
 		int value;
+		// Cache of u->index: searches read unit_finder_boxes instead of
+		// touching each large unit_t (16 KiB L1 data cache on the 3DS).
+		uint32_t index;
 	};
 	a_vector<unit_finder_entry> unit_finder_x;
 	a_vector<unit_finder_entry> unit_finder_y;
+	// Dense mirror of unit_t::unit_finder_bounding_box for units in the
+	// finder, plus the per-search visited flags. unit_t remains authoritative.
+	struct unit_finder_box {
+		rect bb{{-1, -1}, {-1, -1}};
+		std::array<bool, 4> visited{};
+	};
+	std::array<unit_finder_box, 1700> unit_finder_boxes{};
 
 	const unit_t* consider_collision_with_unit_bug;
 	const unit_t* prev_bullet_source_unit;
@@ -5191,8 +5223,7 @@ struct state_functions {
 		}
 		make_building_airborne(u);
 		if (u->sprite->images.back().modifier == 10) {
-			u->sprite->images.back().frozen_y_value = get_image_map_position(&u->sprite->images.back()).y;
-			u->sprite->images.back().flags |= image_t::flag_y_frozen;
+			freeze_image_y(u->sprite->images.back());
 		}
 		set_next_target_waypoint(u, u->sprite->position - xy(0, 42));
 		if (unit_is(u, UnitTypes::Zerg_Infested_Command_Center)) remove_creep_provider(u);
@@ -5305,8 +5336,7 @@ struct state_functions {
 						set_unit_move_target(u, u->order_target.pos);
 						set_next_target_waypoint(u, u->order_target.pos);
 						if (u->sprite->images.back().modifier == 10) {
-							u->sprite->images.back().frozen_y_value = get_image_map_position(&u->sprite->images.back()).y;
-							u->sprite->images.back().flags |= image_t::flag_y_frozen;
+							freeze_image_y(u->sprite->images.back());
 						}
 						u_set_status_flag(u, unit_t::status_flag_order_not_interruptible);
 						u->flingy_top_speed = fp8::integer(1);
@@ -6587,8 +6617,7 @@ struct state_functions {
 				if (success) {
 					if (xy_length(to_xy_fp8(u->order_target.pos) - u->exact_position).integer_part() <= 128) {
 						if (u->sprite->images.back().modifier == 10) {
-							u->sprite->images.back().frozen_y_value = get_image_map_position(&u->sprite->images.back()).y;
-							u->sprite->images.back().flags |= image_t::flag_y_frozen;
+							freeze_image_y(u->sprite->images.back());
 						}
 						set_unit_move_target(u, u->order_target.pos);
 						set_next_target_waypoint(u, u->order_target.pos);
@@ -9183,7 +9212,7 @@ struct state_functions {
 			for (auto i = std::upper_bound(arr.begin(), arr.end(), u->unit_finder_bounding_box.from.x, cmp_u); i != arr.begin();) {
 				--i;
 				if (i->value < new_bb.from.x) break;
-				if (i->u->unit_finder_bounding_box.from.y <= new_bb.to.y && i->u->unit_finder_bounding_box.to.y >= new_bb.from.y) {
+				if (st.unit_finder_boxes[i->index].bb.from.y <= new_bb.to.y && st.unit_finder_boxes[i->index].bb.to.y >= new_bb.from.y) {
 					if (unit_can_collide_with(u, i->u) && u_ground_unit(i->u)) {
 						return i->u;
 					}
@@ -9193,7 +9222,7 @@ struct state_functions {
 			auto& arr = st.unit_finder_x;
 			for (auto i = std::lower_bound(arr.begin(), arr.end(), u->unit_finder_bounding_box.to.x, cmp_l); i != arr.end(); ++i) {
 				if (i->value > new_bb.to.x) break;
-				if (i->u->unit_finder_bounding_box.from.y <= new_bb.to.y && i->u->unit_finder_bounding_box.to.y >= new_bb.from.y) {
+				if (st.unit_finder_boxes[i->index].bb.from.y <= new_bb.to.y && st.unit_finder_boxes[i->index].bb.to.y >= new_bb.from.y) {
 					if (unit_can_collide_with(u, i->u) && u_ground_unit(i->u)) {
 						return i->u;
 					}
@@ -9205,7 +9234,7 @@ struct state_functions {
 			for (auto i = std::upper_bound(arr.begin(), arr.end(), u->unit_finder_bounding_box.from.y, cmp_u); i != arr.begin();) {
 				--i;
 				if (i->value < new_bb.from.y) break;
-				if (i->u->unit_finder_bounding_box.from.x <= new_bb.to.x && i->u->unit_finder_bounding_box.to.x >= new_bb.from.x) {
+				if (st.unit_finder_boxes[i->index].bb.from.x <= new_bb.to.x && st.unit_finder_boxes[i->index].bb.to.x >= new_bb.from.x) {
 					if (unit_can_collide_with(u, i->u) && u_ground_unit(i->u)) {
 						return i->u;
 					}
@@ -9215,7 +9244,7 @@ struct state_functions {
 			auto& arr = st.unit_finder_y;
 			for (auto i = std::lower_bound(arr.begin(), arr.end(), u->unit_finder_bounding_box.to.y, cmp_l); i != arr.end(); ++i) {
 				if (i->value > new_bb.to.y) break;
-				if (i->u->unit_finder_bounding_box.from.x <= new_bb.to.x && i->u->unit_finder_bounding_box.to.x >= new_bb.from.x) {
+				if (st.unit_finder_boxes[i->index].bb.from.x <= new_bb.to.x && st.unit_finder_boxes[i->index].bb.to.x >= new_bb.from.x) {
 					if (unit_can_collide_with(u, i->u) && u_ground_unit(i->u)) {
 						return i->u;
 					}
@@ -9382,9 +9411,9 @@ struct state_functions {
 				return a->estimated_final_cost < b->estimated_final_cost;
 			}
 		};
-		a_vector<node_t*> open;
+		static_vector<node_t*,125> open;
 
-		a_list<node_t> all_nodes;
+		static_vector<node_t,350> all_nodes;
 
 		node_t* goal_node = nullptr;
 
@@ -9622,7 +9651,6 @@ struct state_functions {
 			xy cur_pos_max;
 			xy cur_pos_min;
 
-			std::array<a_vector<regions_t::contour>, 4> local_edges;
 
 			std::array<const regions_t::contour*, 4> nearest_edge;
 
@@ -9633,10 +9661,16 @@ struct state_functions {
 			};
 			static_vector<neighbor_t, 32> neighbors;
 
-			a_vector<rect> visited_areas;
 		};
 
 		pf_search w;
+		pathfinder_scratch local;
+		auto& scratch=st.path_scratch.busy?local:st.path_scratch;
+		struct Lease {
+			pathfinder_scratch& scratch;
+			explicit Lease(pathfinder_scratch& scratch):scratch(scratch){scratch.busy=true;}
+			~Lease(){scratch.busy=false;}
+		} lease(scratch);
 
 		w.u = pf.u;
 		w.target_unit = pf.target_unit;
@@ -9673,6 +9707,7 @@ struct state_functions {
 		static_vector<node_t*, 150> open;
 
 		static_vector<node_t, 250> all_nodes;
+		std::array<uint16_t,512> node_index{};
 		all_nodes.emplace_back();
 		node_t* start_node = &all_nodes.back();
 		start_node->pos = pf.source;
@@ -9686,10 +9721,27 @@ struct state_functions {
 
 		struct visited {
 			int x;
-			a_vector<std::pair<int, int>> y;
+			static_vector<std::pair<int,int>,10> y;
 		};
 
-		a_vector<visited> pf_area_visited;
+		static_vector<visited,129> pf_area_visited;
+		// Same result as vector::insert. Shift once instead of std::rotate,
+		// whose element swaps copy each 88-byte visited row three times.
+		auto shift_insert=[](auto& values,auto position,const auto& value){
+			const auto last=values.end();
+			values.push_back(value);
+			if(position!=last){
+				std::move_backward(position,last,last+1);
+				*position=value;
+			}
+			return position;
+		};
+		auto insert_visited=[&](auto position,const visited& value){
+			return shift_insert(pf_area_visited,position,value);
+		};
+		auto insert_interval=[&](auto& intervals,auto position,std::pair<int,int> value){
+			shift_insert(intervals,position,value);
+		};
 		pf_area_visited.push_back({0, {}});
 		pf_area_visited.push_back({(int)game_st.map_width, {}});
 
@@ -9754,7 +9806,7 @@ struct state_functions {
 		};
 
 		auto pf_add_local_edge = [&](int n, const regions_t::contour& c) {
-			auto& local_edges = w.local_edges[n];
+			auto& local_edges = scratch.edges[n];
 			auto cmp_l = [&](auto& a, int b) {
 				return a.v[0] < b;
 			};
@@ -9768,7 +9820,7 @@ struct state_functions {
 		};
 
 		auto pf_push_back_local_edge = [&](int n, const regions_t::contour& c) {
-			auto& local_edges = w.local_edges[n];
+			auto& local_edges = scratch.edges[n];
 			if (!local_edges.empty() && local_edges.back().v[0] == c.v[0]) {
 				if (merge_local_edge(std::prev(local_edges.end()), c)) return;
 				auto i = std::prev(local_edges.end());
@@ -9827,7 +9879,7 @@ struct state_functions {
 				return a.value < b;
 			};
 			for (auto i = std::lower_bound(st.unit_finder_y.begin(), st.unit_finder_y.end(), w.cur_pos_min.y - w.inner[0] - 1, cmp_l); i != st.unit_finder_y.end(); ++i) {
-				auto& bb = i->u->unit_finder_bounding_box;
+				auto& bb = st.unit_finder_boxes[i->index].bb;
 				if (i->value >= w.cur_pos.y - w.inner[0]) break;
 				if (i->value == bb.to.y) {
 					regions_t::contour c;
@@ -9844,7 +9896,7 @@ struct state_functions {
 				}
 			}
 			for (auto i = std::lower_bound(st.unit_finder_x.begin(), st.unit_finder_x.end(), w.cur_pos.x - w.inner[1], cmp_l); i != st.unit_finder_x.end(); ++i) {
-				auto& bb = i->u->unit_finder_bounding_box;
+				auto& bb = st.unit_finder_boxes[i->index].bb;
 				if (i->value > w.cur_pos_max.x - w.inner[1] + 1) break;
 				if (i->value == bb.from.x) {
 					regions_t::contour c;
@@ -9861,7 +9913,7 @@ struct state_functions {
 				}
 			}
 			for (auto i = std::lower_bound(st.unit_finder_y.begin(), st.unit_finder_y.end(), w.cur_pos.y - w.inner[2], cmp_l); i != st.unit_finder_y.end(); ++i) {
-				auto& bb = i->u->unit_finder_bounding_box;
+				auto& bb = st.unit_finder_boxes[i->index].bb;
 				if (i->value > w.cur_pos_max.y - w.inner[2] + 1) break;
 				if (i->value == bb.from.y) {
 					regions_t::contour c;
@@ -9878,7 +9930,7 @@ struct state_functions {
 				}
 			}
 			for (auto i = std::lower_bound(st.unit_finder_x.begin(), st.unit_finder_x.end(), w.cur_pos_min.x - w.inner[3] - 1, cmp_l); i != st.unit_finder_x.end(); ++i) {
-				auto& bb = i->u->unit_finder_bounding_box;
+				auto& bb = st.unit_finder_boxes[i->index].bb;
 				if (i->value >= w.cur_pos.x - w.inner[3]) break;
 				if (i->value == bb.to.x) {
 					regions_t::contour c;
@@ -9906,26 +9958,26 @@ struct state_functions {
 			};
 
 			if (dir == 0) {
-				auto& c0 = w.local_edges[0];
+				auto& c0 = scratch.edges[0];
 				for (auto i = std::upper_bound(c0.begin(), c0.end(), v - w.inner[0], cmp_u); i != c0.begin();) {
 					--i;
 					if (i->v[0] + w.inner[0] < v2) break;
 					if (std::max(i->v[1] + w.inner[i->flags & 3], v0) <= std::min(i->v[2] + w.inner[(i->flags >> 2) & 3], v1)) return &*i;
 				}
 			} else if (dir == 1) {
-				auto& c1 = w.local_edges[1];
+				auto& c1 = scratch.edges[1];
 				for (auto i = std::lower_bound(c1.begin(), c1.end(), v - w.inner[1], cmp_l); i != c1.end(); ++i) {
 					if (i->v[0] + w.inner[1] > v2) break;
 					if (std::max(i->v[1] + w.inner[i->flags & 3], v0) <= std::min(i->v[2] + w.inner[(i->flags >> 2) & 3], v1)) return &*i;
 				}
 			} else if (dir == 2) {
-				auto& c2 = w.local_edges[2];
+				auto& c2 = scratch.edges[2];
 				for (auto i = std::lower_bound(c2.begin(), c2.end(), v - w.inner[2], cmp_l); i != c2.end(); ++i) {
 					if (i->v[0] + w.inner[2] > v2) break;
 					if (std::max(i->v[1] + w.inner[i->flags & 3], v0) <= std::min(i->v[2] + w.inner[(i->flags >> 2) & 3], v1)) return &*i;
 				}
 			} else if (dir == 3) {
-				auto& c3 = w.local_edges[3];
+				auto& c3 = scratch.edges[3];
 				for (auto i = std::upper_bound(c3.begin(), c3.end(), v - w.inner[3], cmp_u); i != c3.begin();) {
 					--i;
 					if (i->v[0] + w.inner[3] < v2) break;
@@ -9978,7 +10030,7 @@ struct state_functions {
 					w.has_found_goal = true;
 				}
 			}
-			w.visited_areas.push_back({xy{from_x, from_y}, xy{to_x, to_y}});
+			scratch.visited.push_back({xy{from_x, from_y}, xy{to_x, to_y}});
 		};
 
 		auto add_neighbors = [&](int n) {
@@ -10040,7 +10092,7 @@ struct state_functions {
 							}
 							pos_max.x = c.v[1];
 							pf_add_neighbor({c.v[1], c.v[0]}, 0x18);
-							if (i == &w.local_edges[0].front()) break;
+							if (i == &scratch.edges[0].front()) break;
 							--i;
 							c = expand_outer(*i);
 							if (c.v[0] != yval) break;
@@ -10087,7 +10139,7 @@ struct state_functions {
 						if (yval < c.v[1]) pf_add_neighbor({c.v[0], c.v[1]}, 0x21);
 						while (c.v[2] <= pos.y) {
 							pf_add_neighbor({c.v[0], c.v[2]}, 0x22);
-							if (i == &w.local_edges[1].back()) break;
+							if (i == &scratch.edges[1].back()) break;
 							++i;
 							c = expand_outer(*i);
 							if (c.v[0] != xval || c.v[1] > pos.y) {
@@ -10119,7 +10171,7 @@ struct state_functions {
 						pos_max.x = c.v[1];
 						while (c.v[2] < xval) {
 							pf_add_neighbor({c.v[2], c.v[0]}, 0x42);
-							if (i == &w.local_edges[2].back()) break;
+							if (i == &scratch.edges[2].back()) break;
 							++i;
 							auto ic = expand_inner(*i);
 							if (ic.v[0] - 1 != yval) break;
@@ -10166,7 +10218,7 @@ struct state_functions {
 						xval = c.v[0];
 						while (c.v[2] < yval) {
 							pf_add_neighbor({c.v[0], c.v[2]}, 0x22);
-							if (i == &w.local_edges[1].back()) break;
+							if (i == &scratch.edges[1].back()) break;
 							++i;
 							auto ic = expand_inner(*i);
 							if (ic.v[0] - 1 != xval) break;
@@ -10237,7 +10289,7 @@ struct state_functions {
 							}
 							pos_min.x = c.v[2];
 							pf_add_neighbor({c.v[2], c.v[0]}, 0x42);
-							if (i == &w.local_edges[2].back()) break;
+							if (i == &scratch.edges[2].back()) break;
 							++i;
 							c = expand_outer(*i);
 							if (c.v[0] != yval) break;
@@ -10284,7 +10336,7 @@ struct state_functions {
 						if (yval > c.v[2]) pf_add_neighbor({c.v[0], c.v[2]}, 0x84);
 						while (c.v[1] >= pos.y) {
 							pf_add_neighbor({c.v[0], c.v[1]}, 0x88);
-							if (i == &w.local_edges[3].front()) break;
+							if (i == &scratch.edges[3].front()) break;
 							--i;
 							c = expand_outer(*i);
 							if (c.v[0] != xval || c.v[2] < pos.y) {
@@ -10320,7 +10372,7 @@ struct state_functions {
 						pos_min.x = c.v[2];
 						while (c.v[1] > xval) {
 							pf_add_neighbor({c.v[1], c.v[0]}, 0x18);
-							if (i == &w.local_edges[0].front()) break;
+							if (i == &scratch.edges[0].front()) break;
 							--i;
 							auto ic = expand_inner(*i);
 							if (ic.v[0] + 1 != yval) break;
@@ -10367,7 +10419,7 @@ struct state_functions {
 						xval = c.v[0];
 						while (c.v[1] > yval) {
 							pf_add_neighbor({c.v[0], c.v[1]}, 0x88);
-							if (i == &w.local_edges[3].front()) break;
+							if (i == &scratch.edges[3].front()) break;
 							--i;
 							auto ic = expand_inner(*i);
 							if (ic.v[0] + 1 != xval) break;
@@ -10405,14 +10457,14 @@ struct state_functions {
 			auto cur = std::prev(next);
 			if (area.from.x > cur->x) {
 				if (pf_area_visited.size() == 128 + 1) return;
-				cur = pf_area_visited.insert(next, {area.from.x, cur->y});
+				cur = insert_visited(next, {area.from.x, cur->y});
 				next = std::next(cur);
 			}
 			if (area.from.x > area.to.x) return;
 			do {
 				if (next->x > area.to.x + 1) {
 					if (pf_area_visited.size() == 128 + 1) return;
-					next = pf_area_visited.insert(next, {area.to.x + 1, cur->y});
+					next = insert_visited(next, {area.to.x + 1, cur->y});
 					cur = std::prev(next);
 				}
 				auto i = cur->y.begin();
@@ -10421,11 +10473,11 @@ struct state_functions {
 				}
 				if (i == cur->y.end()) {
 					if (cur->y.size() == 10) return;
-					cur->y.insert(i, {area.from.y, area.to.y});
+					insert_interval(cur->y,i, {area.from.y, area.to.y});
 				} else {
 					if (area.to.y < i->first - 1 || area.from.y > i->second + 1)  {
 						if (cur->y.size() == 10) return;
-						cur->y.insert(i, {area.from.y, area.to.y});
+						insert_interval(cur->y,i, {area.from.y, area.to.y});
 					} else {
 						if (i->first > area.from.y) i->first = area.from.y;
 						if (i->second < area.to.y) i->second = area.to.y;
@@ -10446,7 +10498,7 @@ struct state_functions {
 		auto pf_generate_neighbors  = [&](xy pos, int flags) {
 			w.has_found_goal = false;
 			w.neighbors.clear();
-			w.visited_areas.clear();
+			scratch.visited.clear();
 
 			w.cur_pos = pos;
 			w.cur_pos_max = pos + xy(64, 64);
@@ -10460,7 +10512,7 @@ struct state_functions {
 			if ((flags & (0x40 | (2|4))) == 0) w.cur_pos_max.y = pos.y;
 			if ((flags & (0x80 | (4|8))) == 0) w.cur_pos_min.x = pos.x;
 
-			for (auto& v : w.local_edges) v.clear();
+			for (auto& v : scratch.edges) v.clear();
 
 			pf_add_local_terrain();
 			pf_add_local_units();
@@ -10510,7 +10562,7 @@ struct state_functions {
 				}
 			}
 
-			for (auto& v : w.visited_areas) {
+			for (auto& v : scratch.visited) {
 				pf_mark_visited(v);
 			}
 
@@ -10582,14 +10634,15 @@ struct state_functions {
 					cost *= 2;
 				}
 				fp8 total_cost = cur->total_cost + cost;
-				node_t* n = nullptr;
-				for (auto i = std::next(all_nodes.begin()); i != all_nodes.end(); ++i) {
-					if (i->pos == v.pos) {
-						n = &*i;
-						break;
-					}
-				}
+				// Index only appended nodes. The original search deliberately
+				// skipped the start node, even when revisiting its position.
+				unsigned slot = (uint32_t(v.pos.x)*0x9e3779b9u) ^ (uint32_t(v.pos.y)*0x85ebca6bu);
+				slot = (slot ^ (slot >> 16)) & (node_index.size()-1);
+				while (node_index[slot] && all_nodes[node_index[slot]].pos != v.pos)
+					slot = (slot+1) & (node_index.size()-1);
+				node_t* n = node_index[slot]?&all_nodes[node_index[slot]]:nullptr;
 				if (!n) {
+					node_index[slot]=all_nodes.size();
 					all_nodes.emplace_back();
 					n = &all_nodes.back();
 					n->prev = cur;
@@ -12501,46 +12554,66 @@ struct state_functions {
 		size_t tile_x = (size_t)pos.x / 32;
 		size_t tile_y = (size_t)pos.y / 32;
 		tile_t* base_tile = &st.tiles[tile_x + tile_y*game_st.map_tile_width];
-		if (!in_air) {
-			size_t index = 0;
-			size_t end = sight_vals.min_mask_size;
-			for (; index != end; ++index) {
-				const auto& cur = sight_vals.maskdat[index];
-				vision_propagation[index] = 0xff;
-				if (tile_x + cur.x >= game_st.map_tile_width) continue;
-				if (tile_y + cur.y >= game_st.map_tile_height) continue;
-				auto& tile = base_tile[cur.relative_tile_index];
-				tile.visible &= visibility_mask;
-				tile.explored &= visibility_mask;
-				vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
-			}
-			end += sight_vals.ext_masked_count;
-			for (; index != end; ++index) {
-				const auto& cur = sight_vals.maskdat[index];
-				vision_propagation[index] = 0xff;
-				if (tile_x + cur.x >= game_st.map_tile_width) continue;
-				if (tile_y + cur.y >= game_st.map_tile_height) continue;
-				if (vision_propagation[cur.prev] & required_tile_mask) {
-					if (cur.prev2 == (size_t)~0 || (vision_propagation[cur.prev2] & required_tile_mask)) continue;
-				}
-				auto& tile = base_tile[cur.relative_tile_index];
-				tile.visible &= visibility_mask;
-				tile.explored &= visibility_mask;
-				vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
-			}
-		} else {
-			// This seems bugged; even for air units, if you only traverse ext_masked_count nodes,
-			// then you will still miss out on the min_mask_size (9) last ones
-			auto* cur = sight_vals.maskdat.data();
-			auto* end = cur + sight_vals.ext_masked_count;
-			for (; cur != end; ++cur) {
-				if (tile_x + cur->x >= game_st.map_tile_width) continue;
-				if (tile_y + cur->y >= game_st.map_tile_height) continue;
-				auto& tile = base_tile[cur->relative_tile_index];
-				tile.visible &= visibility_mask;
-				tile.explored &= visibility_mask;
+		const size_t margin=unsigned(range)+1;
+		if (reveal_to & 1) {
+			if (game_st.map_tile_width > 256 || game_st.map_tile_height > 256) st.invalidate_player_vision();
+			else {
+				const auto revision = ++st.player_vision_revision;
+				const auto left = (tile_x > margin ? tile_x - margin : 0) / 16;
+				const auto top = (tile_y > margin ? tile_y - margin : 0) / 16;
+				const auto right = std::min(tile_x + margin, size_t(game_st.map_tile_width - 1)) / 16;
+				const auto bottom = std::min(tile_y + margin, size_t(game_st.map_tile_height - 1)) / 16;
+				for (size_t y = top; y <= bottom; ++y)
+					for (size_t x = left; x <= right; ++x)
+						st.player_vision_blocks[y * 16 + x] = revision;
 			}
 		}
+		const bool interior=tile_x>=margin && tile_y>=margin &&
+			tile_x+margin<game_st.map_tile_width && tile_y+margin<game_st.map_tile_height;
+		auto reveal=[&](auto check_bounds) {
+			if (!in_air) {
+				size_t index = 0;
+				size_t end = sight_vals.min_mask_size;
+				for (; index != end; ++index) {
+					const auto& cur = sight_vals.maskdat[index];
+					vision_propagation[index] = 0xff;
+					if (check_bounds && (tile_x + cur.x >= game_st.map_tile_width ||
+					    tile_y + cur.y >= game_st.map_tile_height)) continue;
+					auto& tile = base_tile[cur.relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+				}
+				end += sight_vals.ext_masked_count;
+				for (; index != end; ++index) {
+					const auto& cur = sight_vals.maskdat[index];
+					vision_propagation[index] = 0xff;
+					if (check_bounds && (tile_x + cur.x >= game_st.map_tile_width ||
+					    tile_y + cur.y >= game_st.map_tile_height)) continue;
+					if (vision_propagation[cur.prev] & required_tile_mask) {
+						if (cur.prev2 == (size_t)~0 || (vision_propagation[cur.prev2] & required_tile_mask)) continue;
+					}
+					auto& tile = base_tile[cur.relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+				}
+			} else {
+				// This seems bugged; even for air units, if you only traverse ext_masked_count nodes,
+				// then you will still miss out on the min_mask_size (9) last ones
+				auto* cur = sight_vals.maskdat.data();
+				auto* end = cur + sight_vals.ext_masked_count;
+				for (; cur != end; ++cur) {
+					if (check_bounds && (tile_x + cur->x >= game_st.map_tile_width ||
+					    tile_y + cur->y >= game_st.map_tile_height)) continue;
+					auto& tile = base_tile[cur->relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+				}
+			}
+		};
+		if(interior)reveal(std::false_type{});
+		else reveal(std::true_type{});
 	}
 
 	void refresh_unit_vision(unit_t* u) {
@@ -13275,6 +13348,7 @@ struct state_functions {
 		update_tiles = st.update_tiles_countdown == 0;
 
 		if (update_tiles) {
+			st.invalidate_player_vision();
 			for (auto& v : st.tiles) {
 				v.visible = 0xff;
 			}
@@ -13391,7 +13465,7 @@ struct state_functions {
 		// todo?
 	}
 
-	size_t get_sprite_tile_line_index(int y) {
+	size_t get_sprite_tile_line_index(int y) const {
 		if (y < 0) return 0;
 		size_t r = y / 32u;
 		if (r >= game_st.map_tile_height) return game_st.map_tile_height - 1;
@@ -13411,6 +13485,11 @@ struct state_functions {
 		size_t old_index = get_sprite_tile_line_index(sprite->position.y);
 		size_t new_index = get_sprite_tile_line_index(new_position.y);
 		sprite->position = new_position;
+		if (st.sprite_render_offsets.frozen_sprites[sprite->index]) {
+			for (const auto& image : sprite->images) {
+				if (image.flags & image_t::flag_y_frozen) note_frozen_image_y(image);
+			}
+		}
 		if (old_index != new_index) {
 			st.sprites_on_tile_line[old_index].remove(*sprite);
 			bw_insert_list(st.sprites_on_tile_line[new_index], *sprite);
@@ -13425,7 +13504,38 @@ struct state_functions {
 	void set_image_offset(image_t* image, xy offset) {
 		if (image->offset == offset) return;
 		image->offset = offset;
+		note_image_offset_y(offset.y);
 		image->flags |= image_t::flag_redraw;
+	}
+
+	void note_image_offset_y(int y) {
+		auto& bounds = st.sprite_render_offsets;
+		bounds.offset_min = std::min(bounds.offset_min, y);
+		bounds.offset_max = std::max(bounds.offset_max, y);
+	}
+
+	void note_frozen_image_y(const image_t& image) {
+		auto& bounds = st.sprite_render_offsets;
+		const int y = image.frozen_y_value - image.sprite->position.y;
+		bounds.frozen_min = std::min(bounds.frozen_min, y);
+		bounds.frozen_max = std::max(bounds.frozen_max, y);
+		bounds.frozen_sprites[image.sprite->index] = true;
+	}
+
+	void freeze_image_y(image_t& image) {
+		image.frozen_y_value = get_image_map_position(&image).y;
+		image.flags |= image_t::flag_y_frozen;
+		note_frozen_image_y(image);
+	}
+
+	void rebuild_sprite_render_offsets() {
+		st.sprite_render_offsets = {};
+		for (const auto& line : st.sprites_on_tile_line) for (const auto& sprite : line) {
+			for (const auto& image : sprite.images) {
+				note_image_offset_y(image.offset.y);
+				if (image.flags & image_t::flag_y_frozen) note_frozen_image_y(image);
+			}
+		}
 	}
 
 	void set_image_modifier(image_t* image, int modifier) {
@@ -14935,10 +15045,7 @@ struct state_functions {
 				a = *p++;
 				if (noop) break;
 				if (!iscript_unit || (!u_requires_detector(iscript_unit) && !u_cloaked(iscript_unit))) {
-					if (image->offset.y != a) {
-						image->offset.y = a;
-						image->flags |= image_t::flag_redraw;
-					}
+					set_image_offset(image, {image->offset.x, a});
 				}
 				break;
 			case opc_setpos:
@@ -15436,6 +15543,7 @@ struct state_functions {
 		image->frame_index = 0;
 		image->sprite = sprite;
 		image->offset = offset;
+		note_image_offset_y(offset.y);
 		image->modifier_data1 = 0;
 		image->modifier_data2 = 0;
 		image->iscript_state.current_script = nullptr;
@@ -15515,6 +15623,7 @@ struct state_functions {
 			sprite->sprite_type = sprite_type;
 			sprite->flags = 0;
 			sprite->position = pos;
+			st.sprite_render_offsets.frozen_sprites[sprite->index] = false;
 			sprite->visibility_flags = ~0;
 			sprite->elevation_level = 4;
 			sprite->selection_timer = 0;
@@ -15711,6 +15820,7 @@ struct state_functions {
 		remove(st.unit_finder_y, u->unit_finder_bounding_box.from.y);
 		remove(st.unit_finder_y, u->unit_finder_bounding_box.to.y);
 		u->unit_finder_bounding_box = {{-1, -1}, {-1, -1}};
+		st.unit_finder_boxes[u->index].bb = u->unit_finder_bounding_box;
 	}
 
 	void unit_finder_insert(unit_t* u, rect bb) {
@@ -15720,13 +15830,14 @@ struct state_functions {
 				return a.value < b;
 			};
 			auto from_i = std::lower_bound(vec.begin(), vec.end(), from_value, cmp_l);
-			vec.insert(from_i, {u, from_value});
+			vec.insert(from_i, {u, from_value, uint32_t(u->index)});
 			auto to_i = std::lower_bound(vec.begin(), vec.end(), to_value, cmp_l);
-			vec.insert(to_i, {u, to_value});
+			vec.insert(to_i, {u, to_value, uint32_t(u->index)});
 		};
 		insert(st.unit_finder_x, bb.from.x, bb.to.x);
 		insert(st.unit_finder_y, bb.from.y, bb.to.y);
 		u->unit_finder_bounding_box = bb;
+		st.unit_finder_boxes[u->index].bb = bb;
 	}
 	void unit_finder_reinsert(unit_t* u, rect bb) {
 		if (unit_finder_search_index) error("attempt to modify unit finder while search is active");
@@ -15744,7 +15855,7 @@ struct state_functions {
 					++i;
 					++ni;
 				}
-				*i = {u, new_value};
+				*i = {u, new_value, uint32_t(u->index)};
 			} else {
 				while (i != vec.begin()) {
 					auto ni = i;
@@ -15755,7 +15866,7 @@ struct state_functions {
 					}
 					*ni = *i;
 				}
-				*i = {u, new_value};
+				*i = {u, new_value, uint32_t(u->index)};
 			}
 		};
 		if (bb.from.x <= u->unit_finder_bounding_box.from.x) {
@@ -15773,6 +15884,18 @@ struct state_functions {
 			reinsert(st.unit_finder_y, u->unit_finder_bounding_box.from.y, bb.from.y);
 		}
 		u->unit_finder_bounding_box = bb;
+		st.unit_finder_boxes[u->index].bb = bb;
+	}
+
+	// Snapshot restore and state copies set the authoritative unit fields.
+	void rebuild_unit_finder_boxes() const {
+		for (auto& box : st.unit_finder_boxes) box = {};
+		for (auto* vec : {&st.unit_finder_x, &st.unit_finder_y}) {
+			for (auto& e : *vec) {
+				e.index = uint32_t(e.u->index);
+				st.unit_finder_boxes[e.index].bb = e.u->unit_finder_bounding_box;
+			}
+		}
 	}
 
 
@@ -15788,11 +15911,14 @@ struct state_functions {
 			friend unit_finder_search;
 			iterator(const unit_finder_search* search, a_vector<state::unit_finder_entry>::iterator i) : search(search), i(i) {}
 			bool in_bounds() {
-				unit_t* u = i->u;
-				if (u->unit_finder_bounding_box.from.x >= search->area.to.x) return false;
-				if (u->unit_finder_bounding_box.from.y >= search->area.to.y) return false;
-				if (u->unit_finder_bounding_box.to.y < search->area.from.y) return false;
+				const rect& bb = search->funcs.st.unit_finder_boxes[i->index].bb;
+				if (bb.from.x >= search->area.to.x) return false;
+				if (bb.from.y >= search->area.to.y) return false;
+				if (bb.to.y < search->area.from.y) return false;
 				return true;
+			}
+			bool& visited() const {
+				return search->funcs.st.unit_finder_boxes[i->index].visited[search->search_index];
 			}
 		public:
 
@@ -15808,8 +15934,8 @@ struct state_functions {
 				do {
 					++i;
 					if (i == search->i_end) return *this;
-				} while (!in_bounds() || i->u->unit_finder_visited[search->search_index]);
-				i->u->unit_finder_visited[search->search_index] = true;
+				} while (!in_bounds() || visited());
+				visited() = true;
 				return *this;
 			}
 
@@ -15860,14 +15986,14 @@ struct state_functions {
 		~unit_finder_search() {
 			--funcs.unit_finder_search_index;
 			for (auto i = i_begin; i != i_end; ++i) {
-				i->u->unit_finder_visited[search_index] = false;
+				funcs.st.unit_finder_boxes[i->index].visited[search_index] = false;
 			}
 		}
 
 		iterator begin() {
 			auto r = iterator(this, i_begin);
 			if (i_begin != i_end) {
-				if (r.in_bounds()) r->unit_finder_visited[search_index] = true;
+				if (r.in_bounds()) r.visited() = true;
 				else ++r;
 			}
 			return r;
@@ -16417,6 +16543,13 @@ struct state_functions {
 	}
 
 	void destroy_unit(unit_t* u) {
+		// Scripted removal hides the refinery before dying. Its usual cleanup
+		// restores a neutral geyser in place, so retain that unit and its sprite.
+		if (unit_is_refinery(u)) {
+			if (us_hidden(u)) show_unit(u);
+			destroy_unit_impl(u);
+			return;
+		}
 		unit_t* turret = unit_turret(u);
 		if (turret) {
 			destroy_unit(turret);
@@ -16483,6 +16616,7 @@ struct state_functions {
 		else u->order_type = get_order_type(Orders::Nothing);
 		set_secondary_order(u, get_order_type(Orders::Nothing));
 		u->unit_finder_bounding_box = { {-1, -1}, {-1, -1} };
+		st.unit_finder_boxes[u->index] = {};
 		st.player_units[owner].push_front(*u);
 		increment_unit_counts(u, 1);
 
@@ -17439,6 +17573,30 @@ struct state_functions {
 		finish_building_unit(u);
 		complete_unit(u);
 		return u;
+	}
+
+	void load_authored_hangar(unit_t* parent, unsigned count) {
+		const bool carrier = unit_is_carrier(parent);
+		if (!carrier && !unit_is_reaver(parent)) return;
+		// Maps can fill a hangar to the upgraded capacity without granting the upgrade.
+		const unsigned capacity = carrier ? 8 : 10;
+		const auto* type = get_unit_type(carrier ? UnitTypes::Protoss_Interceptor : UnitTypes::Protoss_Scarab);
+		for (unsigned i = 0; i != std::min(count, capacity); ++i) {
+			auto* fighter = create_unit(type, parent->sprite->position, parent->owner);
+			if (!fighter) break;
+			fighter->fighter.parent = parent;
+			finish_building_unit(fighter);
+			complete_unit(fighter);
+			hide_unit(fighter);
+			fighter->fighter.is_outside = false;
+			if (carrier) {
+				parent->carrier.inside_units.push_front(*fighter);
+				++parent->carrier.inside_count;
+			} else {
+				parent->reaver.inside_units.push_front(*fighter);
+				++parent->reaver.inside_count;
+			}
+		}
 	}
 
 	void display_last_error_for_player(int player) {
@@ -19602,6 +19760,7 @@ struct state_functions {
 
 	void set_tile_creep(xy_t<size_t> tile_pos, bool has_creep = true) {
 		size_t index = tile_pos.y * game_st.map_tile_width + tile_pos.x;
+		if (bool(st.tiles[index].flags & tile_t::flag_has_creep) != has_creep) ++st.creep_revision;
 		if (has_creep) st.tiles[index].flags |= tile_t::flag_has_creep;
 		else st.tiles[index].flags &= ~tile_t::flag_has_creep;
 
@@ -19943,6 +20102,10 @@ struct state_copier {
 		for (size_t i = 0; i != r.sprites_on_tile_line.size(); ++i) {
 			assemble(r.sprites_on_tile_line[i], st.sprites_on_tile_line[i], &state_copier::sprite);
 		}
+		r.sprite_render_offsets = st.sprite_render_offsets;
+		r.player_vision_revision = st.player_vision_revision;
+		r.player_vision_full_revision = st.player_vision_full_revision;
+		r.player_vision_blocks = st.player_vision_blocks;
 
 		assemble(r.bullets_container.free_list, st.bullets_container.free_list, &state_copier::bullet);
 		assemble(r.active_bullets, st.active_bullets, &state_copier::bullet);
@@ -19962,6 +20125,7 @@ struct state_copier {
 		for (auto& v : r.unit_finder_x) remap_unit(v.u);
 		r.unit_finder_y = st.unit_finder_y;
 		for (auto& v : r.unit_finder_y) remap_unit(v.u);
+		r.unit_finder_boxes = st.unit_finder_boxes;
 
 		r.consider_collision_with_unit_bug = st.consider_collision_with_unit_bug;
 		remap_unit(r.consider_collision_with_unit_bug);
@@ -19991,8 +20155,10 @@ struct game_load_functions : state_functions {
 		int resource_type = 0;
 		int starting_minerals = 50;
 		bool create_no_units = false;
+		bool load_preplaced_hangars = false;
 	};
 	setup_info_t setup_info;
+	bool has_preplaced_hangars = false;
 
 	unit_type_t* get_unit_type(UnitTypes id) const {
 		if ((size_t)id >= 228) error("invalid unit id %d", (size_t)id);
@@ -20177,6 +20343,9 @@ struct game_load_functions : state_functions {
 		st.sprites_container = {};
 		st.sprites_on_tile_line.clear();
 		st.sprites_on_tile_line.resize(game_st.map_tile_height);
+		st.sprite_render_offsets = {};
+		st.player_vision_blocks = {};
+		st.invalidate_player_vision();
 
 		st.images_container = {};
 
@@ -21444,6 +21613,7 @@ struct game_load_functions : state_functions {
 	}
 
 	void load_map_data(uint8_t* data, size_t data_size, std::function<void()> setup_f = {}, bool initial_processing = true) {
+		has_preplaced_hangars = false;
 		game_st.start_location_count=0;
 
 		using data_loading::data_reader_le;
@@ -21806,6 +21976,7 @@ struct game_load_functions : state_functions {
 		tag_funcs["UNIT"] = [&](data_reader_le r) {
 			struct initial_link { uint32_t serial, related; unit_t* unit; };
 			a_vector<initial_link> initial_links;
+			a_vector<std::pair<unit_t*, unsigned>> preplaced_hangars;
 			while (r.left()) {
 
 				int id = r.get<uint32_t>();
@@ -21830,7 +22001,7 @@ struct game_load_functions : state_functions {
 					owner = 8;
 				}
 
-				(void)link; (void)units_in_hangar;
+				(void)link;
 
 				if ((size_t)unit_type_id >= 228) error("UNIT: invalid unit type %d", (int)unit_type_id);
 				if ((size_t)owner >= 12) error("UNIT: invalid owner %d", owner);
@@ -21893,6 +22064,10 @@ struct game_load_functions : state_functions {
 				if (valid_flags & 8 && flags & 8) {
 					make_unit_hallucination(u);
 				}
+				if (use_map_settings && setup_info.load_preplaced_hangars && (valid_properties & 0x20) &&
+					units_in_hangar && (unit_is_carrier(u) || unit_is_reaver(u))) {
+					preplaced_hangars.emplace_back(u, units_in_hangar);
+				}
 				// StarEdit initial-unit flags are part of campaign scripting.
 				// In BW Zerg1 the protected hives and ambush forces rely on them.
 				if (valid_flags & 16) u_set_status_flag(u, unit_t::status_flag_invincible, (flags & 16) != 0);
@@ -21926,6 +22101,11 @@ struct game_load_functions : state_functions {
 					break;
 				}
 			}
+
+			// Keep all placed units and their relationships in map order before
+			// assigning unit slots to hangar contents.
+			for (const auto& hangar : preplaced_hangars) load_authored_hangar(hangar.first, hangar.second);
+			has_preplaced_hangars = !preplaced_hangars.empty() || has_preplaced_hangars;
 
 			for (unit_t* u : ptr(st.visible_units)) {
 				update_unit_sprite(u);
@@ -22202,6 +22382,9 @@ grp_t read_grp(reader_T&& r) {
 	grp.width = r.template get<uint16_t>();
 	grp.height = r.template get<uint16_t>();
 	grp.frames.resize(frame_count);
+	// Encode each frame into one reused buffer, then copy it once at its
+	// exact size: avoids repeated growth plus the shrink_to_fit reallocation.
+	a_vector<uint8_t> data;
 	for (size_t i = 0; i != frame_count; ++i) {
 		auto& f = grp.frames[i];
 		f.offset.x = r.template get<uint8_t>();
@@ -22212,34 +22395,35 @@ grp_t read_grp(reader_T&& r) {
 		auto line_offset_r = base_r;
 		line_offset_r.skip(file_offset);
 		f.line_data_offset.reserve(f.size.y);
+		data.clear();
 		for (size_t y = 0; y != f.size.y; ++y) {
 			auto line_r = base_r;
 			line_r.skip(file_offset + line_offset_r.template get<uint16_t>());
-			f.line_data_offset.push_back(f.data_container.size());
+			f.line_data_offset.push_back(data.size());
 			for (size_t x = 0; x != f.size.x;) {
 				auto v = line_r.template get<uint8_t>();
 				if (v & 0x80) {
 					v &= 0x7f;
 					if (v > f.size.x - x) v = (uint8_t)(f.size.x - x);
-					f.data_container.push_back(0x80 | v);
+					data.push_back(0x80 | v);
 					x += v;
 				} else if (v & 0x40) {
 					v &= 0x3f;
 					if (v > f.size.x - x) v = (uint8_t)(f.size.x - x);
-					f.data_container.push_back(0x40 | v);
-					f.data_container.push_back(line_r.template get<uint8_t>());
+					data.push_back(0x40 | v);
+					data.push_back(line_r.template get<uint8_t>());
 					x += v;
 				} else {
 					if (v > f.size.x - x) v = (uint8_t)(f.size.x - x);
-					f.data_container.push_back(v);
+					data.push_back(v);
 					for (size_t i = 0; i != v; ++i) {
-						f.data_container.push_back(line_r.template get<uint8_t>());
+						data.push_back(line_r.template get<uint8_t>());
 					}
 					x += v;
 				}
 			}
 		}
-		f.data_container.shrink_to_fit();
+		f.data_container.assign(data.begin(), data.end());
 	}
 	return grp;
 }
@@ -22261,7 +22445,7 @@ struct string_table_data {
 };
 
 template<typename load_data_file_F>
-void global_init(global_state& st, load_data_file_F&& load_data_file) {
+void global_init(global_state& st, load_data_file_F&& load_data_file, bool load_all_tilesets=true) {
 
 	auto get_sprite_type = [&](SpriteTypes id) {
 		if ((size_t)id >= 517) error("invalid sprite id %d", (size_t)id);
@@ -22609,7 +22793,7 @@ void global_init(global_state& st, load_data_file_F&& load_data_file) {
 		"badlands", "platform", "install", "AshWorld", "Jungle", "Desert", "Ice", "Twilight"
 	};
 
-	for (size_t i = 0; i != 8; ++i) {
+	for (size_t i = 0; load_all_tilesets && i != 8; ++i) {
 		load_data_file(st.tileset_vf4[i], format("Tileset/%s.vf4", tileset_names.at(i)));
 		load_data_file(st.tileset_cv5[i], format("Tileset/%s.cv5", tileset_names.at(i)));
 	}
@@ -22618,7 +22802,7 @@ void global_init(global_state& st, load_data_file_F&& load_data_file) {
 
 struct game_player {
 private:
-	std::unique_ptr<global_state> uptr_global_st;
+	std::shared_ptr<const global_state> uptr_global_st;
 	std::unique_ptr<game_state> uptr_game_st;
 	std::unique_ptr<state> uptr_st;
 	optional<state_functions> opt_funcs;
@@ -22637,13 +22821,18 @@ public:
 	}
 	template<typename load_data_file_F>
 	void init(load_data_file_F&& load_data_file) {
-		uptr_global_st = std::make_unique<global_state>();
+		auto assets=std::make_shared<global_state>();
+		global_init(*assets,std::forward<load_data_file_F>(load_data_file));
+		init_shared(std::move(assets));
+	}
+	void init_shared(std::shared_ptr<const global_state> assets) {
+		opt_funcs.reset();
+		uptr_global_st = std::move(assets);
 		uptr_game_st = std::make_unique<game_state>();
 		uptr_st = std::make_unique<state>();
 		state& st = *uptr_st;
 		st.global = uptr_global_st.get();
 		st.game = uptr_game_st.get();
-		global_init(*uptr_global_st, std::forward<load_data_file_F>(load_data_file));
 		set_st(st);
 	}
 	void load_map_file(const a_string& filename, bool initial_processing = true) {

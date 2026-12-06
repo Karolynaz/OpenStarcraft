@@ -14,7 +14,7 @@ class BattleAI {
   unsigned search=24,trained=0,built=0,waves=0,lost=0,researches=0;
   unsigned build_frame=0,attack_frame=0,visited_starts=0,sector=0;
   xy target{};std::array<KnownBuilding,16> known{};
-  static_vector<unit_id_32,128> previous;
+  static_vector<unit_id_32,Engine::unit_capacity> previous;
  };
  std::array<Side,3> sides_{};
  std::array<bool,3> active_{{true,true,false}};bool custom_=false,gas_=false;
@@ -237,6 +237,17 @@ class BattleAI {
   }
  }
 public:
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(active_,custom_,gas_,winner_,observing_,teams_);
+  for(auto& side:sides_){
+   archive.fields(side.enabled,side.building,side.difficulty,side.builder,side.plan,
+                  side.search,side.trained,side.built,side.waves,side.lost,side.researches,
+                  side.build_frame,side.attack_frame,side.visited_starts,side.sector,
+                  side.target,side.previous);
+   side.tactics.transfer_snapshot(archive);
+   for(auto& building:side.known)archive.fields(building.id,building.position,building.valid);
+  }
+ }
  static constexpr unsigned unit_budget=ai_unit_budget;
  void reset(bool red,bool blue,bool gas=false,bool=false,bool=false){custom_=false;observing_=false;teams_={{0,1,2}};active_={{true,true,false}};gas_=gas;sides_={};sides_[0].enabled=red;sides_[1].enabled=blue;winner_=-1;}
  void configure(const MatchSetup& setup){custom_=true;observing_=setup.observer;teams_=setup.teams;gas_=true;sides_={};winner_=-1;for(unsigned p=0;p<3;++p){active_[p]=setup.races[p]>=0;sides_[p].enabled=(setup.observer || p!=0) && active_[p];sides_[p].difficulty=setup.side_difficulty[p]<0?setup.difficulty:setup.side_difficulty[p]==0?AiDifficulty::easy:AiDifficulty::medium;}}
@@ -253,7 +264,7 @@ public:
   if(winner_>=0 || (!enabled(0) && !enabled(1) && !enabled(2)) || player.st().current_frame%12)return;
   auto& f=player.funcs();bool buildings[3]{};
   for(unsigned p=0;p<3;++p){auto& side=sides_[p];for(auto id:side.previous){auto* u=f.get_unit(id);if(!u || f.unit_dying(u))++side.lost;}side.previous.clear();
-   for(auto* u:ptr(player.st().player_units[p]))if(!f.unit_dying(u)){if(side.previous.size()<128)side.previous.push_back(f.get_unit_id_32(u));if(f.ut_building(u))buildings[p]=true;}
+   for(auto* u:ptr(player.st().player_units[p]))if(!f.unit_dying(u)){side.previous.push_back(f.get_unit_id_32(u));if(f.ut_building(u))buildings[p]=true;}
   }
   if(custom_ && observing_){unsigned living=0,representative=3;for(unsigned p=0;p<3;++p)if(active_[p] && buildings[p]){bool seen=false;for(unsigned q=0;q<p;++q)if(active_[q] && buildings[q] && teams_[q]==teams_[p])seen=true;if(!seen)++living;representative=std::min(representative,p);}if(living<=1){winner_=int(representative);return;}}
   else if(custom_){if(!buildings[0]){winner_=buildings[1]?1:buildings[2]?2:3;return;}if((active_[1] || active_[2]) && !((active_[1] && buildings[1]) || (active_[2] && buildings[2]))){winner_=0;return;}}

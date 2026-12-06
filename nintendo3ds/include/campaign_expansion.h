@@ -47,7 +47,7 @@ void request_nearest_expansion(state_functions& f,Thread& t,unsigned quantity,un
  }if(best)request_expansion(f,t,best,pc);
 }
 void update_expansions(state_functions& f){
- if(f.st.current_frame%24)return;action_state state;action_functions a(f.st,state);
+ if(f.st.current_frame%24!=(stagger?5:0))return;action_state state;action_functions a(f.st,state);
  for(auto& e:expansions_)if(e.active){
   auto center=sites_[e.site].center;auto race=f.st.players[e.owner].race;
   auto type=f.get_unit_type(race==race_t::zerg?UnitTypes::Zerg_Hatchery:race==race_t::protoss?UnitTypes::Protoss_Nexus:UnitTypes::Terran_Command_Center);
@@ -71,7 +71,7 @@ void update_expansions(state_functions& f){
     if(f.can_place_building(worker,e.owner,type,pos,true,false)){e.position=pos;e.located=true;break;}
    }if(!e.located)continue;
   }
-  if(distance2(worker->sprite->position,e.position)>160*160){if(f.st.current_frame%96==0 || idle(worker)){a.action_select(e.owner,worker);a.action_order(e.owner,a.get_order_type(Orders::Move),e.position,nullptr,nullptr,false);}continue;}
+  if(distance2(worker->sprite->position,e.position)>160*160){if(f.st.current_frame%96==(stagger?5:0) || idle(worker)){a.action_select(e.owner,worker);a.action_order(e.owner,a.get_order_type(Orders::Move),e.position,nullptr,nullptr,false);}continue;}
   if(worker->order_type->id==Orders::PlaceBuilding || worker->order_type->id==Orders::PlaceProtossBuilding || worker->order_type->id==Orders::DroneStartBuild || worker->order_type->id==Orders::DroneLand)continue;
   if(!f.has_available_resources_for(e.owner,type))continue;
   if(!f.can_place_building(worker,e.owner,type,e.position,true,true)){e.located=false;continue;}

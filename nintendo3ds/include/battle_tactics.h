@@ -16,6 +16,11 @@ class BattleTactics {
  static int distance(xy a,xy b){auto d=a-b;return d.x*d.x+d.y*d.y;}
  static bool caster(UnitTypes t){return t==UnitTypes::Protoss_High_Templar || t==UnitTypes::Terran_Science_Vessel || t==UnitTypes::Zerg_Queen || t==UnitTypes::Zerg_Defiler;}
 public:
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(scout_,transport_,cargo_,area_pos_,area_until_,unload_tries_,scout_next_,
+                 scout_after_,phase_,since_,retry_,cast_after_,drop_,home_,goal_,scout_goal_,
+                 island_,air_,ground_,mechanical_,observed_at_,scouts_,casts_,loads_,drops_,caster_drops_);
+ }
  bool island()const{return island_;}unsigned seen_air()const{return air_;}unsigned seen_ground()const{return ground_;}
  unsigned caster_drops()const{return caster_drops_;}
  unsigned scouts()const{return scouts_;}unsigned casts()const{return casts_;}unsigned loads()const{return loads_;}unsigned drops()const{return drops_;}

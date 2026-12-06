@@ -26,6 +26,10 @@ class TerranBattle {
  }
 public:
  static constexpr unsigned limit_seconds=180;
+ template<class Archive> void transfer_snapshot(Archive& archive) {
+  archive.fields(enabled_,race_,winner_,reason_,initial_,score_,lost_,count_,initial_count_,
+                 orders_,nuclear_ordered_,elapsed_);
+ }
  void reset(bool on,unsigned race=1) { *this=TerranBattle{};enabled_=on;race_=race; }
  bool enabled()const{return enabled_;}int winner()const{return winner_;}
  unsigned score(unsigned p)const{return score_[p];}unsigned lost(unsigned p)const{return lost_[p];}

@@ -1,12 +1,13 @@
 # OpenBW on the original Nintendo 3DS
 
-Current campaign checkpoint (2026-11-06): 30 original-map victory routes are
-verified, including BW Protoss4 and BW Terran4 (Physics Labs route). Original
-3DS limits remain 36 MiB normal / 8 MiB linear. The new three-race lower HUD and
-60x56 portrait assets are included. Full campaigns and the T4 silo branch are
-not yet verified. See [the chapter-four validation report](nintendo3ds/reports/CAMPAIGN_CHAPTER_FOUR_2026_11_06_VALIDATION.md)
-for actual ASan/native results and limitations. Sections below retain their
-historical milestone dates.
+The campaign catalogue includes all six StarCraft and Brood War episodes,
+Boot Camp, both Emperor's Fall branches, all six Liberation of Korhal
+deployments and the Dark Origin bonus. The 64 catalogue entries passed
+original-map opening and routing checks. The final Brood War Zerg chapters,
+the Korhal deployments and The Battle of Braxis have original-map victory
+replays. See [the latest campaign validation notes](NIGHT-CONTINUE.md) for
+results and original 3DS mode checks. Original 3DS limits remain 36 MiB
+normal / 8 MiB linear. Sections below retain their historical milestone dates.
 
 Status: standard Terran, Protoss and Zerg production, construction, research/upgrades
 and controller ability menus are integrated through native OpenBW actions.
@@ -118,6 +119,18 @@ the macOS installer. Installation was unnecessary on this machine.
 
 ## Data and SD layout
 
+The private CIA and .3ds built by `nintendo3ds/tools/package_ctr.py` use
+external game files by default. Copy the package's `SD/3ds/openbw`
+directory to `3ds/openbw` on the SD card or the emulator's virtual SD.
+Merge the folders when updating an installation so its saves and settings
+stay in place. Install the CIA on hardware or open the .3ds in the emulator.
+Use `--bundle-assets` only when building a self-contained private copy.
+
+To prepare the startup movies from the original local CD archives, run
+`nintendo3ds/tools/prepare_campaign_movies.py` with the movie extractor,
+StarCraft MPQ, and the asset staging folder. Pass `--brood-war-archive` with
+the expansion MPQ and `--startup-only` to generate just the logo and intros.
+
 No Blizzard data is committed or embedded in the executable. Game data should
 come from the user's own installation/extracted purchase. The observed
 `/Applications/StarCraft` installation has CASC `Data/` storage and maps, rather
@@ -192,14 +205,16 @@ destination. The 3DS userdata root is `sdmc:/3ds/openbw/`. Copy the files
 as-is. The `.ob3.bak` files are optional slot backups. The session journal
 and restored map cache are temporary and are recreated by the loader.
 
-The save uses fixed-width little-endian fields and includes the original map
-and the command journal. Keep the owned game data on the destination.
-Save format 2 identifies the simulation independently from the executable
-build. A version 1 save can be reopened when replay reproduces its recorded
-state. Save it again to write format 2. If a future simulation changes
-replay semantics, that build needs either a replay compatibility path or a
-new simulation version. Keep scenario IDs stable across ports. An Android
-port can use the same format and relative userdata paths.
+New saves embed the original map, the command journal and a versioned
+mission snapshot. Load Game restores the snapshot after loading map assets.
+The replay viewer starts from the original map and reads the journal.
+Journal-only saves also load by replaying their commands. Saving again
+adds the snapshot. The destination needs the owned game assets.
+
+Snapshot fields use little-endian values and stable object IDs. The
+loader reconstructs object references and list order in the destination
+process. Keep scenario IDs stable across ports. Give incompatible
+snapshot layouts and simulation rules their own versions.
 
 ## Controls and touch
 
