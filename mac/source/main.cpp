@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
 			else if (op == "shot" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
 				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
-				std::printf("shot %s frame=%u minerals=%d\n", arg, app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0);
+				std::printf("shot %s frame=%u minerals=%d ai_workers=%u ai_army=%u ai_buildings=%u\n", arg, app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0, app.engine ? app.engine->snapshot(true, false).players[1].workers : 0, app.engine ? app.engine->snapshot(true, false).players[1].army : 0, app.engine ? app.engine->snapshot(true, false).players[1].buildings : 0);
 			}
 			else if (op == "quit") app.quit = true;
 		}

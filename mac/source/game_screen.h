@@ -97,6 +97,8 @@ struct GameScreen {
 	int last_click_x = 0, last_click_y = 0;
 	std::array<uint64_t, 10> group_tap{};
 	uint32_t anim_ms = 0;
+	struct Spot { int x = 0, y = 0; bool set = false; };
+	std::array<Spot, 3> locations{};
 	std::vector<uint8_t> frame8 = std::vector<uint8_t>(screen_w * screen_h);
 
 	GameScreen(Assets& a, port3ds::Engine& e) : assets(a), engine(e) {}
@@ -387,6 +389,18 @@ struct GameScreen {
 				group_tap[slot] = now_ms;
 				sub_page = false; card_page = 0; refresh_card();
 			}
+			return true;
+		}
+		if (key == SDLK_SPACE) {
+			const auto alert = engine.latest_alert();
+			if (alert.frame) center_on(alert.x, alert.y);
+			return true;
+		}
+		if (key == SDLK_TAB) { view->minimap_terrain = !view->minimap_terrain; return true; }
+		if (key >= SDLK_F2 && key <= SDLK_F4) {
+			auto& spot = locations[size_t(key - SDLK_F2)];
+			if (mod & KMOD_SHIFT) { spot = {cam_x, cam_y, true}; say("Screen location saved"); }
+			else if (spot.set) { cam_x = spot.x; cam_y = spot.y; clamp_camera(); }
 			return true;
 		}
 		if (ctrl) return false;
