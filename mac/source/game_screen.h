@@ -21,6 +21,7 @@ struct Assets {
 	std::array<Pcx, 3> consoles; // zerg, terran, protoss
 	Pcx tfontgam;
 	Font font8, font10, font16;
+	std::vector<std::pair<std::string, char>> hotkeys;
 	bool ready = false;
 	std::string error;
 	bool init(const std::string& root) {
@@ -35,6 +36,28 @@ struct Assets {
 		consoles[1] = load_pcx(load, "game\\tconsole.pcx");
 		consoles[2] = load_pcx(load, "game\\pconsole.pcx");
 		tfontgam = load_pcx(load, "game\\tfontgam.pcx");
+		{
+			// Button strings in stat_txt.tbl start with their hotkey, then a
+			// type byte, e.g. "M\x01Train <M>arine".
+			string_table_data tbl;
+			if (try_load(load, tbl.data, "rez\\stat_txt.tbl") && tbl.data.size() > 2) {
+				const size_t count = size_t(tbl.data[0] | tbl.data[1] << 8);
+				for (size_t i = 1; i <= count; ++i) {
+					const std::string str = tbl[i];
+					if (str.size() < 4 || str[1] < 1 || str[1] > 8 || str.find('<') == std::string::npos) continue;
+					const char key = char(std::toupper((unsigned char)str[0]));
+					if (key < 'A' || key > 'Z') continue;
+					std::string text;
+					for (size_t j = 2; j < str.size(); ++j) {
+						const unsigned char c = (unsigned char)str[j];
+						if (c == '<' || c == '>') continue;
+						if (c < 32) { if (!text.empty()) break; continue; }
+						text += char(std::tolower(c));
+					}
+					hotkeys.emplace_back(text, key);
+				}
+			}
+		}
 		font8 = Font(9, false);
 		font10 = Font(11, false);
 		font16 = Font(16, true);
@@ -161,10 +184,25 @@ struct GameScreen {
 	void say(const std::string& s, uint32_t ms = 3000) { status = s; status_until = anim_ms + ms; }
 
 	// ---- Command card -------------------------------------------------------
-	static char pick_hotkey(const char* label, const std::array<Button, 9>& used, unsigned count) {
+	char pick_hotkey(const char* label, const std::array<Button, 9>& used, unsigned count) const {
 		std::string s = label;
+		while (!s.empty() && s[0] == ' ') s.erase(0, 1);
 		if (s.rfind("x ", 0) == 0) s = s.substr(2);
+		while (!s.empty() && s[0] == ' ') s.erase(0, 1);
 		auto taken = [&](char c) { for (unsigned i = 0; i < count; ++i) if (used[i].hotkey == c) return true; return false; };
+		{
+			// Drop a trailing "minerals/gas" cost, then match the original button text.
+			std::string name = s;
+			const auto sp = name.find_last_of(' ');
+			if (sp != std::string::npos && name.find('/', sp) != std::string::npos) name.resize(sp);
+			for (auto& c : name) c = char(std::tolower((unsigned char)c));
+			static const char* verbs[] = {"train ", "build ", "research ", "upgrade ", "morph to ", "mutate into ", "warp in ", "evolve ", "develop ", "use ", "", nullptr};
+			for (const char** v = verbs; *v; ++v)
+				for (const auto& h : assets.hotkeys)
+					if (h.first == std::string(*v) + name && !taken(h.second)) return h.second;
+			for (const auto& h : assets.hotkeys)
+				if (name.size() > 3 && h.first.size() >= name.size() && h.first.compare(h.first.size() - name.size(), name.size(), name) == 0 && !taken(h.second)) return h.second;
+		}
 		bool word = true;
 		for (char ch : s) {
 			const char c = char(std::toupper((unsigned char)ch));

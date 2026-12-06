@@ -62,6 +62,6 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
 
 - Text uses the macOS Helvetica font: the FNT fonts in these MPQs use an
   encoded format the client does not decode yet.
-- Command hotkeys are derived from the button names, not from `stat_txt.tbl`.
+- Command hotkeys come from `stat_txt.tbl` where a button text matches; the rest use the first free letter of the name.
 - Menus reuse the original backgrounds but are simple lists, without the
   animated glue screens; there is no multiplayer.
