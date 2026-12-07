@@ -356,6 +356,22 @@ struct GameScreen {
 					engine.cancel_selected_work(unsigned((x - 250) / 38)); report(); return;
 				}
 			}
+			{
+				// Group panel: click a wireframe to select only that unit,
+				// shift+click to drop it from the group.
+				const auto info = engine.selection_info();
+				if (info.valid && info.count > 1 && x >= 168 && x < 168 + 6 * 38 && y >= 396 && y < 396 + 2 * 38) {
+					port3ds::UnitView units[12];
+					const auto n = engine.selected_units(units, 12);
+					const size_t i = size_t((x - 168) / 38) * 2 + size_t((y - 396) / 38);
+					if (i < n) {
+						if (shift) engine.toggle_select(units[i].x, units[i].y);
+						else engine.select(units[i].x, units[i].y);
+						sub_page = false; card_page = 0; refresh_card();
+					}
+					return;
+				}
+			}
 			if (in_minimap(x, y)) {
 				int wx, wy; minimap_world(x, y, wx, wy);
 				if (placing || targeting) { issue_target(wx, wy); return; }
