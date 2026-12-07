@@ -150,6 +150,7 @@ bool Engine::apply_journal_commands(savegame::Reader& reader){
   case savegame::clear:clear_selection();break;
   case savegame::deselect_passengers:deselect_passengers();break;
   case savegame::activate:activate(r.a,r.b);break;
+  case savegame::activate_engage:activate(r.a,r.b,true);break;
   case savegame::army:case savegame::army_all:select_army(r.a,r.b);break;
   case savegame::workers:case savegame::workers_all:select_workers(r.a,r.b);break;
   case savegame::store:store_group(r.a);break;

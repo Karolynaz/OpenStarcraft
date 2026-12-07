@@ -31,7 +31,7 @@ enum class FogCell : unsigned { unexplored, explored, visible };
 // context_engage (desktop only) is appended so journal values stay stable.
 enum class Command { context, attack, stop, train, depot, barracks, cancel, primary, refinery, context_engage };
 enum class SelectionKind { none, workers, command_center, barracks, other };
-enum class OptionKind : unsigned { build=1, addon, train, research, upgrade, order, stim, siege, cloak, liftoff, land, unload, cancel, merge, morph, burrow, larvae, nydus };
+enum class OptionKind : unsigned { build=1, addon, train, research, upgrade, order, stim, siege, cloak, liftoff, land, unload, cancel, merge, morph, burrow, larvae, nydus, rally };
 enum class OptionPage { primary, secondary, basic, advanced };
 struct MenuOption { char label[64]{}; unsigned code=0,icon=~0u; bool target=false, enabled=false; };
 inline unsigned option_code(OptionKind kind,unsigned id=0) {return (unsigned(kind)<<16)|id;}
@@ -140,6 +140,7 @@ public:
     // Original single-player cheat codes (desktop client). Journaled.
     enum class Cheat : int { money=1, reveal, fast_build, invincible, upgrades, win, lose };
     bool cheat(Cheat);
+    static bool parse_cheat(const char* text, Cheat& out);
     bool tick();
     void advance_wall_time(std::uint64_t microseconds);
     // A null clock disables phase profiling (the default).
@@ -178,7 +179,9 @@ public:
     bool select(int world_x, int world_y);
     unsigned own_unit_at(int world_x,int world_y)const;
     unsigned select_similar(int world_x,int world_y,int camera_x,int camera_y,int width=400,int height=240);
-    bool activate(int world_x, int world_y);
+    // engage: armed units attack-move to open ground (journaled separately
+    // so older saves replay unchanged).
+    bool activate(int world_x, int world_y, bool engage=false);
     void clear_selection();
     unsigned select_army(int camera_x, int camera_y,int width=400,int height=240);
     unsigned select_workers(int camera_x=-1,int camera_y=-1,int width=400,int height=240);
@@ -192,6 +195,8 @@ public:
     // What an option is short of, for the original advisor voice/text.
     enum class Shortage { none, minerals, gas, supply };
     Shortage shortage(unsigned option_code) const;
+    // Plays the race advisor's line for a shortage (when voices are on).
+    Shortage advise(unsigned option_code);
     // Desktop voices: vary select/acknowledge lines and play the annoyed
     // lines when one unit is clicked repeatedly. Off on 3DS (bank size).
     void set_desktop_voices(bool enabled) { desktop_voices_=enabled; }

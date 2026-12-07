@@ -155,6 +155,9 @@ int main() {
     if(assets_ready && play_movie("blizzard-logo",0,true,true))
         play_movie(front.brood?"brood-war-opening":"starcraft-opening",0,true);
     port3ds::Engine engine;
+    // Varied and annoyed voices, completion/research lines, attack warnings
+    // and advisor errors (same as the desktop client).
+    engine.set_desktop_voices(true);
     while(!front.quit){
     int launch_scenario=-1;port3ds::MatchSetup match_setup;
     unsigned continue_campaign=~0u,finished_episode=~0u,return_episode=~0u;
@@ -546,7 +549,7 @@ int main() {
                 if(option.code==0xffff0001 || option.code==0xffff0002){const bool worker=engine.selection_summary().workers_only;open_options(worker?(option.code==0xffff0001?port3ds::OptionPage::basic:port3ds::OptionPage::advanced):(option.code==0xffff0001?port3ds::OptionPage::primary:port3ds::OptionPage::secondary));return;}
                 if(option.code==0xffff0003){++ability_page;refresh_world();return;}
                 if(option.code==0xffff0004){++catalogue_page;refresh_catalogue();return;}
-                if(!option.enabled){action="Unavailable: research, energy, resources or queue";return;}
+                if(!option.enabled){const auto need=engine.advise(option.code);action=need==port3ds::Engine::Shortage::minerals?"Not enough minerals":need==port3ds::Engine::Shortage::gas?"Not enough Vespene Gas":need==port3ds::Engine::Shortage::supply?"Not enough supply":"Unavailable: research, energy, resources or queue";return;}
                 const auto kind=static_cast<port3ds::OptionKind>(option.code>>16);
                 if(kind==port3ds::OptionKind::build) {placing=true;attacking=false;placing_code=option.code;action="A place building / B cancel";}
                 else if(option.target) {attacking=true;placing=false;target_code=option.code;std::snprintf(target_help,sizeof target_help,"%.64s: A target / B cancel",option.label);action=target_help;}
@@ -602,7 +605,19 @@ int main() {
                         frame_rate=frame_rate==FrameRate::automatic?FrameRate::sixty:frame_rate==FrameRate::sixty?FrameRate::thirty:FrameRate::automatic;
                         render_interval=frame_rate==FrameRate::thirty?2:1;calm_seconds=busy_seconds=0;next_text=0;return;
                     }
-                    if(choice==4){menu=Menu::dev;choice=0;return;}menu=Menu::system;choice=3;return;
+                    if(choice==4){
+                        // Original single-player cheat codes, typed on the software keyboard.
+                        SwkbdState keyboard;char code[64]={};
+                        swkbdInit(&keyboard,SWKBD_TYPE_NORMAL,2,sizeof code-1);
+                        swkbdSetHintText(&keyboard,"Cheat code");
+                        if(swkbdInputText(&keyboard,code,sizeof code)==SWKBD_BUTTON_CONFIRM){
+                            port3ds::Engine::Cheat cheat;
+                            if(port3ds::Engine::parse_cheat(code,cheat)){action=engine.cheat(cheat)?"Cheat enabled":"Cheat failed";menu=Menu::none;}
+                            else action="Unknown cheat code";
+                        }
+                        next_text=0;return;
+                    }
+                    if(choice==5){menu=Menu::dev;choice=0;return;}menu=Menu::system;choice=3;return;
                 } else if(menu==Menu::dev) {
                     if(choice==0){menu=Menu::scenarios;choice=0;return;}
                     if(choice==1){auto_camera=!auto_camera;action=auto_camera?"Automatic camera on":"Automatic camera off";}
@@ -615,7 +630,7 @@ int main() {
                         osSetSpeedupEnable(new_3ds_speedup);
                         next_text=0;
                     }
-                    if(choice==7){menu=Menu::options;choice=4;}return;
+                    if(choice==7){menu=Menu::options;choice=5;}return;
                 } else if(menu==Menu::ai_tests){
                     if(choice==port3ds::ai_observer_tests.size()){menu=Menu::dev;choice=5;return;}
                     const auto& test=port3ds::ai_observer_tests[choice];
@@ -632,7 +647,7 @@ int main() {
             };
             auto click_unit=[&](bool select_only){const int x=controls.world_x(),y=controls.world_y();
                 if(double_click.tap(engine.own_unit_at(x,y),now))engine.select_similar(x,y,int(controls.camera_x),int(controls.camera_y),view_width,view_height);
-                else if(select_only)engine.select(x,y);else engine.activate(x,y);
+                else if(select_only)engine.select(x,y);else engine.activate(x,y,true);
                 action=engine.command_status();ability_page=0;choice=0;production_focus=false;
             };
             if(watching){
@@ -846,7 +861,7 @@ int main() {
                     std::snprintf(music_label,sizeof music_label,"Music: %u%%",front.music_volume);
                     std::snprintf(effects_label,sizeof effects_label,"Effects: %u%%",front.effects_volume);
                     const char* rate_label=frame_rate==FrameRate::sixty?"Frame rate: 60 FPS":frame_rate==FrameRate::thirty?"Frame rate: 30 FPS":render_interval==2?"Frame rate: Auto (30 now)":"Frame rate: Auto (60 now)";
-                    const char* options[]={front.show_portraits?"Portraits: ON":"Portraits: OFF",music_label,effects_label,rate_label,"Dev Menu","Back (B)"};
+                    const char* options[]={front.show_portraits?"Portraits: ON":"Portraits: OFF",music_label,effects_label,rate_label,"Cheat code...","Dev Menu","Back (B)"};
                     const char* dev[]={"Scenarios",auto_camera?"Auto camera: ON":"Auto camera: OFF",log?"CSV: ON":"CSV: OFF","Reload current",engine.fog_enabled()?"Fog: ON (player)":"Fog: OFF (observer)","AI tests",!new_3ds?"New 3DS 804 MHz: unavailable":new_3ds_speedup?"New 3DS 804 MHz: ON":"New 3DS 804 MHz: OFF","Back (B)"};
                     const char* ending[]={"End Game","Cancel (B)"};
                     const char* notice[]={"OK (B)"};

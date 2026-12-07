@@ -10,7 +10,7 @@ CXXFLAGS := -std=gnu++14 -O2 -g -fno-strict-aliasing -Wno-deprecated-declaration
 OBJ := build/main.o build/engine.o build/sdl2.o build/mac_menu.o
 HEADERS := $(wildcard source/*.h) $(ROOT)/ui/ui.h $(wildcard $(PORT)/include/*.h) $(ROOT)/bwgame.h
 
-.PHONY: all app clean run icon universal test
+.PHONY: all app clean run icon universal test 3ds-sounds
 all: build/openbw-mac
 
 build:
@@ -61,6 +61,14 @@ app: build/openbw-mac icon
 # App icon cut from the title art in the player's own data (not committed).
 build/export-pcx: tools/export_pcx.cpp build/engine.o build/sdl2.o
 	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+# 3DS: add the voices this client plays (advisor, ready/annoyed lines) to the
+# prepared shared bank, from your own MPQs. Keeps effects-all.bin.orig.
+build/extend-bank: tools/extend_bank.cpp build/engine.o build/sdl2.o
+	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+3ds-sounds: build/extend-bank
+	if [ ! -f "$(DATA)/audio/effects-all.bin.orig" ]; then cp "$(DATA)/audio/effects-all.bin" "$(DATA)/audio/effects-all.bin.orig"; fi
+	build/extend-bank "$(DATA)" "$(DATA)/audio/effects-all.bin.orig" "$(DATA)/audio/effects-all.bin"
+	python3 -c 'import hashlib,json,struct,sys;p=sys.argv[1];b=open(p+".bin","rb").read();m=json.load(open(p+".json"));m.update(effects=struct.unpack_from("<I",b,8)[0],pcm_bytes=struct.unpack_from("<I",b,12)[0],bytes=len(b),sha256=hashlib.sha256(b).hexdigest());json.dump(m,open(p+".json","w"),indent=2);open(p+".json","a").write("\n")' "$(DATA)/audio/effects-all"
 icon: build/export-pcx
 	build/export-pcx "$(DATA)" 'glue\title\title.pcx' 205 105 270 build/icon.bmp
 	rm -rf build/OpenBW.iconset && mkdir -p build/OpenBW.iconset

@@ -33,6 +33,11 @@ make -C mac universal SDL2_FRAMEWORK=/path/to/SDL2.framework
 This writes `mac/build/OpenBW-universal.app` (tested with SDL2 2.32.10, on
 Apple Silicon and under Rosetta).
 
+`make -C mac 3ds-sounds` adds the voices this client plays (advisor,
+ready, annoyed lines) to the 3DS shared bank `audio/effects-all.bin` from
+your own MPQs, keeping the original as `effects-all.bin.orig`; copy the new
+bank and its `.json` to the 3DS SD card.
+
 `make -C mac test` runs the headless gameplay checks in `tests/run_tests.py`
 (selection, orders, rally, repair, alerts, voices, saves, replays, cheats).
 
@@ -117,6 +122,6 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
   gathering`, `medieval man`, `modify the phase variance`, `staying alive`)
   are not available. `power overwhelming` restores your units every frame
   rather than blocking damage, so one huge hit can still kill.
-- Saves and replays made with this client carry desktop-only journal entries
-  (right-click attack-move, cheats); 3DS builds older than these changes
-  cannot read them.
+- Saves and replays carry newer journal entries (attack-move on right-click
+  or A, cheats); 3DS builds older than these changes cannot read them. The
+  current 3DS build reads them and still reads older saves unchanged.

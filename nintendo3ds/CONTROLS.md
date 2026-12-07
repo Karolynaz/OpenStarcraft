@@ -9,7 +9,7 @@ races; the command recipes and resource supply icon remain race-specific.
 | Input | Behavior |
 | --- | --- |
 | Circle Pad | Top-screen pointer; edge scrolling |
-| A | Select when empty; otherwise contextual move/attack/gather/repair/rally; confirm placement or target |
+| A | Select when empty; otherwise contextual move/attack/gather/repair/rally (armed units attack-move to open ground: they stop to fight enemies on the way; the touch-screen Move command keeps a plain walk); confirm placement or target |
 | Hold A + Circle Pad, with no selection | Draw a selection rectangle; release A to select own mobile units inside it (building fallback if no mobile units) |
 | B | Cancel target/placement/catalogue, otherwise clear selection |
 | R+A | Choose patrol destination, then A targets |
@@ -34,6 +34,24 @@ A unit group combines and deduplicates available powers by type. Stim, Siege,
 and nuclear strike take priority. Native actions filter incompatible members;
 selection is preserved. More than five powers use four powers plus a page
 button. No desktop mouse backend is used.
+
+## Shared with the macOS client (2026-12-07)
+
+- Buildings that train units list **Set rally point** with their actions;
+  choose it, then A on the spot or unit new units should go to.
+- Production with too little minerals, gas or supply plays the race
+  advisor and names the shortage.
+- Voices: finished units say their ready line, Terran buildings get the SCV's
+  construction-complete line, research and upgrades get the advisor, and an
+  attack plays the advisor's base/forces warning (at most every ten seconds)
+  with the existing red minimap marker. Repeated taps on one unit play its
+  annoyed lines. These need the extended shared bank (`make -C mac
+  3ds-sounds`, then copy `audio/effects-all.bin` and `.json` to the SD card);
+  with an older bank the new lines are just silent.
+- START > Options > **Cheat code...** opens the software keyboard for the
+  original single-player codes (`show me the money`, `black sheep wall`,
+  `operation cwal`, `power overwhelming`, `something for nothing`,
+  `there is no cow level`, `game over man`). Cheats are recorded in saves.
 
 ## Construction and production catalogues
 

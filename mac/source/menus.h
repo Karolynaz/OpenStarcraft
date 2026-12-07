@@ -746,14 +746,10 @@ struct App {
 	void enter_message(std::string m) {
 		for (auto& c : m) c = char(std::tolower(static_cast<unsigned char>(c)));
 		while (!m.empty() && m.back() == ' ') m.pop_back();
-		using C = port3ds::Engine::Cheat;
-		struct Code { const char* text; C cheat; } codes[] = {
-			{"show me the money", C::money}, {"black sheep wall", C::reveal}, {"war aint what it used to be", C::reveal},
-			{"operation cwal", C::fast_build}, {"power overwhelming", C::invincible}, {"something for nothing", C::upgrades},
-			{"there is no cow level", C::win}, {"game over man", C::lose}};
-		for (const auto& c : codes) if (m == c.text) {
-			const bool ok = engine->cheat(c.cheat);
-			if (c.cheat == C::reveal) game->view->fog_player = engine->fog_enabled() ? 0 : -1;
+		port3ds::Engine::Cheat c;
+		if (port3ds::Engine::parse_cheat(m.c_str(), c)) {
+			const bool ok = engine->cheat(c);
+			if (c == port3ds::Engine::Cheat::reveal) game->view->fog_player = engine->fog_enabled() ? 0 : -1;
 			game->say(ok ? "Cheat enabled." : "Cheat failed.");
 			return;
 		}

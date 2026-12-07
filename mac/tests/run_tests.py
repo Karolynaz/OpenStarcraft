@@ -84,8 +84,8 @@ def gather_mines_minerals():
 
 @test
 def rally_button_sends_new_scv():
-    out = run(["wait 5", CAMERA, "click 320 150", "card", "click 569 455", "click 100 300", "key s", "wait 700", "hp 7"])
-    assert "Set Rally Point" in lines(out, "card")[-1], out
+    out = run(["wait 5", CAMERA, "click 320 150", "card", "press rally", "click 100 300", "key s", "wait 700", "hp 7"])
+    assert "Set rally point" in lines(out, "card")[-1], out
     assert (1796, 380) in scv_positions(out), scv_positions(out)
 
 
@@ -150,6 +150,26 @@ def save_load_and_replay_match():
     loaded, replayed = lines(out, "replaystate")
     assert field(loaded, "ready") == 1 and field(loaded, "screen") == 10 and field(loaded, "frame") >= saved, loaded
     assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1 and field(replayed, "frame") == saved, replayed
+
+
+@test
+def three_ds_a_button_engages_and_replays():
+    # The 3DS A button (Engine::activate with engage) attack-moves armed
+    # units; its own journal op keeps saves and replays exact.
+    out = run(["wait 200", "key Return", "wait 50", "drag 5 5 635 300", "move 600 100", "activate 0 0 1", "wait 3", "orders",
+               "save 6", "load 6", "wait 3", "replaystate", "replay 6", "wait 300", "replaystate"], args=["--campaign", "1"])
+    assert "37:14" in lines(out, "orders")[-1], out
+    loaded, replayed = lines(out, "replaystate")
+    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 10, loaded
+    assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1, replayed
+
+
+@test
+def rally_option_through_engine():
+    # The 3DS menu path: perform the rally option code (kind 19) directly.
+    out = run(["wait 5", CAMERA, "click 320 150", "perform 130000 1796 380", "key s", "wait 700", "hp 7"])
+    assert "perform 1: Rally point set" in out, out
+    assert (1796, 380) in scv_positions(out), scv_positions(out)
 
 
 @test

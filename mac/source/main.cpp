@@ -265,6 +265,15 @@ int main(int argc, char** argv) {
 			else if (op == "result") std::printf("result screen=%d winner=%d\n", int(app.screen), app.engine ? app.engine->snapshot(false, false).winner : -9);
 			else if (op == "menucmd" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { app.menu_command(a); std::printf("menucmd %d screen=%d scale=%d\n", a, int(app.screen), app.scale_mode); }
 			else if (op == "replaystate") std::printf("replaystate ready=%d finished=%d frame=%u screen=%d error=%s\n", app.engine ? int(app.engine->ready()) : 0, app.engine ? int(app.engine->replay_finished()) : 0, app.engine ? app.engine->frame() : 0, int(app.screen), app.engine && app.engine->error() ? app.engine->error() : "");
+			else if (op == "press" && g && line.size() > 6) {
+				// Click the command card button whose label contains the text.
+				const std::string want = line.substr(6);
+				for (unsigned i = 0; i < g->card_count; ++i) if (std::string(g->card[i].option.label).find(want) != std::string::npos) {
+					const int x = g->card[i].x + 18, y = g->card[i].y + 17; g->mouse_move(x, y); g->mouse_down(SDL_BUTTON_LEFT, x, y, t, false); g->mouse_up(SDL_BUTTON_LEFT, x, y, t); break;
+				}
+			}
+			else if (op == "activate" && app.engine && std::sscanf(line.c_str(), "%*s %d %d %d", &a, &b, &c) == 3) { const bool ok = app.engine->activate(a, b, c != 0); std::printf("activate %d: %s\n", int(ok), app.engine->command_status()); }
+			else if (op == "perform" && app.engine && std::sscanf(line.c_str(), "%*s %x %d %d", &a, &b, &c) == 3) { const bool ok = app.engine->perform(unsigned(a), b, c); std::printf("perform %d: %s\n", int(ok), app.engine->command_status()); }
 			else if (op == "quit") app.quit = true;
 		}
 		if (screenshot && script.empty() && ++rendered >= shot_frames) {

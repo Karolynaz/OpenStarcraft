@@ -1,4 +1,5 @@
 #include "engine.h"
+#include <cctype>
 #include "native_snapshot.h"
 #include "actions.h"
 #include "graphics_format.h"
@@ -720,6 +721,26 @@ bool Engine::write_terrain(const char* data_root,const char* output){
 bool Engine::surrender(){
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::surrender});if(ready() && impl_->sound->campaign.active){impl_->sound->st.players[0].victory_state=2;return true;}return ready() && !impl_->battle.enabled() && impl_->ai.surrender();}
+bool Engine::parse_cheat(const char* text,Cheat& out){
+    std::string m;for(const char* p=text;p && *p;++p)m+=char(std::tolower(static_cast<unsigned char>(*p)));
+    while(!m.empty() && m.back()==' ')m.pop_back();
+    while(!m.empty() && m.front()==' ')m.erase(m.begin());
+    static const struct{const char* text;Cheat cheat;} codes[]={
+        {"show me the money",Cheat::money},{"black sheep wall",Cheat::reveal},{"war aint what it used to be",Cheat::reveal},
+        {"operation cwal",Cheat::fast_build},{"power overwhelming",Cheat::invincible},{"something for nothing",Cheat::upgrades},
+        {"there is no cow level",Cheat::win},{"game over man",Cheat::lose}};
+    for(const auto& c:codes)if(m==c.text){out=c.cheat;return true;}
+    return false;
+}
+Engine::Shortage Engine::advise(unsigned code){
+    const auto s=shortage(code);
+    if(s!=Shortage::none && desktop_voices_ && ready()){
+        // Zerg/Terran/Protoss advisor errors 00 (minerals), 01 (gas), 02 (supply).
+        const int race=std::min(2,int(impl_->player->st().players[0].race));
+        impl_->sound->play_sound(147+3*(int(s)-1)+race,{},nullptr,false);
+    }
+    return s;
+}
 bool Engine::cheat(Cheat c){
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::cheat,int(c)});
@@ -1139,9 +1160,9 @@ void Engine::deselect_passengers() {
     impl_->selected.resize(size);
     ++view_revision_;
 }
-bool Engine::activate(int x,int y) {
+bool Engine::activate(int x,int y,bool engage) {
     ++view_revision_;
-    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::activate,x,y});
+    savegame::Writer::Guard record(impl_->journal,{frame(),engage?savegame::activate_engage:savegame::activate,x,y});
     if(!ready()) return false;
     if(impl_->ai.observer() || impl_->battle.enabled()) { const bool ok=select(x,y); impl_->command_message=ok?"Observer selection":"Selection cleared"; return ok; }
     auto& f=impl_->player->funcs();
@@ -1162,7 +1183,7 @@ bool Engine::activate(int x,int y) {
         const bool ok=select(x,y);impl_->command_message=ok?"Unit selected":"Selection cleared";return ok;
     }
     if(!current || current->owner!=0) { const bool ok=select(x,y); impl_->command_message=ok?"Unit selected":"Select a unit first"; return ok; }
-    return command(Command::context,x,y);
+    return command(engage?Command::context_engage:Command::context,x,y);
 }
 unsigned Engine::select_army(int cx,int cy,int width,int height) {
     ++view_revision_;
@@ -1422,6 +1443,7 @@ unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsig
         case OptionKind::merge:o.icon=unsigned(f.get_tech_type(id?TechTypes::Dark_Archon_Meld:TechTypes::Archon_Warp)->icon);break;
         case OptionKind::larvae:o.icon=unsigned(UnitTypes::Zerg_Larva);break;
         case OptionKind::nydus:o.icon=unsigned(UnitTypes::Zerg_Nydus_Canal);break;
+        case OptionKind::rally:o.icon=286;break; // cmdicons.grp rally flag
         default:break;
         }
         if(minerals || gas)std::snprintf(o.label,sizeof o.label,"%s %s %d/%d",enabled?"":"x",name,minerals,gas);
@@ -1454,6 +1476,7 @@ unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsig
             if(u->unit_type->id==UnitTypes::Terran_Command_Center || u->unit_type->id==UnitTypes::Terran_Barracks || u->unit_type->id==UnitTypes::Terran_Factory || u->unit_type->id==UnitTypes::Terran_Starport || u->unit_type->id==UnitTypes::Terran_Science_Facility || u->unit_type->id==UnitTypes::Terran_Engineering_Bay)
                 add(f.u_flying(u)?"Land at cursor":"Lift off",f.u_flying(u)?OptionKind::land:OptionKind::liftoff,0,f.u_flying(u),f.u_completed(u));
             if(f.unit_provides_space(u))add("Unload all",OptionKind::unload,0,false,!f.loaded_units(u).empty());
+            if(f.ut_building(u) && f.unit_is_factory(u) && f.u_grounded_building(u))add("Set rally point",OptionKind::rally,0,true,f.u_completed(u));
             add("Cancel work/queue",OptionKind::cancel,0,false,true);
             if(!f.ut_building(u)){add("Attack-move",OptionKind::order,unsigned(Orders::AttackMove),true,true);add("Stop",OptionKind::order,unsigned(Orders::Stop),false,true);}
         }
@@ -1547,6 +1570,12 @@ bool Engine::perform(unsigned code,int x,int y) {
     }
     auto* u=impl_->first_selected();if(!u || u->owner!=0)return fail("Select an own unit/building");
     auto& p=*impl_->player;auto& f=p.funcs();action_state state;action_functions a(p.st(),state);a.action_select(0,u);bool ok=false;
+    if(kind==OptionKind::rally){
+        if(!f.ut_building(u) || !f.unit_is_factory(u) || !f.u_grounded_building(u))return fail("Select a building that trains units");
+        auto* target=hit_unit(f,x,y,false,impl_->fog);if(target==u)target=nullptr;
+        ok=a.action_order(0,f.get_order_type(target?Orders::RallyPointUnit:Orders::RallyPointTile),{x,y},target,nullptr,false);
+        impl_->command_message=ok?"Rally point set":"Cannot set the rally point here";return ok;
+    }
     if(kind==OptionKind::larvae) {
         if(!f.unit_is_hatchery(u))return fail("Select Hatchery / Lair / Hive");
         for(auto* larva:ptr(p.st().player_units[0]))if(f.unit_is(larva,UnitTypes::Zerg_Larva) && larva->connected_unit==u && !f.unit_dead(larva)) {impl_->selected.clear();impl_->selected.push_back(f.get_unit_id_32(larva));impl_->command_message="Larva selected: Y / L+Y morph menus";return true;}

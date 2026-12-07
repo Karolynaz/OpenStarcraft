@@ -107,17 +107,14 @@ struct GameScreen {
 	std::function<void(const std::string&)> play_named;
 	// The original advisor: text and the race's voice line.
 	bool advise(unsigned code) {
-		const auto s = engine.shortage(code);
+		const auto s = engine.advise(code); // plays the advisor line
 		if (s == port3ds::Engine::Shortage::none) return false;
 		static const char* text[3][3] = {
 			{"Not enough minerals...mine more minerals.", "Not enough Vespene Gas...harvest more gas.", "Too many underlings...create more Overlords."},
 			{"Not enough minerals.", "Insufficient Vespene Gas.", "Additional Supply Depots required."},
 			{"You have not enough minerals.", "You require more Vespene Gas.", "You must construct additional Pylons."}};
-		static const char* files[3] = {"Zerg\\Advisor\\ZAdErr0%d.WAV", "Terran\\Advisor\\TAdErr0%d.WAV", "Protoss\\Advisor\\PAdErr0%d.WAV"};
 		const int k = int(s) - 1;
 		say(text[race][k]);
-		char name[64]; std::snprintf(name, sizeof name, files[race], k);
-		if (play_named) play_named(name);
 		return true;
 	}
 
@@ -241,7 +238,6 @@ struct GameScreen {
 		b.hotkey = key ? key : pick_hotkey(o.label, card, card_count);
 		++card_count;
 	}
-	static constexpr unsigned rally_code = 0xffff0004, rally_icon = 286;
 	void refresh_card() {
 		card_count = 0;
 		if (watching) return;
@@ -274,22 +270,6 @@ struct GameScreen {
 			card_page %= pages;
 			for (unsigned i = card_page * per, slot = 0; i < total && slot < per; ++i, ++slot) add_button(all[i], slot);
 			if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 253; add_button(o, 8); }
-			// Buildings that train units get Set Rally Point (slot 7, or the
-			// first free slot when the page is full up to there).
-			bool trains = false;
-			for (unsigned i = 0; i < total; ++i) {
-				const auto k = port3ds::OptionKind(all[i].code >> 16);
-				trains |= k == port3ds::OptionKind::train || k == port3ds::OptionKind::larvae;
-			}
-			if (trains) {
-				port3ds::MenuOption r; std::snprintf(r.label, sizeof r.label, "Set Rally Point"); r.code = rally_code; r.enabled = true; r.target = true; r.icon = rally_icon;
-				bool used[9] = {};
-				bool r_taken = false;
-				for (unsigned i = 0; i < card_count; ++i) { used[(card[i].y - 358) / 40 * 3 + (card[i].x - 505) / 46] = true; r_taken |= card[i].hotkey == 'R'; }
-				int slot = !used[7] ? 7 : -1;
-				for (int i = 0; slot < 0 && i < 9; ++i) if (!used[i]) slot = i;
-				if (slot >= 0) add_button(r, unsigned(slot), r_taken ? 0 : 'R');
-			}
 			return;
 		}
 		port3ds::MenuOption move[4];
@@ -375,12 +355,6 @@ struct GameScreen {
 			// Shift queues the order behind the current ones (not buildings,
 			// which the original never queues).
 			const bool queue = !placing && (SDL_GetModState() & KMOD_SHIFT);
-			if (target_code == rally_code) {
-				// The building's own right-click order sets the rally point.
-				const bool ok = engine.command(port3ds::Command::context, wx, wy);
-				say(ok ? "Rally point set" : engine.command_status());
-				cancel_modes(); refresh_card(); return;
-			}
 			const bool ok = engine.perform(target_code | (queue ? port3ds::Engine::queued_option : 0u), wx, wy);
 			if (ok || !advise(target_code)) report();
 			if (ok || !placing) cancel_modes();
