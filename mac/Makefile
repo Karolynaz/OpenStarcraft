@@ -52,6 +52,7 @@ app: build/openbw-mac icon
 	if [ "$(BUNDLE_DATA)" = "1" ]; then mkdir -p $(APP)/Contents/Resources/openbw && \
 		for f in StarDat.mpq BrooDat.mpq Patch_rt.mpq; do cp "$(DATA)/$$f" $(APP)/Contents/Resources/openbw/; done && \
 		for d in campaign audio portraits maps ui; do if [ -d "$(DATA)/$$d" ]; then cp -R "$(DATA)/$$d" $(APP)/Contents/Resources/openbw/; fi; done; fi
+	xattr -cr $(APP)
 	codesign --force --deep --sign - $(APP)
 	@echo "Built $(APP)"
 
