@@ -3,6 +3,7 @@
 #include "game_screen.h"
 #include "menus.h"
 #include "mac_audio.h"
+#include "mac_menu.h"
 #include <SDL.h>
 #include <chrono>
 #include <cstdio>
@@ -96,6 +97,8 @@ int main(int argc, char** argv) {
 	SDL_RenderSetLogicalSize(renderer, pc::screen_w, pc::screen_h);
 	SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, pc::screen_w, pc::screen_h);
 	SDL_ShowCursor(SDL_DISABLE);
+	if (!screenshot) pc::install_menu_bar();
+	int applied_scale = -1; bool applied_mute = false;
 
 	pc::Audio audio(assets.load, mute || screenshot);
 	pc::App app(assets, root, user_dir, audio);
@@ -108,6 +111,7 @@ int main(int argc, char** argv) {
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
 			if (e.type == SDL_QUIT) app.quit = true;
+			else if (e.type == pc::menu_event_type()) app.menu_command(e.user.code);
 			else app.event(e, now_ms());
 		}
 		const uint64_t now = now_ms();
@@ -116,6 +120,13 @@ int main(int argc, char** argv) {
 		// Keep the cursor inside the window while playing so edge scrolling works.
 		const bool want_grab = app.screen == pc::App::Screen::game && !screenshot;
 		if (bool(SDL_GetWindowGrab(window)) != want_grab) SDL_SetWindowGrab(window, want_grab ? SDL_TRUE : SDL_FALSE);
+		if (app.scale_mode != applied_scale || app.muted != applied_mute) {
+			// Scaling: smooth (linear), sharp (nearest) or sharp at whole multiples.
+			applied_scale = app.scale_mode; applied_mute = app.muted;
+			SDL_SetTextureScaleMode(texture, applied_scale == 0 ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+			SDL_RenderSetIntegerScale(renderer, applied_scale == 2 ? SDL_TRUE : SDL_FALSE);
+			if (!screenshot) pc::set_menu_checks(applied_scale, applied_mute);
+		}
 		app.render(frame.data());
 		SDL_UpdateTexture(texture, nullptr, frame.data(), pc::screen_w * 4);
 		SDL_RenderClear(renderer);
@@ -183,7 +194,7 @@ int main(int argc, char** argv) {
 				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
 			}
-			else if (op == "save" && app.engine && std::sscanf(line.c_str(), "%*s %d", &a) == 1) app.save_slot(unsigned(a));
+			else if (op == "save" && app.engine && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { app.save_slot(unsigned(a)); std::printf("save %d: frame=%u %s\n", a, app.engine ? app.engine->frame() : 0, app.game ? app.game->status.c_str() : "?"); }
 			else if (op == "load" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::load; r.map = app.slot_path(unsigned(a)); app.launch(r); }
 			else if (op == "units" && app.engine) {
 				// Print a checksum of unit positions (save/load determinism tests).
@@ -226,6 +237,34 @@ int main(int argc, char** argv) {
 				SDL_Surface* sf = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 				SDL_SaveBMP(sf, arg + 340); SDL_FreeSurface(sf);
 			}
+			else if (op == "damage" && g && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+				// Test: set every own unit of type A to a third of its hit points,
+				// and pretend player 2 hit it (drives the under-attack alert).
+				for (auto* u : bwgame::ptr(g->st().player_units[0])) if (int(u->unit_type->id) == a) { u->hp = u->hp / 3; u->last_attacking_player = 2; }
+			}
+			else if (op == "orders" && app.engine) {
+				port3ds::UnitView sel[64]; const auto k = app.engine->selected_units(sel, 64);
+				std::printf("orders");
+				for (size_t i = 0; i < k; ++i) std::printf(" %u:%u hp=%d", sel[i].type, sel[i].order, sel[i].hp);
+				std::printf("\n");
+			}
+			else if (op == "hp" && app.engine && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+				std::vector<port3ds::UnitView> units(port3ds::Engine::unit_capacity);
+				const auto n = app.engine->visible_units(units.data(), units.size());
+				for (size_t i = 0; i < n; ++i) if (int(units[i].type) == a && units[i].owner == 0) std::printf("hp type=%d %d/%d at %d,%d\n", a, units[i].hp, units[i].max_hp, units[i].x, units[i].y);
+			}
+			else if (op == "alert" && app.engine) { const auto al = app.engine->latest_alert(); std::printf("alert frame=%u at %d,%d now=%u\n", al.frame, al.x, al.y, app.engine->frame()); }
+			else if (op == "card" && g) {
+				std::printf("card");
+				for (unsigned i = 0; i < g->card_count; ++i) std::printf(" [%d,%d %s]", g->card[i].x, g->card[i].y, g->card[i].option.label);
+				std::printf("\n");
+			}
+			else if (op == "replay" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::replay; r.map = a >= 0 ? app.slot_path(unsigned(a)) : app.user_dir + "session.ob3"; app.launch(r); }
+			else if (op == "screen") std::printf("screen %d items=%zu first=%s\n", int(app.screen), app.items.size(), app.items.empty() ? "" : app.items[0].label.c_str());
+			else if (op == "chat" && g) { app.enter_message(line.size() > 5 ? line.substr(5) : ""); std::printf("chat: %s\n", g->status.c_str()); }
+			else if (op == "result") std::printf("result screen=%d winner=%d\n", int(app.screen), app.engine ? app.engine->snapshot(false, false).winner : -9);
+			else if (op == "menucmd" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { app.menu_command(a); std::printf("menucmd %d screen=%d scale=%d\n", a, int(app.screen), app.scale_mode); }
+			else if (op == "replaystate") std::printf("replaystate ready=%d finished=%d frame=%u screen=%d error=%s\n", app.engine ? int(app.engine->ready()) : 0, app.engine ? int(app.engine->replay_finished()) : 0, app.engine ? app.engine->frame() : 0, int(app.screen), app.engine && app.engine->error() ? app.engine->error() : "");
 			else if (op == "quit") app.quit = true;
 		}
 		if (screenshot && script.empty() && ++rendered >= shot_frames) {

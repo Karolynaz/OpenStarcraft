@@ -22,6 +22,17 @@ make -C mac app
 the title art in your own data. `make app BUNDLE_DATA=1` also copies the game
 data into the app so it can be moved to another Mac.
 
+Homebrew's SDL2 is Apple Silicon only. For an app that also runs on Intel
+Macs, take `SDL2.framework` from the official SDL2 release disk image
+(`SDL2-2.x.y.dmg` from github.com/libsdl-org/SDL) and run:
+
+```bash
+make -C mac universal SDL2_FRAMEWORK=/path/to/SDL2.framework
+```
+
+`make -C mac test` runs the headless gameplay checks in `tests/run_tests.py`
+(selection, orders, rally, repair, alerts, voices, saves, replays, cheats).
+
 ## Game data
 
 The client uses the same prepared data folder as the 3DS build
@@ -46,19 +57,38 @@ Save games, campaign progress and settings are stored in
 | Double click or Cmd/Ctrl+click | Select all units of that type on screen |
 | Shift+click / Shift+drag | Add a unit to the selection or remove it / add a box of units |
 | Click / Shift+click a wireframe in the group panel | Select only that unit / drop it from the group |
-| Right click | Move, attack, gather, repair, load (context order); on a building it sets the rally point |
+| Right click | Move, attack, gather, repair (SCV on a damaged Terran building or machine), load; on a building it sets the rally point. On open ground armed units attack-move: they stop to fight enemies they meet (the Move button still walks past them) |
+| Set Rally Point button (R) | On buildings that train units: click the spot or unit new units go to |
 | Shift + right click or a targeted button | Queue the order after the current ones (waypoints) |
 | Command card or its hotkey | Train, build, research, abilities; workers have Repair, Gather and Return Cargo, other units Patrol and Hold Position (hover shows the hotkey) |
 | Esc / right click | Cancel targeting or building placement |
 | Ctrl+0-9 / 0-9 (twice) | Assign / select (and centre on) one of ten control groups |
 | Arrow keys, screen edge, minimap | Scroll the view |
+| Space | Centre on the last attack (red ping on the minimap) |
+| Enter | Message line; the original single-player cheats work there (`show me the money`, `black sheep wall`, `operation cwal`, `power overwhelming`, `something for nothing`, `there is no cow level`, `game over man`) |
+| +/- | Game speed |
 | F10 or Esc | Game menu: save, load, options, objectives, end mission |
+
+The menu bar has a Game menu (game menu, pause, save, load, watch replay,
+speed, options) and a View menu (smooth, sharp or whole-multiple scaling,
+mute). The scaling choice is also in Options.
+
+## Replays
+
+Every save and the recording of the last game (`session.ob3`) hold the match
+from its start. Load Replay on the race selection screen (or Game > Watch
+Replay) plays one back: P or Space pauses, +/- change the speed, Esc leaves.
+
 
 ## Sound
 
 Unit voices vary between their lines, and a unit clicked again and again
 answers with its annoyed lines. Trying to build without enough minerals, gas
-or supply plays the race advisor. Sounds that the prepared 3DS banks leave
+or supply plays the race advisor. Finished units say their ready line, a
+finished Terran building gets the SCV's construction-complete line (other
+races' buildings their own sound), research and upgrades get the advisor,
+and attacks on your units or buildings play the advisor's warning (at most
+every ten seconds) with a ping on the minimap. Sounds that the prepared 3DS banks leave
 out are read from the WAV files in the MPQs.
 
 ## Command-line options
@@ -80,3 +110,10 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
 - Command hotkeys come from `stat_txt.tbl` where a button text matches; the
   rest use the first free letter of the name.
 - There is no multiplayer.
+- Cheats that the engine does not model (`food for thought`, `the
+  gathering`, `medieval man`, `modify the phase variance`, `staying alive`)
+  are not available. `power overwhelming` restores your units every frame
+  rather than blocking damage, so one huge hit can still kill.
+- Saves and replays made with this client carry desktop-only journal entries
+  (right-click attack-move, cheats); 3DS builds older than these changes
+  cannot read them.

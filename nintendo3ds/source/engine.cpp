@@ -102,7 +102,9 @@ struct Engine::Impl {
     // Only historical journal operations retain the original selection cap.
     unsigned selection_limit=Engine::unit_capacity;
     detail::FogMemory memory;
-    std::array<int,1700> alert_hp;std::array<unsigned,1700> alert_ids{};unsigned alert_frame=0;xy alert{};
+    std::array<int,1700> alert_hp;std::array<unsigned,1700> alert_ids{};unsigned alert_frame=0;xy alert{};bool alert_building=false,invincible=false;
+    // Desktop announcements: completion state per unit slot, research tally, last attack voice.
+    std::array<unsigned,1700> done_ids{},done_types{};int research_total=-1;unsigned attack_voice_frame=0,announced_alert=0;
     detail::BattleAI ai;
     detail::TerranBattle battle;
     std::unique_ptr<detail::CreepGraphics> creep;
@@ -303,7 +305,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
     impl_->replay.reset();
     impl_->rules=rules;
     impl_->objectives_text={};impl_->transmission_text={};
-    impl_->journal.close();impl_->initial_root=data_root;impl_->alert_hp.fill(-1);impl_->alert_ids.fill(0);impl_->alert_frame=0;impl_->initial_map=map_path;impl_->initial_scenario=scenario;impl_->initial_setup=setup?*setup:MatchSetup{};
+    impl_->journal.close();impl_->initial_root=data_root;impl_->alert_hp.fill(-1);impl_->alert_ids.fill(0);impl_->alert_frame=0;impl_->invincible=false;impl_->done_ids.fill(0);impl_->done_types.fill(0);impl_->research_total=-1;impl_->attack_voice_frame=0;impl_->announced_alert=0;impl_->initial_map=map_path;impl_->initial_scenario=scenario;impl_->initial_setup=setup?*setup:MatchSetup{};
     const bool patriots_blood=scenario==Scenario::bw_terran_campaign_7;
     const bool campaign=campaign::scenario(unsigned(scenario));
     const bool custom=!campaign && setup && setup->enabled;
@@ -718,6 +720,29 @@ bool Engine::write_terrain(const char* data_root,const char* output){
 bool Engine::surrender(){
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::surrender});if(ready() && impl_->sound->campaign.active){impl_->sound->st.players[0].victory_state=2;return true;}return ready() && !impl_->battle.enabled() && impl_->ai.surrender();}
+bool Engine::cheat(Cheat c){
+    ++view_revision_;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::cheat,int(c)});
+    if(!ready())return false;
+    auto& f=*impl_->sound;auto& st=f.st;
+    switch(c){
+    case Cheat::money:st.current_minerals[0]+=10000;st.current_gas[0]+=10000;return true;
+    case Cheat::reveal:set_fog_enabled(!impl_->fog);return true;
+    case Cheat::fast_build:st.cheat_operation_cwal=!st.cheat_operation_cwal;return true;
+    case Cheat::invincible:impl_->invincible=!impl_->invincible;return true;
+    case Cheat::upgrades:{
+        auto& levels=st.upgrade_levels[0];auto max=st.game->max_upgrade_levels[0].begin();
+        for(auto it=levels.begin();it!=levels.end();++it,++max)if(*it<*max)++*it;
+        return true;
+    }
+    case Cheat::win:
+        if(f.campaign.active){st.players[0].victory_state=3;return true;}
+        for(size_t p=1;p<8;++p)if(!st.alliances[0][p])for(auto* u:ptr(st.player_units[p]))if(!f.unit_dead(u))f.kill_unit(u);
+        return true;
+    case Cheat::lose:return surrender();
+    }
+    return false;
+}
 bool Engine::tick() {
     ++view_revision_;
     if(impl_->replay)return replay_step();
@@ -758,7 +783,9 @@ bool Engine::simulate_frame() {
         lap(phases_.ai_us);
         impl_->battle.step(*impl_->player);
         lap(phases_.battle_us);
-        for(auto* u:ptr(impl_->player->st().player_units[0]))if(u->index<1700){unsigned id=impl_->sound->get_unit_id_32(u).raw_value;int hp=u->hp.raw_value;if(impl_->alert_ids[u->index]==id && impl_->alert_hp[u->index]>hp && u->last_attacking_player!=0){impl_->alert_frame=frame();impl_->alert=u->sprite->position;}impl_->alert_hp[u->index]=hp;impl_->alert_ids[u->index]=id;}
+        if(impl_->invincible){auto& f=impl_->player->funcs();for(auto* u:ptr(impl_->player->st().player_units[0]))if(!f.unit_dead(u) && f.u_completed(u)){f.set_unit_hp(u,u->unit_type->hitpoints);if(u->unit_type->has_shield)f.set_unit_shield_points(u,fp8::integer(u->unit_type->shield_points));}}
+        for(auto* u:ptr(impl_->player->st().player_units[0]))if(u->index<1700){unsigned id=impl_->sound->get_unit_id_32(u).raw_value;int hp=u->hp.raw_value;if(impl_->alert_ids[u->index]==id && impl_->alert_hp[u->index]>hp && u->last_attacking_player!=0 && (!desktop_voices_ || impl_->alert_hp[u->index]-hp>=128)){impl_->alert_frame=frame();impl_->alert=u->sprite->position;impl_->alert_building=impl_->player->funcs().ut_building(u);}impl_->alert_hp[u->index]=hp;impl_->alert_ids[u->index]=id;}
+        if(desktop_voices_)desktop_announcements();
         if(impl_->fog)impl_->memory.update(impl_->player->funcs());
         lap(phases_.fog_us);
         return true;
@@ -993,6 +1020,45 @@ unsigned Engine::count_units(unsigned owner,unsigned type,bool completed) const 
 }
 bool Engine::researched(unsigned tech) const {return ready() && tech<44 && impl_->player->funcs().player_has_researched(0,static_cast<TechTypes>(tech));}
 unsigned Engine::upgrade_level(unsigned type) const {return ready() && type<61?impl_->player->funcs().player_upgrade_level(0,static_cast<UpgradeTypes>(type)):0;}
+void Engine::desktop_announcements(){
+    auto& f=impl_->player->funcs();auto& st=impl_->player->st();
+    const int race=int(st.players[0].race);
+    // Completion: units say their ready line; Terran buildings get the SCV's
+    // "job's finished", other buildings their own selection sound.
+    const bool first=impl_->research_total<0;
+    auto hatching=[&](unsigned type){return type==unsigned(UnitTypes::Zerg_Egg) || type==unsigned(UnitTypes::Zerg_Cocoon) || type==unsigned(UnitTypes::Zerg_Lurker_Egg);};
+    for(auto* u:ptr(st.player_units[0]))if(u->index<1700){
+        const unsigned id=impl_->sound->get_unit_id_32(u).raw_value,type=unsigned(u->unit_type->id);
+        auto& seen=impl_->done_ids[u->index];auto& seen_type=impl_->done_types[u->index];
+        if(!f.u_completed(u) || f.unit_dead(u)){if(seen==id)seen=0;continue;}
+        const bool fresh=seen!=id || hatching(seen_type&0xffff);
+        const bool changed=fresh || seen_type!=type;
+        seen=id;seen_type=type;
+        if(first || !changed || !fresh || hatching(type) || f.unit_is(u,UnitTypes::Zerg_Larva) || f.unit_is(u,UnitTypes::Protoss_Interceptor) || f.unit_is(u,UnitTypes::Protoss_Scarab) || f.unit_is(u,UnitTypes::Spell_Scanner_Sweep))continue;
+        const auto* t=u->unit_type;
+        if(f.ut_building(u)){
+            if(f.unit_race(u)==race_t::terran)impl_->sound->play_sound(136,{},nullptr,false);
+            else if(t->first_what_sound)impl_->sound->play_sound(t->first_what_sound,{},nullptr,false);
+        }else if(t->ready_sound)impl_->sound->play_sound(t->ready_sound,{},nullptr,false);
+    }
+    // Upgrade and research completion (Zerg says "evolution complete" for both).
+    int total=0;
+    for(int level:st.upgrade_levels[0])total+=level*2;
+    for(bool done:st.tech_researched[0])total+=done?1:0;
+    if(!first && total>impl_->research_total){
+        const bool upgrade=((total-impl_->research_total)&1)==0;
+        impl_->sound->play_sound(upgrade?123+race:131+race,{},nullptr,false);
+    }
+    impl_->research_total=total;
+    // Under attack: "base" or "forces" line at most every ten seconds.
+    if(impl_->alert_frame && impl_->alert_frame!=impl_->announced_alert){
+        impl_->announced_alert=impl_->alert_frame;
+        if(!impl_->attack_voice_frame || frame()-impl_->attack_voice_frame>=24*10){
+            impl_->attack_voice_frame=frame();
+            impl_->sound->play_sound((impl_->alert_building?117:120)+race,{},nullptr,false);
+        }
+    }
+}
 void Engine::play_select_voice(const void* unit){
     const auto* u=static_cast<const unit_t*>(unit);auto& funcs=impl_->player->funcs();
     const unsigned id=funcs.get_unit_id_32(u).raw_value;
@@ -1235,6 +1301,7 @@ bool Engine::command(Command command, int x, int y, bool queue) {
     const char* message = "Command accepted";
     switch (command) {
     case Command::context:
+    case Command::context_engage:
     case Command::attack:
     case Command::stop:
     case Command::primary: {
@@ -1245,7 +1312,7 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         // For workers, the explicit item hit wins over Follow/selecting the
         // overlapping friendly unit; pickup still requires physical contact.
         if(funcs.ut_worker(u))if(auto* item=hit_unit(funcs,x,y,false,impl_->fog,true))target=item;
-        if (command == Command::context) {
+        if (command == Command::context || command == Command::context_engage) {
             const auto* order = funcs.get_default_order(funcs.default_action(u), u, {x,y}, target, nullptr);
             message = "Move / interact / rally";
             if (order) {
@@ -1259,11 +1326,26 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         }
         // Issue group actions in native batches of at most twelve. Buildings
         // are single-select; no upstream selection limits are changed.
-        static_vector<unit_t*,12> batch;
+        static_vector<unit_t*,12> batch,engage;
+        // Desktop right-click on open ground: armed units attack-move so they
+        // stop to fight what they meet instead of walking past it.
+        auto engages=[&](unit_t* m){
+            if(command!=Command::context_engage || target || funcs.ut_worker(m) || funcs.ut_building(m)) return false;
+            const auto* t=m->unit_type;
+            if(!t->ground_weapon && !t->air_weapon && !funcs.unit_is_carrier(m) && !funcs.unit_is_reaver(m)) return false;
+            const auto* o=funcs.get_default_order(funcs.default_action(m),m,{x,y},nullptr,nullptr);
+            return o && o->id==Orders::Move;
+        };
+        auto issue_engage=[&]() {
+            if(engage.empty()) return;
+            commands.action_select(0,engage);
+            accepted=commands.action_order(0,commands.get_order_type(Orders::AttackMove),{x,y},nullptr,nullptr,queue) || accepted;
+            engage.clear();
+        };
         auto issue=[&]() {
             if(batch.empty()) return;
             commands.action_select(0,batch);
-            if(command==Command::context) accepted=commands.action_default_order(0,{x,y},target,nullptr,queue) || accepted;
+            if(command==Command::context || command==Command::context_engage) accepted=commands.action_default_order(0,{x,y},target,nullptr,queue) || accepted;
             else if(command==Command::stop) accepted=commands.action_stop(0,queue) || accepted;
             else if(command==Command::primary) {
                 accepted=commands.action_siege(0,false) || accepted;
@@ -1273,10 +1355,11 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         };
         for(auto id:impl_->selected) if(auto* member=funcs.get_unit(id)) {
             if(member->owner!=0 || funcs.unit_dead(member)) continue;
+            if(engages(member)){engage.push_back(member); if(engage.size()==12) issue_engage(); continue;}
             batch.push_back(member); if(batch.size()==12) issue();
         }
-        issue();
-        if (command != Command::context)
+        issue();issue_engage();
+        if (command != Command::context && command != Command::context_engage)
             message=command==Command::stop ? "Stop" : command==Command::primary ? "Siege mode toggled" : "Attack-move to cursor";
         break;
     }

@@ -16,7 +16,7 @@
 namespace pc {
 
 struct LaunchRequest {
-	enum Kind { none, skirmish, campaign, load } kind = none;
+	enum Kind { none, skirmish, campaign, load, replay } kind = none;
 	std::string map;
 	unsigned race = 1, mission = 0;
 	int opponents[2] = {0, -1}; // native race, 3 random, -1 closed
@@ -55,7 +55,7 @@ inline std::string glue_label(const GlueControl& c) {
 }
 
 struct App {
-	enum class Screen { title, main, episodes, missions, skirmish, load, options, loading, briefing, game, pause, save, objectives, end_mission, result };
+	enum class Screen { title, main, episodes, missions, skirmish, load, replays, options, loading, briefing, game, pause, save, objectives, end_mission, result };
 	Assets& assets;
 	std::string root, user_dir;
 	Audio& audio;
@@ -77,6 +77,8 @@ struct App {
 	std::vector<std::string> completed;
 	int speed_index = 6; // Fastest
 	int music_level = 6, sound_level = 8;
+	int scale_mode = 1; // 0 smooth, 1 sharp pixels, 2 sharp at whole multiples
+	bool muted = false;
 	uint32_t elapsed_ms = 0;
 	double tick_debt = 0;
 	uint32_t result_delay = 0;
@@ -158,14 +160,15 @@ struct App {
 			if (k == "speed") speed_index = std::max(0, std::min(6, v));
 			else if (k == "music") music_level = std::max(0, std::min(10, v));
 			else if (k == "sound") sound_level = std::max(0, std::min(10, v));
+			else if (k == "scale") scale_mode = std::max(0, std::min(2, v));
 		}
 		apply_volume();
 	}
 	void save_settings() {
 		std::ofstream f(user_dir + "settings.txt");
-		f << "speed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\n";
+		f << "speed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\n";
 	}
-	void apply_volume() { audio.music_volume = music_level / 10.f * 0.7f; audio.effects_volume = sound_level / 10.f; }
+	void apply_volume() { audio.music_volume = muted ? 0.f : music_level / 10.f * 0.7f; audio.effects_volume = muted ? 0.f : sound_level / 10.f; }
 	void load_progress() {
 		std::ifstream f(user_dir + "campaign.txt");
 		std::string k;
@@ -265,11 +268,31 @@ struct App {
 		return (brood_war ? expansion : original)[i];
 	}
 	void show_episodes() {
-		open(Screen::episodes, "", {{""}, {""}, {""}, {""}, {""}, {""}, {brood_war ? "StarCraft Episodes" : "Brood War Episodes"}}, Screen::main);
+		open(Screen::episodes, "", {{""}, {""}, {""}, {""}, {""}, {""}, {""}, {brood_war ? "Brood War  (switch to StarCraft)" : "StarCraft  (switch to Brood War)"}}, Screen::main);
 		const char* bin = race_bin();
 		const int ids_original[3] = {7, 8, 6}, ids_expansion[3] = {6, 7, 8};
 		for (int i = 0; i < 3; ++i) place(i, bin, (brood_war ? ids_expansion : ids_original)[i]);
 		place(3, bin, 5); place(4, bin, 10); place(5, bin, 9); place(6, bin, 11);
+		if (items[6].label.empty()) items[6].label = "Load Replay";
+		auto& t = items[7]; t.x0 = 8; t.y0 = 4; t.x1 = 8 + assets.font10.width(t.label) + 4; t.y1 = 22; t.tx = 2; t.ty = 3;
+	}
+	// Replays: every save and the recording of the last game hold the whole
+	// match from its start, so any of them can be watched.
+	std::vector<std::string> replay_paths;
+	void show_replays() {
+		std::vector<MenuItem> list;
+		replay_paths.clear();
+		const std::string last = user_dir + "session.ob3";
+		port3ds::SaveInfo info{}; char err[128] = {};
+		if (port3ds::Engine::inspect_save_header(last.c_str(), info, err, sizeof err)) { list.push_back({"Last game"}); replay_paths.push_back(last); }
+		for (unsigned i = 0; i < 8; ++i) {
+			const auto d = describe_save(i);
+			if (d.empty()) continue;
+			list.push_back({"Slot " + std::to_string(i + 1) + ": " + d}); replay_paths.push_back(slot_path(i));
+		}
+		if (list.empty()) list.push_back({"No replays yet", false});
+		list.push_back({"Cancel"});
+		open(Screen::replays, "Load Replay", list, Screen::episodes);
 	}
 	void show_missions(unsigned e) {
 		episode = e;
@@ -349,6 +372,7 @@ struct App {
 		list.push_back({"Cancel"});
 		open(saving ? Screen::save : Screen::load, saving ? "Save Game" : "Load Game", list, saving ? Screen::pause : (game ? Screen::pause : Screen::main));
 	}
+	static const char* scale_name(int m) { return m == 0 ? "Smooth" : m == 1 ? "Sharp pixels" : "Sharp, whole multiples"; }
 	static const char* speed_name(int s) {
 		static const char* n[] = {"Slowest", "Slower", "Slow", "Normal", "Fast", "Faster", "Fastest"};
 		return n[std::max(0, std::min(6, s))];
@@ -359,6 +383,7 @@ struct App {
 		list.push_back({"Music", true, std::to_string(music_level * 10) + "%"});
 		list.push_back({"Sound effects", true, std::to_string(sound_level * 10) + "%"});
 		list.push_back({"Toggle fullscreen", true});
+		list.push_back({"Scaling", true, scale_name(scale_mode)});
 		list.push_back({"Back"});
 		const int keep = selected;
 		open(Screen::options, "Options", list, back);
@@ -391,6 +416,7 @@ struct App {
 		port3ds::SaveView view{};
 		const std::string session = user_dir + "session.ob3";
 		current_mission = ~0u;
+		error_text.clear();
 		if (r.kind == LaunchRequest::campaign && r.mission < port3ds::campaign::count) {
 			const auto& m = port3ds::campaign::missions[r.mission];
 			const std::string map = root + "/campaign/" + m.key + ".chk";
@@ -424,19 +450,30 @@ struct App {
 					audio.load_bank(root + "/campaign/" + port3ds::campaign::missions[i].key + "-effects.bin", true);
 				}
 			} else error_text = err;
+		} else if (r.kind == LaunchRequest::replay) {
+			port3ds::SaveInfo info{};
+			char err[128] = {};
+			const std::string extracted = user_dir + "replay-map";
+			if (port3ds::Engine::inspect_save(r.map.c_str(), info, err, sizeof err)) {
+				ok = engine->watch_save(root.c_str(), r.map.c_str(), extracted.c_str());
+				const auto i = port3ds::campaign::index(info.scenario);
+				if (ok && i < port3ds::campaign::count) audio.load_bank(root + "/campaign/" + port3ds::campaign::missions[i].key + "-effects.bin", true);
+			} else error_text = err;
 		}
 		if (!ok || !engine->ready()) {
-			error_text = engine->error() && *engine->error() ? engine->error() : (error_text.empty() ? "The game could not be started." : error_text);
+			if (error_text.empty()) error_text = engine->error() && *engine->error() ? engine->error() : "The game could not be started.";
 			engine.reset();
 			show_main();
 			message = error_text;
 			std::fprintf(stderr, "launch failed: %s\n", error_text.c_str());
 			return;
 		}
-		if (r.kind != LaunchRequest::load) engine->start_recording(session.c_str());
+		if (r.kind != LaunchRequest::load && r.kind != LaunchRequest::replay) engine->start_recording(session.c_str());
 		current = r;
 		game.reset(new GameScreen(assets, *engine));
 		game->play_named = [this](const std::string& n) { audio.play_named(n); };
+		game->watching = r.kind == LaunchRequest::replay;
+		replay_paused = false;
 		game->attach();
 		if (r.kind == LaunchRequest::load) { game->cam_x = int(view.camera_x); game->cam_y = int(view.camera_y); game->clamp_camera(); }
 		race_music(game->race);
@@ -482,7 +519,8 @@ struct App {
 			else if (index == 3) show_slots(false);
 			else if (index == 4) { selected = 0; show_skirmish(); selected = 6; }
 			else if (index == 5) show_main();
-			else { brood_war = !brood_war; show_episodes(); }
+			else if (index == 6) show_replays();
+			else { brood_war = !brood_war; show_episodes(); selected = 7; }
 			break;
 		case Screen::missions:
 			if (index >= int(episode_missions.size())) { show_episodes(); break; }
@@ -505,6 +543,10 @@ struct App {
 			if (index >= 8) { if (game) show_pause(); else show_episodes(); break; }
 			{ LaunchRequest r; r.kind = LaunchRequest::load; r.map = slot_path(unsigned(index)); launch(r); }
 			break;
+		case Screen::replays:
+			if (index >= int(replay_paths.size())) { show_episodes(); break; }
+			{ LaunchRequest r; r.kind = LaunchRequest::replay; r.map = replay_paths[size_t(index)]; launch(r); }
+			break;
 		case Screen::save:
 			if (index >= 8) show_pause(); else save_slot(unsigned(index));
 			break;
@@ -512,7 +554,8 @@ struct App {
 			if (index == 0) speed_index = (speed_index + 1) % 7;
 			else if (index == 1) music_level = (music_level + 1) % 11;
 			else if (index == 2) sound_level = (sound_level + 1) % 11;
-			else if (index == 3) { if (auto* w = window()) SDL_SetWindowFullscreen(w, (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP); }
+			else if (index == 3) toggle_fullscreen();
+			else if (index == 4) scale_mode = (scale_mode + 1) % 3;
 			else { save_settings(); if (back_to == Screen::pause) show_pause(); else show_main(); return; }
 			apply_volume(); save_settings();
 			show_options(back_to);
@@ -553,6 +596,7 @@ struct App {
 		case Screen::missions: show_episodes(); break;
 		case Screen::skirmish: show_episodes(); break;
 		case Screen::load: if (game) show_pause(); else show_episodes(); break;
+		case Screen::replays: show_episodes(); break;
 		case Screen::save: show_pause(); break;
 		case Screen::options: save_settings(); if (back_to == Screen::pause) show_pause(); else show_main(); break;
 		case Screen::pause: screen = Screen::game; break;
@@ -601,12 +645,33 @@ struct App {
 			game->say(std::string("Game speed: ") + speed_name(speed_index));
 			return;
 		}
+		if (screen == Screen::game && game && !game->watching && game->typing) {
+			// Message line: the original single-player cheat codes work here.
+			if (e.type == SDL_TEXTINPUT) { if (game->typed.size() < 60) game->typed += e.text.text; return; }
+			if (e.type != SDL_KEYDOWN) { if (e.type == SDL_MOUSEMOTION) game->mouse_move(e.motion.x, e.motion.y); return; }
+			const auto k = e.key.keysym.sym;
+			if (k == SDLK_BACKSPACE) { if (!game->typed.empty()) game->typed.pop_back(); }
+			else if (k == SDLK_ESCAPE) { game->typing = false; SDL_StopTextInput(); }
+			else if (k == SDLK_RETURN || k == SDLK_KP_ENTER) { game->typing = false; SDL_StopTextInput(); enter_message(game->typed); }
+			return;
+		}
+		if (screen == Screen::game && game && !game->watching && e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER)) {
+			game->typing = true; game->typed.clear(); SDL_StartTextInput(); return;
+		}
 		if (screen == Screen::game && game) {
 			switch (e.type) {
 			case SDL_MOUSEBUTTONDOWN: game->mouse_down(e.button.button, e.button.x, e.button.y, now, SDL_GetModState() & KMOD_SHIFT); break;
 			case SDL_MOUSEBUTTONUP: game->mouse_up(e.button.button, e.button.x, e.button.y, now); break;
 			case SDL_MOUSEMOTION: game->mouse_move(e.motion.x, e.motion.y); break;
 			case SDL_KEYDOWN:
+				if (game->watching) {
+					// Replay controls: P/Space pause, +/- speed (above), Esc leaves.
+					if (e.key.keysym.sym == SDLK_ESCAPE || e.key.keysym.sym == SDLK_F10) { leave_game(); break; }
+					if (e.key.keysym.sym == SDLK_p || e.key.keysym.sym == SDLK_SPACE) { replay_paused = !replay_paused; game->say(replay_paused ? "Paused" : "Playing"); break; }
+					game->key_down(e.key.keysym.sym, e.key.keysym.mod, now);
+					break;
+				}
+				if (replay_paused && e.key.keysym.sym != SDLK_TAB) { replay_paused = false; game->say("Playing"); break; }
 				if (e.key.keysym.sym == SDLK_F10 || (e.key.keysym.sym == SDLK_ESCAPE && !game->placing && !game->targeting && !game->sub_page)) { show_pause(); break; }
 				if (e.key.keysym.sym == SDLK_PAUSE) { show_pause(); break; }
 				game->key_down(e.key.keysym.sym, e.key.keysym.mod, now);
@@ -653,7 +718,47 @@ struct App {
 			break;
 		}
 	}
-	bool focused = true;
+	bool focused = true, replay_paused = false;
+	void toggle_fullscreen() {
+		if (auto* w = window() ? window() : SDL_GetWindowFromID(1)) SDL_SetWindowFullscreen(w, (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+	}
+	// Mac menu bar commands (mac_menu.h codes).
+	void menu_command(int code) {
+		const bool playing = screen == Screen::game && game;
+		const bool in_game_menu = game && (screen == Screen::pause || screen == Screen::save || screen == Screen::load || screen == Screen::options || screen == Screen::end_mission || screen == Screen::objectives);
+		switch (code) {
+		case 1: if (playing && !game->watching) show_pause(); else if (in_game_menu) screen = Screen::game; break;
+		case 2: if (playing) { replay_paused = !replay_paused; game->say(replay_paused ? "Paused" : "Playing"); } break;
+		case 3: if (playing && !game->watching) show_slots(true); break;
+		case 4: if (!game || !game->watching) { if (!game) show_episodes(); show_slots(false); } break;
+		case 5: if (!game) show_replays(); break;
+		case 6: case 7:
+			speed_index = std::max(0, std::min(6, speed_index + (code == 6 ? 1 : -1))); save_settings();
+			if (game) game->say(std::string("Game speed: ") + speed_name(speed_index));
+			break;
+		case 8: if (game && !game->watching) { show_options(Screen::pause); } else if (!game) show_options(Screen::main); break;
+		case 9: if (game && !game->watching) show_end_mission(); else if (game) leave_game(); break;
+		case 10: toggle_fullscreen(); break;
+		case 11: case 12: case 13: scale_mode = code - 11; save_settings(); break;
+		case 14: muted = !muted; apply_volume(); break;
+		}
+	}
+	void enter_message(std::string m) {
+		for (auto& c : m) c = char(std::tolower(static_cast<unsigned char>(c)));
+		while (!m.empty() && m.back() == ' ') m.pop_back();
+		using C = port3ds::Engine::Cheat;
+		struct Code { const char* text; C cheat; } codes[] = {
+			{"show me the money", C::money}, {"black sheep wall", C::reveal}, {"war aint what it used to be", C::reveal},
+			{"operation cwal", C::fast_build}, {"power overwhelming", C::invincible}, {"something for nothing", C::upgrades},
+			{"there is no cow level", C::win}, {"game over man", C::lose}};
+		for (const auto& c : codes) if (m == c.text) {
+			const bool ok = engine->cheat(c.cheat);
+			if (c.cheat == C::reveal) game->view->fog_player = engine->fog_enabled() ? 0 : -1;
+			game->say(ok ? "Cheat enabled." : "Cheat failed.");
+			return;
+		}
+		if (!m.empty()) game->say(m);
+	}
 
 	// ---- Simulation ---------------------------------------------------------
 	void update(float dt, uint64_t now, bool headless) {
@@ -674,6 +779,7 @@ struct App {
 		tick_debt += dt * 1000.0 / speed_ms[speed_index];
 		if (headless) tick_debt = std::max(tick_debt, 1.0);
 		int ticks = 0;
+		if (replay_paused || (game->watching && engine->replay_finished())) tick_debt = 0;
 		while (tick_debt >= 1 && ticks < 8) {
 			engine->tick();
 			tick_debt -= 1; ++ticks;
@@ -682,7 +788,7 @@ struct App {
 		if (ticks) game->refresh_card_if_needed();
 		play_sounds();
 		follow_cinematic();
-		check_result(now);
+		if (!game->watching) check_result(now);
 	}
 	void follow_cinematic() {
 		const auto snap = engine->snapshot(false, false);
@@ -907,7 +1013,7 @@ struct App {
 			draw_background(out, "glue\\palmm\\backgnd.pcx", 0.35f);
 			text_center(out, assets.font16, "Loading...", 320, 230, gold);
 			return;
-		case Screen::pause: case Screen::save: case Screen::load: case Screen::options: case Screen::end_mission: case Screen::objectives:
+		case Screen::pause: case Screen::save: case Screen::load: case Screen::replays: case Screen::options: case Screen::end_mission: case Screen::objectives:
 			if (game) {
 				game->render(out);
 				shade_rect(out, 0, 0, screen_w, screen_h, 0.45f);
@@ -959,7 +1065,6 @@ struct App {
 		case Screen::episodes:
 			draw_background(out, "glue\\palmm\\backgnd.pcx", 1.f);
 			draw_glue_panels(out, race_bin(), "glue\\palmm\\backgnd.pcx");
-			text(out, assets.font10, brood_war ? "Brood War" : "StarCraft", 12, 8, 0xffd8c060u);
 			draw_glue_items(out);
 			break;
 		case Screen::main:

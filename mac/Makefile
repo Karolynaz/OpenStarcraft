@@ -7,10 +7,10 @@ SDL_LIBS := $(shell sdl2-config --libs 2>/dev/null || echo -L/opt/homebrew/lib -
 CXXFLAGS := -std=gnu++14 -O2 -g -fno-strict-aliasing -Wno-deprecated-declarations \
 	-I$(PORT)/include -I$(PORT)/build -I$(ROOT) -I$(ROOT)/ui -Isource $(SDL_CFLAGS) \
 	-DOPENBW_NO_SDL_IMAGE -DOPENBW_NO_SDL_MIXER -DOPENBW_ENABLE_UI
-OBJ := build/main.o build/engine.o build/sdl2.o
+OBJ := build/main.o build/engine.o build/sdl2.o build/mac_menu.o
 HEADERS := $(wildcard source/*.h) $(ROOT)/ui/ui.h $(wildcard $(PORT)/include/*.h) $(ROOT)/bwgame.h
 
-.PHONY: all app clean run icon
+.PHONY: all app clean run icon universal test
 all: build/openbw-mac
 
 build:
@@ -20,10 +20,12 @@ build/engine.o: $(PORT)/source/engine.cpp $(wildcard $(PORT)/include/*.h) $(ROOT
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 build/main.o: source/main.cpp $(HEADERS) | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+build/mac_menu.o: source/mac_menu.mm source/mac_menu.h | build
+	$(CXX) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 build/sdl2.o: $(ROOT)/ui/sdl2.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 build/openbw-mac: $(OBJ)
-	$(CXX) $(OBJ) $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+	$(CXX) $(OBJ) $(SDL_LIBS) -framework Cocoa -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
 
 clean:
 	rm -rf build
@@ -66,3 +68,36 @@ icon: build/export-pcx
 	cd build/OpenBW.iconset && mv s16.png icon_16x16.png && cp s32.png icon_16x16@2x.png && mv s32.png icon_32x32.png && cp s64.png icon_32x32@2x.png && rm s64.png && \
 		mv s128.png icon_128x128.png && cp s256.png icon_128x128@2x.png && mv s256.png icon_256x256.png && cp s512.png icon_256x256@2x.png && mv s512.png icon_512x512.png && mv s1024.png icon_512x512@2x.png
 	iconutil -c icns build/OpenBW.iconset -o build/OpenBW.icns
+
+# Universal (Apple Silicon + Intel) app. Homebrew's SDL2 is arm64 only, so
+# this needs the official universal SDL2.framework from the SDL2 release
+# disk image (libsdl-org/SDL, SDL2-2.x.y.dmg):
+#   make universal SDL2_FRAMEWORK=/path/to/SDL2.framework
+UNI := build/universal
+UNI_APP := build/OpenBW-universal.app
+UNI_FLAGS := -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
+UNI_CXXFLAGS = -std=gnu++14 -O2 -fno-strict-aliasing -Wno-deprecated-declarations \
+	-I$(PORT)/include -I$(PORT)/build -I$(ROOT) -I$(ROOT)/ui -Isource -I$(SDL2_FRAMEWORK)/Headers \
+	-DOPENBW_NO_SDL_IMAGE -DOPENBW_NO_SDL_MIXER -DOPENBW_ENABLE_UI $(UNI_FLAGS)
+universal:
+	@if [ ! -d "$(SDL2_FRAMEWORK)" ]; then echo "Set SDL2_FRAMEWORK to a universal SDL2.framework"; exit 1; fi
+	mkdir -p $(UNI)
+	$(CXX) $(UNI_CXXFLAGS) -c source/main.cpp -o $(UNI)/main.o
+	$(CXX) $(UNI_CXXFLAGS) -c $(PORT)/source/engine.cpp -o $(UNI)/engine.o
+	$(CXX) $(UNI_CXXFLAGS) -c $(ROOT)/ui/sdl2.cpp -o $(UNI)/sdl2.o
+	$(CXX) $(UNI_CXXFLAGS) -fobjc-arc -c source/mac_menu.mm -o $(UNI)/mac_menu.o
+	$(CXX) $(UNI_FLAGS) $(UNI)/*.o -F$(dir $(SDL2_FRAMEWORK)) -framework SDL2 -Wl,-rpath,@executable_path/../Frameworks \
+		-framework Cocoa -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $(UNI)/OpenBW
+	rm -rf $(UNI_APP)
+	mkdir -p $(UNI_APP)/Contents/MacOS $(UNI_APP)/Contents/Frameworks $(UNI_APP)/Contents/Resources
+	cp $(UNI)/OpenBW $(UNI_APP)/Contents/MacOS/OpenBW
+	cp -R "$(SDL2_FRAMEWORK)" $(UNI_APP)/Contents/Frameworks/
+	cp Info.plist $(UNI_APP)/Contents/Info.plist
+	if [ -f build/OpenBW.icns ]; then cp build/OpenBW.icns $(UNI_APP)/Contents/Resources/OpenBW.icns; fi
+	xattr -cr $(UNI_APP)
+	codesign --force --deep --sign - $(UNI_APP)
+	lipo -info $(UNI_APP)/Contents/MacOS/OpenBW
+
+# Headless gameplay checks (needs the game data, see tests/run_tests.py).
+test: build/openbw-mac
+	python3 tests/run_tests.py

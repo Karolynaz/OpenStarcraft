@@ -28,7 +28,8 @@ inline unsigned scenario_race(Scenario s) {
         s==Scenario::protoss_battle || s==Scenario::protoss_lab || s==Scenario::protoss_ai_battle || s==Scenario::protoss_versus_ai?2:1;
 }
 enum class FogCell : unsigned { unexplored, explored, visible };
-enum class Command { context, attack, stop, train, depot, barracks, cancel, primary, refinery };
+// context_engage (desktop only) is appended so journal values stay stable.
+enum class Command { context, attack, stop, train, depot, barracks, cancel, primary, refinery, context_engage };
 enum class SelectionKind { none, workers, command_center, barracks, other };
 enum class OptionKind : unsigned { build=1, addon, train, research, upgrade, order, stim, siege, cloak, liftoff, land, unload, cancel, merge, morph, burrow, larvae, nydus };
 enum class OptionPage { primary, secondary, basic, advanced };
@@ -136,6 +137,9 @@ public:
     bool replay_finished() const;
     std::uint32_t state_digest() const;
     bool surrender();
+    // Original single-player cheat codes (desktop client). Journaled.
+    enum class Cheat : int { money=1, reveal, fast_build, invincible, upgrades, win, lose };
+    bool cheat(Cheat);
     bool tick();
     void advance_wall_time(std::uint64_t microseconds);
     // A null clock disables phase profiling (the default).
@@ -227,6 +231,7 @@ private:
     std::uint64_t view_revision_=0;
     bool desktop_voices_=false;
     void play_select_voice(const void* unit);
+    void desktop_announcements();
     unsigned voice_counter_=0,voice_unit_=0,voice_clicks_=0,voice_frame_=0;
     int voice_line(int first,int last){if(!desktop_voices_ || last<=first)return first;return first+int(voice_counter_++%unsigned(last-first+1));}
     std::uint64_t (*profile_clock_)()=nullptr;

@@ -43,8 +43,8 @@ bool checked_save(const char* path,savegame::Header& h,char* error,size_t capaci
    for(unsigned i=0;i<count;++i){
     const auto r=savegame::decode(bytes+i*savegame::record_size);
     if(r.frame<previous || r.frame>h.field(1) || r.op<1 || r.op>savegame::last ||
-       ((r.op==savegame::store || r.op==savegame::recall) && unsigned(r.a)>=4) ||
-       (r.op==savegame::command && unsigned(r.a)>unsigned(Command::refinery))){
+       ((r.op==savegame::store || r.op==savegame::recall) && unsigned(r.a)>=10) ||
+       (r.op==savegame::command && ((unsigned(r.a)&~0x1ffu) || (unsigned(r.a)&0xffu)>unsigned(Command::context_engage)))){
      valid=false;break;
     }
     previous=r.frame;
@@ -146,6 +146,7 @@ bool Engine::apply_journal_commands(savegame::Reader& reader){
   case savegame::select:select(r.a,r.b);break;
   case savegame::toggle:toggle_select(r.a,r.b);break;
   case savegame::add_rectangle:add_area(r.a,r.b,r.c,r.d);break;
+  case savegame::cheat:cheat(Cheat(r.a));break;
   case savegame::clear:clear_selection();break;
   case savegame::deselect_passengers:deselect_passengers();break;
   case savegame::activate:activate(r.a,r.b);break;

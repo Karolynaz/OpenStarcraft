@@ -82,6 +82,8 @@ struct GameScreen {
 	int cam_x = 0, cam_y = 0;
 	int mouse_x = 320, mouse_y = 240;
 	bool dragging = false, minimap_drag = false, drag_shift = false;
+	bool watching = false; // replay viewer: camera only, no orders or selection
+	bool typing = false; std::string typed;
 	int drag_x = 0, drag_y = 0;
 	// Command card state.
 	port3ds::OptionPage page = port3ds::OptionPage::primary;
@@ -239,8 +241,10 @@ struct GameScreen {
 		b.hotkey = key ? key : pick_hotkey(o.label, card, card_count);
 		++card_count;
 	}
+	static constexpr unsigned rally_code = 0xffff0004, rally_icon = 286;
 	void refresh_card() {
 		card_count = 0;
+		if (watching) return;
 		const auto sel = engine.selection_summary();
 		if (!sel.count || !sel.own) return;
 		port3ds::MenuOption all[64];
@@ -270,6 +274,22 @@ struct GameScreen {
 			card_page %= pages;
 			for (unsigned i = card_page * per, slot = 0; i < total && slot < per; ++i, ++slot) add_button(all[i], slot);
 			if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 253; add_button(o, 8); }
+			// Buildings that train units get Set Rally Point (slot 7, or the
+			// first free slot when the page is full up to there).
+			bool trains = false;
+			for (unsigned i = 0; i < total; ++i) {
+				const auto k = port3ds::OptionKind(all[i].code >> 16);
+				trains |= k == port3ds::OptionKind::train || k == port3ds::OptionKind::larvae;
+			}
+			if (trains) {
+				port3ds::MenuOption r; std::snprintf(r.label, sizeof r.label, "Set Rally Point"); r.code = rally_code; r.enabled = true; r.target = true; r.icon = rally_icon;
+				bool used[9] = {};
+				bool r_taken = false;
+				for (unsigned i = 0; i < card_count; ++i) { used[(card[i].y - 358) / 40 * 3 + (card[i].x - 505) / 46] = true; r_taken |= card[i].hotkey == 'R'; }
+				int slot = !used[7] ? 7 : -1;
+				for (int i = 0; slot < 0 && i < 9; ++i) if (!used[i]) slot = i;
+				if (slot >= 0) add_button(r, unsigned(slot), r_taken ? 0 : 'R');
+			}
 			return;
 		}
 		port3ds::MenuOption move[4];
@@ -355,6 +375,12 @@ struct GameScreen {
 			// Shift queues the order behind the current ones (not buildings,
 			// which the original never queues).
 			const bool queue = !placing && (SDL_GetModState() & KMOD_SHIFT);
+			if (target_code == rally_code) {
+				// The building's own right-click order sets the rally point.
+				const bool ok = engine.command(port3ds::Command::context, wx, wy);
+				say(ok ? "Rally point set" : engine.command_status());
+				cancel_modes(); refresh_card(); return;
+			}
 			const bool ok = engine.perform(target_code | (queue ? port3ds::Engine::queued_option : 0u), wx, wy);
 			if (ok || !advise(target_code)) report();
 			if (ok || !placing) cancel_modes();
@@ -365,6 +391,10 @@ struct GameScreen {
 	}
 	void mouse_down(int button, int x, int y, uint64_t now_ms, bool shift) {
 		mouse_x = x; mouse_y = y;
+		if (watching) {
+			if (button == SDL_BUTTON_LEFT && in_minimap(x, y)) { int wx, wy; minimap_world(x, y, wx, wy); minimap_drag = true; center_on(wx, wy); }
+			return;
+		}
 		if (button == SDL_BUTTON_LEFT) {
 			for (unsigned i = 0; i < card_count; ++i) {
 				const auto& b = card[i];
@@ -407,7 +437,7 @@ struct GameScreen {
 			if (in_minimap(x, y)) minimap_world(x, y, wx, wy);
 			else if (in_console(x, y)) return;
 			else { wx = world_x(x); wy = world_y(y); }
-			engine.command(port3ds::Command::context, wx, wy, shift);
+			engine.command(port3ds::Command::context_engage, wx, wy, shift);
 			report();
 		}
 	}
@@ -438,6 +468,7 @@ struct GameScreen {
 	}
 	bool key_down(SDL_Keycode key, uint16_t mod, uint64_t now_ms) {
 		const bool ctrl = mod & (KMOD_CTRL | KMOD_GUI);
+		if (watching) { if (key == SDLK_TAB) view->minimap_terrain = !view->minimap_terrain; return true; }
 		if (key == SDLK_ESCAPE && (placing || targeting || sub_page)) { cancel_modes(); sub_page = false; refresh_card(); return true; }
 		if (key >= SDLK_0 && key <= SDLK_9) {
 			const unsigned slot = unsigned(key - SDLK_0);
@@ -534,9 +565,29 @@ struct GameScreen {
 		}
 		view->draw_minimap(frame8.data(), screen_w);
 	}
+	// Attack ping on the minimap: a red square closing in on the spot for
+	// three seconds, then a blinking dot until ten seconds have passed.
+	void draw_alert_ping() {
+		const auto alert = engine.latest_alert();
+		const unsigned now = engine.frame();
+		if (!alert.frame || now < alert.frame || now - alert.frame >= 24 * 10) return;
+		const auto a = minimap_area();
+		const int w = a.to.x - a.from.x, h = a.to.y - a.from.y;
+		if (w <= 0 || h <= 0) return;
+		const int px = a.from.x + alert.x * w / std::max(1, map_w()), py = a.from.y + alert.y * h / std::max(1, map_h());
+		const uint32_t red = 0xffff3020u;
+		auto put = [&](int x, int y) { if (x >= a.from.x && y >= a.from.y && x < a.to.x && y < a.to.y) rgba[y * screen_w + x] = red; };
+		const unsigned age = now - alert.frame;
+		if (age < 72) {
+			const int r = 3 + int(72 - age) * 20 / 72;
+			for (int i = -r; i <= r; ++i) { put(px + i, py - r); put(px + i, py + r); put(px - r, py + i); put(px + r, py + i); }
+		}
+		if ((age / 6) % 2 == 0) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) put(px + x, py + y);
+	}
 	void draw_texts() {
 		const auto snap = engine.snapshot(false, true);
 		char buf[64];
+		draw_alert_ping();
 		// Resources, top right (icons are drawn later in colour).
 		std::snprintf(buf, sizeof buf, "%d", snap.minerals); text8(assets.font10, buf, 452, 3, text_normal);
 		std::snprintf(buf, sizeof buf, "%d", snap.gas); text8(assets.font10, buf, 520, 3, text_normal);
@@ -589,6 +640,16 @@ struct GameScreen {
 			for (int yy = y; yy < y + 16; ++yy) for (int xx = x; xx < x + w; ++xx)
 				rgba[yy * screen_w + xx] = (yy == y || yy == y + 15 || xx == x || xx == x + w - 1) ? 0xff30a030u : 0xff000000u;
 			text8(assets.font10, tooltip, x + 4, y + 2, text_normal);
+		}
+		if (watching) {
+			const unsigned secs = engine.frame() * 42 / 1000;
+			std::snprintf(buf, sizeof buf, "REPLAY %u:%02u%s", secs / 60, secs % 60, engine.replay_finished() ? "  (ended)" : "");
+			text8(assets.font10, buf, 10, 4, text_yellow);
+			text8(assets.font8, "P pause   +/- speed   Esc leave", 10, 20, text_grey);
+		}
+		if (typing) {
+			for (int yy = 296; yy < 312; ++yy) for (int xx = 6; xx < 420; ++xx) rgba[yy * screen_w + xx] = 0xc0000000u | (rgba[yy * screen_w + xx] >> 1 & 0x7f7f7f);
+			text8(assets.font10, "Message: " + typed + ((anim_ms / 400) % 2 ? "_" : ""), 10, 298, text_white);
 		}
 		// Status line, mission text.
 		if (!status.empty() && anim_ms < status_until) text8(assets.font10, status, 10, 316, text_yellow);
