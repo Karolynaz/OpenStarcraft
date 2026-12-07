@@ -77,7 +77,7 @@ UNI := build/universal
 UNI_APP := build/OpenBW-universal.app
 UNI_FLAGS := -arch arm64 -arch x86_64 -mmacosx-version-min=11.0
 UNI_CXXFLAGS = -std=gnu++14 -O2 -fno-strict-aliasing -Wno-deprecated-declarations \
-	-I$(PORT)/include -I$(PORT)/build -I$(ROOT) -I$(ROOT)/ui -Isource -I$(SDL2_FRAMEWORK)/Headers \
+	-I$(PORT)/include -I$(PORT)/build -I$(ROOT) -I$(ROOT)/ui -Isource -I$(SDL2_FRAMEWORK)/Headers -F$(dir $(SDL2_FRAMEWORK)) \
 	-DOPENBW_NO_SDL_IMAGE -DOPENBW_NO_SDL_MIXER -DOPENBW_ENABLE_UI $(UNI_FLAGS)
 universal:
 	@if [ ! -d "$(SDL2_FRAMEWORK)" ]; then echo "Set SDL2_FRAMEWORK to a universal SDL2.framework"; exit 1; fi

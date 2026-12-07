@@ -30,6 +30,9 @@ Macs, take `SDL2.framework` from the official SDL2 release disk image
 make -C mac universal SDL2_FRAMEWORK=/path/to/SDL2.framework
 ```
 
+This writes `mac/build/OpenBW-universal.app` (tested with SDL2 2.32.10, on
+Apple Silicon and under Rosetta).
+
 `make -C mac test` runs the headless gameplay checks in `tests/run_tests.py`
 (selection, orders, rally, repair, alerts, voices, saves, replays, cheats).
 
