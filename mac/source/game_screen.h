@@ -81,7 +81,7 @@ struct GameScreen {
 	unsigned race = 1;
 	int cam_x = 0, cam_y = 0;
 	int mouse_x = 320, mouse_y = 240;
-	bool dragging = false, minimap_drag = false;
+	bool dragging = false, minimap_drag = false, drag_shift = false;
 	int drag_x = 0, drag_y = 0;
 	// Command card state.
 	port3ds::OptionPage page = port3ds::OptionPage::primary;
@@ -237,7 +237,7 @@ struct GameScreen {
 			const unsigned per = total > 8 ? 7 : 8, pages = std::max(1u, (total + per - 1) / per);
 			card_page %= pages;
 			for (unsigned i = card_page * per, slot = 0; i < total && slot < per; ++i, ++slot) add_button(all[i], slot);
-			if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 229; add_button(o, 7); }
+			if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 253; add_button(o, 7); }
 			back();
 			return;
 		}
@@ -253,30 +253,50 @@ struct GameScreen {
 			const unsigned per = total > 9 ? 8 : 9, pages = std::max(1u, (total + per - 1) / per);
 			card_page %= pages;
 			for (unsigned i = card_page * per, slot = 0; i < total && slot < per; ++i, ++slot) add_button(all[i], slot);
-			if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 229; add_button(o, 8); }
+			if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 253; add_button(o, 8); }
 			return;
 		}
 		port3ds::MenuOption move[4];
 		engine.movement_options(move);
-		// Original order: Move, Stop, Attack / Patrol, Hold.
+		// Original order: Move, Stop, Attack / Patrol, Hold (workers: Repair,
+		// Gather, Return Cargo) / abilities or the two build pages.
 		std::snprintf(move[0].label, sizeof move[0].label, "Move");
 		std::snprintf(move[3].label, sizeof move[3].label, "Attack");
 		add_button(move[0], 0, 'M');
 		add_button(move[2], 1, 'S');
 		add_button(move[3], 2, 'A');
-		add_button(move[1], 3, 'P');
+		auto order = [&](const char* label, bwgame::Orders o, unsigned icon, bool target) {
+			port3ds::MenuOption r; std::snprintf(r.label, sizeof r.label, "%s", label);
+			r.code = port3ds::option_code(port3ds::OptionKind::order, unsigned(o)); r.icon = icon; r.target = target; r.enabled = move[0].enabled;
+			return r;
+		};
 		if (sel.workers_only) {
-			port3ds::MenuOption b; std::snprintf(b.label, sizeof b.label, "Build Structure"); b.code = 0xffff0001; b.enabled = true; b.icon = 228;
-			port3ds::MenuOption a; std::snprintf(a.label, sizeof a.label, "Build Advanced Structure"); a.code = 0xffff0002; a.enabled = true; a.icon = 230;
+			port3ds::UnitView first[1];
+			const unsigned type = engine.selected_units(first, 1) ? first[0].type : 7;
+			if (type == 7) add_button(order("Repair", bwgame::Orders::Repair, 232, true), 3, 'R');
+			add_button(order("Gather", bwgame::Orders::Harvest1, 231, true), 4, 'G');
+			add_button(order("Return Cargo", bwgame::Orders::ReturnMinerals, 233, false), 5, 'C');
+			// Build pages: Terran 234/235, Zerg mutations 257/258, Protoss 272/273.
+			const unsigned basic = type == 41 ? 257 : type == 64 ? 272 : 234;
+			port3ds::MenuOption b; std::snprintf(b.label, sizeof b.label, type == 41 ? "Basic Mutation" : "Build Structure"); b.code = 0xffff0001; b.enabled = true; b.icon = basic;
+			port3ds::MenuOption a; std::snprintf(a.label, sizeof a.label, type == 41 ? "Advanced Mutation" : "Build Advanced Structure"); a.code = 0xffff0002; a.enabled = true; a.icon = basic + 1;
 			add_button(b, 6, 'B');
 			add_button(a, 7, 'V');
 			return;
 		}
-		const unsigned total = engine.abilities(all, 64);
-		const unsigned per = total > 5 ? 4 : 5, pages = std::max(1u, (total + per - 1) / per);
+		add_button(move[1], 3, 'P');
+		const unsigned hold_code = port3ds::option_code(port3ds::OptionKind::order, unsigned(bwgame::Orders::HoldPosition));
+		if (move[0].enabled) add_button(order("Hold Position", bwgame::Orders::HoldPosition, 255, false), 4, 'H');
+		const unsigned first_slot = move[0].enabled ? 5 : 4;
+		port3ds::MenuOption raw[64];
+		const unsigned raw_total = engine.abilities(raw, 64);
+		unsigned total = 0;
+		for (unsigned i = 0; i < raw_total; ++i) if (raw[i].code != hold_code) all[total++] = raw[i];
+		const unsigned room = 9 - first_slot;
+		const unsigned per = total > room ? room - 1 : room, pages = std::max(1u, (total + per - 1) / per);
 		card_page %= pages;
-		for (unsigned i = card_page * per, slot = 4; i < total && slot < 4 + per; ++i, ++slot) add_button(all[i], slot);
-		if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 229; add_button(o, 8); }
+		for (unsigned i = card_page * per, slot = first_slot; i < total && slot < first_slot + per; ++i, ++slot) add_button(all[i], slot);
+		if (pages > 1) { port3ds::MenuOption o; std::snprintf(o.label, sizeof o.label, "More"); o.code = 0xffff0003; o.enabled = true; o.icon = 253; add_button(o, 8); }
 	}
 	uint64_t card_revision = ~0ull;
 	void refresh_card_if_needed() {
@@ -324,7 +344,6 @@ struct GameScreen {
 		}
 	}
 	void mouse_down(int button, int x, int y, uint64_t now_ms, bool shift) {
-		(void)shift;
 		mouse_x = x; mouse_y = y;
 		if (button == SDL_BUTTON_LEFT) {
 			for (unsigned i = 0; i < card_count; ++i) {
@@ -344,7 +363,7 @@ struct GameScreen {
 			}
 			if (in_console(x, y)) return;
 			if (placing || targeting) { issue_target(world_x(x), world_y(y)); return; }
-			dragging = true; drag_x = x; drag_y = y;
+			dragging = true; drag_x = x; drag_y = y; drag_shift = shift;
 			(void)now_ms;
 		} else if (button == SDL_BUTTON_RIGHT) {
 			if (placing || targeting) { cancel_modes(); return; }
@@ -364,13 +383,17 @@ struct GameScreen {
 		dragging = false;
 		if (std::abs(x - drag_x) + std::abs(y - drag_y) > 6) {
 			const int x0 = std::min(x, drag_x), y0 = std::min(y, drag_y);
-			engine.select_area(world_x(x0), world_y(y0), std::abs(x - drag_x), std::abs(y - drag_y));
+			if (drag_shift) engine.add_area(world_x(x0), world_y(y0), std::abs(x - drag_x), std::abs(y - drag_y));
+			else engine.select_area(world_x(x0), world_y(y0), std::abs(x - drag_x), std::abs(y - drag_y));
 			sub_page = false; card_page = 0; refresh_card();
 			return;
 		}
 		const bool dbl = now_ms - last_click_ms < 350 && std::abs(x - last_click_x) + std::abs(y - last_click_y) < 8;
 		const bool ctrl = SDL_GetModState() & (KMOD_CTRL | KMOD_GUI);
-		select_click(x, y, dbl || ctrl);
+		if (drag_shift && !dbl && !ctrl) {
+			engine.toggle_select(world_x(x), world_y(y));
+			sub_page = false; card_page = 0; refresh_card();
+		} else select_click(x, y, dbl || ctrl);
 		last_click_ms = now_ms; last_click_x = x; last_click_y = y;
 	}
 	void mouse_move(int x, int y) {

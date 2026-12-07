@@ -44,8 +44,9 @@ Save games, campaign progress and settings are stored in
 |---|---|
 | Left click / drag | Select a unit / box-select |
 | Double click or Cmd/Ctrl+click | Select all units of that type on screen |
+| Shift+click / Shift+drag | Add a unit to the selection or remove it / add a box of units |
 | Right click | Move, attack, gather, repair, load (context order) |
-| Command card or its hotkey | Train, build, research, abilities (hover shows the hotkey) |
+| Command card or its hotkey | Train, build, research, abilities; workers have Repair, Gather and Return Cargo, other units Patrol and Hold Position (hover shows the hotkey) |
 | Esc / right click | Cancel targeting or building placement |
 | Ctrl+0-9 / 0-9 (twice) | Assign / select (and centre on) a control group |
 | Arrow keys, screen edge, minimap | Scroll the view |

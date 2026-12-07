@@ -144,6 +144,8 @@ bool Engine::apply_journal_commands(savegame::Reader& reader){
   case savegame::workers_view:select_workers(r.a,r.b,r.c,r.d);break;
   case savegame::rectangle:case savegame::rectangle_all:select_area(r.a,r.b,r.c,r.d);break;
   case savegame::select:select(r.a,r.b);break;
+  case savegame::toggle:toggle_select(r.a,r.b);break;
+  case savegame::add_rectangle:add_area(r.a,r.b,r.c,r.d);break;
   case savegame::clear:clear_selection();break;
   case savegame::deselect_passengers:deselect_passengers();break;
   case savegame::activate:activate(r.a,r.b);break;

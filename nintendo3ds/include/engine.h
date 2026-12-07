@@ -144,6 +144,10 @@ public:
     unsigned abilities(MenuOption* output,unsigned capacity) const;
     void movement_options(MenuOption* output)const;
     unsigned select_area(int x,int y,int width,int height);
+    // Desktop shift-click/shift-drag: add a unit (or remove it when already
+    // selected) / add the own units in a rectangle to the current selection.
+    unsigned toggle_select(int world_x,int world_y);
+    unsigned add_area(int x,int y,int width,int height);
     SpriteView portrait()const;
     unsigned options(OptionPage page,MenuOption* output,unsigned capacity) const;
     bool perform(unsigned code,int world_x=0,int world_y=0);

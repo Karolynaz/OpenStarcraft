@@ -11,6 +11,33 @@ unsigned Engine::select_area(int x,int y,int width,int height){
  }
  if(impl_->selected.empty() && building)impl_->selected.push_back(f.get_unit_id_32(building));return impl_->selected.size();
 }
+// A group made with shift holds only the player's own mobile units, like the
+// original; a building or foreign unit in the old selection is replaced.
+static bool groupable(const state_functions& f,const unit_t* u){return u && !u->owner && !f.unit_dead(u) && !f.ut_building(u) && !f.us_hidden(u) && !f.ut_turret(u);}
+unsigned Engine::toggle_select(int x,int y){
+ ++view_revision_;
+ savegame::Writer::Guard record(impl_->journal,{frame(),savegame::toggle,x,y});if(!ready())return 0;
+ auto& f=impl_->player->funcs();auto* target=hit_unit(f,x,y,true,impl_->fog);
+ if(!groupable(f,target)){if(impl_->selected.empty())select(x,y);return impl_->selected.size();}
+ const auto id=f.get_unit_id_32(target);auto& sel=impl_->selected;
+ for(auto it=sel.begin();it!=sel.end();++it)if(*it==id){std::move(it+1,sel.end(),it);sel.resize(sel.size()-1);return sel.size();}
+ sel.resize(std::remove_if(sel.begin(),sel.end(),[&](auto uid){return !groupable(f,f.get_unit(uid));})-sel.begin());
+ if(sel.size()<impl_->selection_limit)sel.push_back(id);
+ return sel.size();
+}
+unsigned Engine::add_area(int x,int y,int width,int height){
+ ++view_revision_;
+ savegame::Writer::Guard record(impl_->journal,{frame(),savegame::add_rectangle,x,y,width,height});if(!ready())return 0;
+ auto& f=impl_->player->funcs();auto& sel=impl_->selected;
+ sel.resize(std::remove_if(sel.begin(),sel.end(),[&](auto uid){return !groupable(f,f.get_unit(uid));})-sel.begin());
+ for(auto* u:ptr(impl_->player->st().visible_units)){
+  if(!groupable(f,u) || !player_sees(f,u))continue;
+  const auto p=u->sprite->position;if(p.x<x || p.y<y || p.x>x+width || p.y>y+height)continue;
+  const auto id=f.get_unit_id_32(u);if(std::find(sel.begin(),sel.end(),id)!=sel.end())continue;
+  if(sel.size()<impl_->selection_limit)sel.push_back(id);
+ }
+ return sel.size();
+}
 void Engine::movement_options(MenuOption* out)const{
  if(!ready())return;const auto& f=impl_->player->funcs();const Orders orders[]={Orders::Move,Orders::Patrol,Orders::Stop,Orders::AttackMove};
  const char* names[]={"Move / action","Patrol","Stop","Attack move"};

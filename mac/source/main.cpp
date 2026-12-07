@@ -132,6 +132,8 @@ int main(int argc, char** argv) {
 			auto* g = app.game.get();
 			const auto t = now_ms();
 			if (op == "click" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_up(SDL_BUTTON_LEFT, a, b, t); }
+			else if (op == "sclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_up(SDL_BUTTON_LEFT, a, b, t + 1000); }
+			else if (op == "sdrag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
 			else if (op == "rclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, false); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
 			else if (op == "move" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->mouse_move(a, b);
 			else if (op == "drag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
@@ -144,7 +146,7 @@ int main(int argc, char** argv) {
 			else if (op == "shot" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
 				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
-				std::printf("shot %s frame=%u minerals=%d ai_workers=%u ai_army=%u ai_buildings=%u\n", arg, app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0, app.engine ? app.engine->snapshot(true, false).players[1].workers : 0, app.engine ? app.engine->snapshot(true, false).players[1].army : 0, app.engine ? app.engine->snapshot(true, false).players[1].buildings : 0);
+				std::printf("shot %s sel=%u frame=%u minerals=%d ai_workers=%u ai_army=%u ai_buildings=%u\n", arg, [&]{ static unsigned ids[port3ds::Engine::unit_capacity]; return app.engine ? unsigned(app.engine->selected_indices(ids, port3ds::Engine::unit_capacity)) : 0u; }(), app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0, app.engine ? app.engine->snapshot(true, false).players[1].workers : 0, app.engine ? app.engine->snapshot(true, false).players[1].army : 0, app.engine ? app.engine->snapshot(true, false).players[1].buildings : 0);
 			}
 			else if (op == "gather" && g && app.engine) {
 				// Send the selection to the nearest visible mineral field.
@@ -157,6 +159,34 @@ int main(int argc, char** argv) {
 					if (best < 0 || d < best) { best = d; bx = units[i].x; by = units[i].y; }
 				}
 				if (best >= 0) app.engine->command(port3ds::Command::context, bx, by);
+			}
+			else if (op == "clickmineral" && g && app.engine) {
+				// Left-click the nearest visible mineral field (tests targeted buttons).
+				std::vector<port3ds::UnitView> units(port3ds::Engine::unit_capacity);
+				const auto n = app.engine->visible_units(units.data(), units.size());
+				const int cx = g->cam_x + 320, cy = g->cam_y + 180;
+				long best = -1; int bx = 0, by = 0;
+				for (size_t i = 0; i < n; ++i) if (units[i].mineral) {
+					const long d = long(units[i].x - cx) * (units[i].x - cx) + long(units[i].y - cy) * (units[i].y - cy);
+					if (best < 0 || d < best) { best = d; bx = units[i].x; by = units[i].y; }
+				}
+				if (best >= 0) { g->center_on(bx, by); const int sx = bx - g->cam_x, sy = by - g->cam_y; g->mouse_move(sx, sy); g->mouse_down(SDL_BUTTON_LEFT, sx, sy, t, false); g->mouse_up(SDL_BUTTON_LEFT, sx, sy, t); }
+			}
+			else if (op == "iconsheet" && g && app.engine && std::sscanf(line.c_str(), "%*s %d %511s", &a, arg) == 2) {
+				// Debug: icons a..a+79 on a 10x8 grid, numbered by position.
+				std::fill(frame.begin(), frame.end(), 0xff000000u);
+				for (int i = 0; i < 80; ++i) g->blit_sprite(frame.data(), app.engine->command_icon(unsigned(a + i), true), (i % 10) * 64 + 8, (i / 10) * 60 + 8);
+				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
+				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
+			}
+			else if (op == "save" && app.engine && std::sscanf(line.c_str(), "%*s %d", &a) == 1) app.save_slot(unsigned(a));
+			else if (op == "load" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::load; r.map = app.slot_path(unsigned(a)); app.launch(r); }
+			else if (op == "units" && app.engine) {
+				// Print a checksum of unit positions (save/load determinism tests).
+				std::vector<port3ds::UnitView> units(port3ds::Engine::unit_capacity);
+				const auto n = app.engine->visible_units(units.data(), units.size());
+				unsigned long sum = 0; for (size_t i = 0; i < n; ++i) sum = sum * 31 + unsigned(units[i].x) * 7919u + unsigned(units[i].y);
+				std::printf("units frame=%u n=%zu sum=%lu\n", app.engine->frame(), n, sum);
 			}
 			else if (op == "quit") app.quit = true;
 		}
