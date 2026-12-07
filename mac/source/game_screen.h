@@ -102,6 +102,22 @@ struct GameScreen {
 	std::vector<uint8_t> frame8 = std::vector<uint8_t>(screen_w * screen_h);
 
 	GameScreen(Assets& a, port3ds::Engine& e) : assets(a), engine(e) {}
+	std::function<void(const std::string&)> play_named;
+	// The original advisor: text and the race's voice line.
+	bool advise(unsigned code) {
+		const auto s = engine.shortage(code);
+		if (s == port3ds::Engine::Shortage::none) return false;
+		static const char* text[3][3] = {
+			{"Not enough minerals...mine more minerals.", "Not enough Vespene Gas...harvest more gas.", "Too many underlings...create more Overlords."},
+			{"Not enough minerals.", "Insufficient Vespene Gas.", "Additional Supply Depots required."},
+			{"You have not enough minerals.", "You require more Vespene Gas.", "You must construct additional Pylons."}};
+		static const char* files[3] = {"Zerg\\Advisor\\ZAdErr0%d.WAV", "Terran\\Advisor\\TAdErr0%d.WAV", "Protoss\\Advisor\\PAdErr0%d.WAV"};
+		const int k = int(s) - 1;
+		say(text[race][k]);
+		char name[64]; std::snprintf(name, sizeof name, files[race], k);
+		if (play_named) play_named(name);
+		return true;
+	}
 
 	state& st() const { return *const_cast<state*>(static_cast<const state*>(engine.native_state())); }
 	int map_w() const { return int(st().game->map_width); }
@@ -313,12 +329,13 @@ struct GameScreen {
 			page = o.code == 0xffff0001 ? port3ds::OptionPage::basic : port3ds::OptionPage::advanced;
 			sub_page = true; card_page = 0; refresh_card(); return;
 		}
-		if (!o.enabled) { say(engine.command_status()[0] ? engine.command_status() : "Unavailable"); return; }
+		if (!o.enabled) { if (!advise(o.code)) say(engine.command_status()[0] ? engine.command_status() : "Unavailable"); return; }
 		const auto kind = port3ds::OptionKind(o.code >> 16);
 		if (kind == port3ds::OptionKind::build) { placing = true; targeting = false; target_code = o.code; return; }
 		if (o.target) { targeting = true; placing = false; target_code = o.code; return; }
-		engine.perform(o.code, world_x(mouse_x), world_y(mouse_y));
-		report();
+		const bool queue = SDL_GetModState() & KMOD_SHIFT;
+		const bool ok = engine.perform(o.code | (queue ? port3ds::Engine::queued_option : 0u), world_x(mouse_x), world_y(mouse_y));
+		if (ok || !advise(o.code)) report();
 		refresh_card();
 	}
 	void report() {
@@ -335,8 +352,11 @@ struct GameScreen {
 	}
 	void issue_target(int wx, int wy) {
 		if (placing || targeting) {
-			const bool ok = engine.perform(target_code, wx, wy);
-			report();
+			// Shift queues the order behind the current ones (not buildings,
+			// which the original never queues).
+			const bool queue = !placing && (SDL_GetModState() & KMOD_SHIFT);
+			const bool ok = engine.perform(target_code | (queue ? port3ds::Engine::queued_option : 0u), wx, wy);
+			if (ok || !advise(target_code)) report();
 			if (ok || !placing) cancel_modes();
 			if (ok) { sub_page = false; card_page = 0; }
 			refresh_card();
@@ -387,7 +407,7 @@ struct GameScreen {
 			if (in_minimap(x, y)) minimap_world(x, y, wx, wy);
 			else if (in_console(x, y)) return;
 			else { wx = world_x(x); wy = world_y(y); }
-			engine.command(port3ds::Command::context, wx, wy);
+			engine.command(port3ds::Command::context, wx, wy, shift);
 			report();
 		}
 	}

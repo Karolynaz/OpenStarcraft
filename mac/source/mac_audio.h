@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace pc {
@@ -28,7 +29,8 @@ struct Audio {
 	unsigned music_track = 0;
 	bool muted = false;
 
-	Audio(const Loader&, bool mute) : muted(mute) {
+	Loader load;
+	Audio(const Loader& loader, bool mute) : load(loader), muted(mute) {
 		if (mute) return;
 		SDL_AudioSpec want{}, have{};
 		want.freq = 22050; want.format = AUDIO_S16SYS; want.channels = 2; want.samples = 1024;
@@ -99,9 +101,78 @@ struct Audio {
 		std::lock_guard<std::mutex> g(lock);
 		for (size_t i = 1200; i < effects.size(); ++i) effects[i].reset();
 	}
+	// Sounds missing from the prepared banks (annoyed lines, advisor) come
+	// straight from the WAV files in the player's MPQs.
+	std::vector<std::string> sfx_names;
+	std::vector<unsigned> sfx_priority;
+	std::vector<bool> sfx_tried;
+	std::unordered_map<std::string, std::shared_ptr<const Clip>> named;
+	void read_sfx_table() {
+		if (!sfx_names.empty()) return;
+		try {
+			a_vector<uint8_t> data; load(data, "arr/sfxdata.dat");
+			const auto types = bwgame::data_loading::load_sfxdata_dat(data);
+			bwgame::string_table_data tbl; load(tbl.data, "arr/sfxdata.tbl");
+			for (const auto& t : types.vec) { sfx_names.push_back(t.filename_index ? std::string(tbl[size_t(t.filename_index)]) : std::string()); sfx_priority.push_back(unsigned(t.priority)); }
+		} catch (...) {}
+		sfx_tried.assign(sfx_names.size(), false);
+		if (sfx_names.empty()) sfx_names.push_back({});
+	}
+	static std::shared_ptr<const Clip> decode_wav(const a_vector<uint8_t>& d) {
+		auto u16 = [&](size_t o) { return unsigned(d[o] | d[o + 1] << 8); };
+		auto u32 = [&](size_t o) { return uint32_t(d[o] | d[o + 1] << 8 | d[o + 2] << 16 | uint32_t(d[o + 3]) << 24); };
+		if (d.size() < 44 || std::memcmp(d.data(), "RIFF", 4) || std::memcmp(d.data() + 8, "WAVE", 4)) return nullptr;
+		unsigned channels = 1, rate = 22050, bits = 16, format = 1; size_t data_at = 0, data_len = 0;
+		for (size_t p = 12; p + 8 <= d.size();) {
+			const uint32_t len = u32(p + 4);
+			if (!std::memcmp(d.data() + p, "fmt ", 4) && p + 24 <= d.size()) { format = u16(p + 8); channels = u16(p + 10); rate = u32(p + 12); bits = u16(p + 22); }
+			else if (!std::memcmp(d.data() + p, "data", 4)) { data_at = p + 8; data_len = std::min<size_t>(len, d.size() - data_at); break; }
+			p += 8 + len + (len & 1);
+		}
+		if (!data_at || format != 1 || !channels || !rate || (bits != 8 && bits != 16)) return nullptr;
+		const size_t frame_bytes = channels * bits / 8, frames = data_len / frame_bytes;
+		auto c = std::make_shared<Clip>();
+		const size_t out = size_t(uint64_t(frames) * 22050 / rate);
+		c->samples.resize(out);
+		for (size_t i = 0; i < out; ++i) {
+			const size_t f = std::min(frames - 1, size_t(uint64_t(i) * rate / 22050));
+			const size_t o = data_at + f * frame_bytes;
+			c->samples[i] = bits == 16 ? int16_t(u16(o)) : int16_t((int(d[o]) - 128) << 8);
+		}
+		return c->samples.empty() ? nullptr : c;
+	}
+	std::shared_ptr<const Clip> load_wav(const std::string& name) {
+		a_vector<uint8_t> data;
+		if (!try_load(load, data, ("sound\\" + name).c_str())) return nullptr;
+		return decode_wav(data);
+	}
+	void ensure(unsigned id) {
+		if (id >= effects.size() || effects[id] || id >= 1200) return;
+		read_sfx_table();
+		if (id >= sfx_names.size() || sfx_tried[id] || sfx_names[id].empty()) return;
+		sfx_tried[id] = true;
+		if (auto c = load_wav(sfx_names[id])) {
+			auto clip = std::make_shared<Clip>(*c); clip->priority = id < sfx_priority.size() ? sfx_priority[id] : 0;
+			effects[id] = clip;
+		}
+	}
+	// Play a WAV by its path under sound\ (advisor lines).
+	void play_named(const std::string& name, float volume = 1) {
+		if (muted || !device) return;
+		auto it = named.find(name);
+		if (it == named.end()) it = named.emplace(name, load_wav(name)).first;
+		if (!it->second) return;
+		std::lock_guard<std::mutex> g(lock);
+		for (auto& v : voices) if (v.clip == it->second && v.pos < 22050) return;
+		Voice* slot = nullptr;
+		for (auto& v : voices) if (!v.clip) { slot = &v; break; }
+		if (!slot) slot = &voices[0];
+		slot->clip = it->second; slot->pos = 0; slot->id = ~0u; slot->left = slot->right = volume;
+	}
 	// x_rel in [-1, 1], volume in [0, 1].
 	void play(unsigned id, float pan, float volume) {
 		if (muted || !device || id >= effects.size()) return;
+		ensure(id);
 		std::lock_guard<std::mutex> g(lock);
 		auto clip = effects[id];
 		if (!clip) return;

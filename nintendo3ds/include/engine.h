@@ -182,7 +182,17 @@ public:
     bool recall_group(unsigned slot, int* center_x = nullptr, int* center_y = nullptr);
     bool observer_focus(int& x, int& y) const;
     bool move_selected(int world_x, int world_y);
-    bool command(Command command, int world_x = 0, int world_y = 0);
+    // queue: append to the units' orders (desktop shift+click). Recorded as
+    // bit 8 of the command field; the 3DS front end never sets it.
+    bool command(Command command, int world_x = 0, int world_y = 0, bool queue = false);
+    // What an option is short of, for the original advisor voice/text.
+    enum class Shortage { none, minerals, gas, supply };
+    Shortage shortage(unsigned option_code) const;
+    // Desktop voices: vary select/acknowledge lines and play the annoyed
+    // lines when one unit is clicked repeatedly. Off on 3DS (bank size).
+    void set_desktop_voices(bool enabled) { desktop_voices_=enabled; }
+    // perform() codes may carry queued_option (bit 31) for shift+click.
+    static constexpr unsigned queued_option = 0x80000000u;
     const char* command_status() const;
     PlacementView placement(Command building, int world_x, int world_y) const;
     std::size_t visible_markers(UnitMarker* output,std::size_t capacity) const;
@@ -215,6 +225,10 @@ public:
 private:
     // Advances when simulation or player actions can change HUD or map markers.
     std::uint64_t view_revision_=0;
+    bool desktop_voices_=false;
+    void play_select_voice(const void* unit);
+    unsigned voice_counter_=0,voice_unit_=0,voice_clicks_=0,voice_frame_=0;
+    int voice_line(int first,int last){if(!desktop_voices_ || last<=first)return first;return first+int(voice_counter_++%unsigned(last-first+1));}
     std::uint64_t (*profile_clock_)()=nullptr;
     TickPhases phases_;
     mutable std::uint64_t summary_revision_=0;

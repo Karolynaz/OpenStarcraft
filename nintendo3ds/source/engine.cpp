@@ -97,7 +97,8 @@ struct Engine::Impl {
     savegame::Rules rules=savegame::Rules::current;
     using Selection=static_vector<unit_id_32,Engine::unit_capacity>;
     Selection selected;
-    std::array<Selection,4> groups;
+    // The 3DS front end uses slots 0-3; the desktop client uses all ten.
+    std::array<Selection,10> groups;
     // Only historical journal operations retain the original selection cap.
     unsigned selection_limit=Engine::unit_capacity;
     detail::FogMemory memory;
@@ -992,6 +993,16 @@ unsigned Engine::count_units(unsigned owner,unsigned type,bool completed) const 
 }
 bool Engine::researched(unsigned tech) const {return ready() && tech<44 && impl_->player->funcs().player_has_researched(0,static_cast<TechTypes>(tech));}
 unsigned Engine::upgrade_level(unsigned type) const {return ready() && type<61?impl_->player->funcs().player_upgrade_level(0,static_cast<UpgradeTypes>(type)):0;}
+void Engine::play_select_voice(const void* unit){
+    const auto* u=static_cast<const unit_t*>(unit);auto& funcs=impl_->player->funcs();
+    const unsigned id=funcs.get_unit_id_32(u).raw_value;
+    voice_clicks_=id==voice_unit_ && frame()-voice_frame_<36?voice_clicks_+1:0;
+    voice_unit_=id;voice_frame_=frame();
+    const auto* t=u->unit_type;
+    const bool annoyed=desktop_voices_ && voice_clicks_>=3 && t->first_pissed_sound && t->last_pissed_sound>=t->first_pissed_sound;
+    const int line=annoyed?t->first_pissed_sound+int((voice_clicks_-3)%unsigned(t->last_pissed_sound-t->first_pissed_sound+1)):voice_line(t->first_what_sound,t->last_what_sound);
+    impl_->sound->play_sound(line,{},u,false);
+}
 bool Engine::select(int x, int y) {
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::select,x,y});
@@ -1002,7 +1013,7 @@ bool Engine::select(int x, int y) {
     if(nearest) impl_->selected.push_back(funcs.get_unit_id_32(nearest));
     if(!impl_->selected.empty()) {
         auto* u=impl_->first_selected();
-        if(u && !u->owner && u->unit_type->first_what_sound) impl_->sound->play_sound(u->unit_type->first_what_sound,{},u,false);
+        if(u && !u->owner && u->unit_type->first_what_sound)play_select_voice(u);
     }
     return !impl_->selected.empty();
 }
@@ -1026,11 +1037,29 @@ unsigned Engine::select_similar(int x,int y,int cx,int cy,int width,int height){
         const auto pos=u->sprite->position;if(pos.x<cx || pos.y<cy || pos.x>=cx+width || pos.y>=cy+height)continue;
         if(impl_->selected.size()==impl_->selection_limit)break;impl_->selected.push_back(f.get_unit_id_32(u));
     }
+    if(desktop_voices_ && target->unit_type->first_what_sound)play_select_voice(target);
     impl_->command_message="Matching units on screen selected";return impl_->selected.size();
 }
 void Engine::clear_selection() {
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::clear}); impl_->selected.clear(); }
+Engine::Shortage Engine::shortage(unsigned code) const {
+    if(!ready())return Shortage::none;
+    auto& f=impl_->player->funcs();const auto& st=impl_->player->st();
+    const auto kind=static_cast<OptionKind>((code&~queued_option)>>16);const unsigned id=code&65535;
+    int minerals=0,gas=0;const unit_type_t* unit=nullptr;
+    if(kind==OptionKind::build || kind==OptionKind::train || kind==OptionKind::morph || kind==OptionKind::addon){
+        if(id>=228)return Shortage::none;unit=f.get_unit_type(static_cast<UnitTypes>(id));minerals=unit->mineral_cost;gas=unit->gas_cost;
+    } else if(kind==OptionKind::research){
+        if(id>=44)return Shortage::none;const auto* t=f.get_tech_type(static_cast<TechTypes>(id));minerals=t->mineral_cost;gas=t->gas_cost;
+    } else if(kind==OptionKind::upgrade){
+        if(id>=61)return Shortage::none;const auto* t=f.get_upgrade_type(static_cast<UpgradeTypes>(id));minerals=f.upgrade_mineral_cost(0,t);gas=f.upgrade_gas_cost(0,t);
+    } else return Shortage::none;
+    if(st.current_minerals[0]<minerals)return Shortage::minerals;
+    if(st.current_gas[0]<gas)return Shortage::gas;
+    if(unit && !f.ut_building(unit) && !f.has_available_supply_for(0,unit))return Shortage::supply;
+    return Shortage::none;
+}
 void Engine::deselect_passengers() {
     if(!ready() || impl_->selected.empty())return;
     const auto& f=impl_->player->funcs();
@@ -1105,7 +1134,7 @@ unsigned Engine::select_workers(int camera_x,int camera_y,int width,int height) 
     return impl_->selected.size();
 }
 bool Engine::store_group(unsigned slot) {savegame::Writer::Guard record(impl_->journal,{frame(),savegame::store,int(slot)});
-    if(slot>=4 || !ready()) return false;
+    if(slot>=impl_->groups.size() || !ready()) return false;
     impl_->groups[slot].clear();
     const auto& f=impl_->player->funcs();
     for(auto id:impl_->selected) if(auto* u=f.get_unit(id))
@@ -1115,7 +1144,7 @@ bool Engine::store_group(unsigned slot) {savegame::Writer::Guard record(impl_->j
 bool Engine::recall_group(unsigned slot,int* x,int* y) {
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::recall,int(slot)});
-    if(slot>=4 || !ready()) return false;
+    if(slot>=impl_->groups.size() || !ready()) return false;
     impl_->selected.clear();
     const auto& f=impl_->player->funcs();
     int sx=0,sy=0;
@@ -1189,9 +1218,9 @@ PlacementView Engine::placement(Command kind,int x,int y) const {
     if(kind!=Command::depot && kind!=Command::barracks && kind!=Command::refinery)return {};
     return placement_unit(static_cast<unsigned>(kind==Command::depot?UnitTypes::Terran_Supply_Depot:kind==Command::refinery?UnitTypes::Terran_Refinery:UnitTypes::Terran_Barracks),x,y);
 }
-bool Engine::command(Command command, int x, int y) {
+bool Engine::command(Command command, int x, int y, bool queue) {
     ++view_revision_;
-    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::command,int(command),x,y});
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::command,int(command)|(queue?0x100:0),x,y});
     auto fail = [&](const char* why) { impl_->command_message = why; return false; };
     if (!ready()) return fail("Load game with L first");
     auto& player = *impl_->player;
@@ -1234,12 +1263,12 @@ bool Engine::command(Command command, int x, int y) {
         auto issue=[&]() {
             if(batch.empty()) return;
             commands.action_select(0,batch);
-            if(command==Command::context) accepted=commands.action_default_order(0,{x,y},target,nullptr,false) || accepted;
-            else if(command==Command::stop) accepted=commands.action_stop(0,false) || accepted;
+            if(command==Command::context) accepted=commands.action_default_order(0,{x,y},target,nullptr,queue) || accepted;
+            else if(command==Command::stop) accepted=commands.action_stop(0,queue) || accepted;
             else if(command==Command::primary) {
                 accepted=commands.action_siege(0,false) || accepted;
                 accepted=commands.action_unsiege(0,false) || accepted;
-            } else accepted=commands.action_order(0,commands.get_order_type(Orders::AttackMove),{x,y},nullptr,nullptr,false) || accepted;
+            } else accepted=commands.action_order(0,commands.get_order_type(Orders::AttackMove),{x,y},nullptr,nullptr,queue) || accepted;
             batch.clear();
         };
         for(auto id:impl_->selected) if(auto* member=funcs.get_unit(id)) {
@@ -1280,7 +1309,7 @@ bool Engine::command(Command command, int x, int y) {
         message = "Construction / last queued unit cancelled"; break;
     }
     if (!accepted) return fail("Command unavailable for this unit");
-    if(u->unit_type->first_yes_sound && !funcs.ut_building(u)) impl_->sound->play_sound(u->unit_type->first_yes_sound,{},u,false);
+    if(u->unit_type->first_yes_sound && !funcs.ut_building(u)) impl_->sound->play_sound(voice_line(u->unit_type->first_yes_sound,u->unit_type->last_yes_sound),{},u,false);
     impl_->command_message = message;
     return true;
 }
@@ -1412,6 +1441,7 @@ unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsig
 bool Engine::perform(unsigned code,int x,int y) {
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::perform,int(code),x,y});
+    const bool queue=(code&queued_option)!=0;code&=~queued_option;
     auto fail=[&](const char* m){impl_->command_message=m;return false;};
     if(!ready())return fail("Load a scenario first");
     if(impl_->ai.enabled(0) || impl_->battle.enabled())return fail("Observer: AI controls both armies");
@@ -1523,10 +1553,10 @@ bool Engine::perform(unsigned code,int x,int y) {
                 const auto order=static_cast<Orders>(id);
                 if(order==Orders::MoveUnload && (!f.u_flying(member) || f.loaded_units(member).empty()))continue;
                 // Desktop "Return Cargo" button: minerals or gas, as carried.
-                if(order==Orders::ReturnMinerals){ok=a.action_return_cargo(0,false)||ok;continue;}
+                if(order==Orders::ReturnMinerals){ok=a.action_return_cargo(0,queue)||ok;continue;}
                 const bool ground=order==Orders::CastDarkSwarm || order==Orders::CastPlague || order==Orders::CastEnsnare || order==Orders::CastPsionicStorm || order==Orders::CastStasisField || order==Orders::CastRecall || order==Orders::CastMaelstrom || order==Orders::CastDisruptionWeb || order==Orders::PlaceMine || order==Orders::CastEMPShockwave || order==Orders::CastScannerSweep || order==Orders::NukePaint || order==Orders::AttackMove || order==Orders::Move || order==Orders::Patrol || order==Orders::MoveUnload;
                 auto* target=ground?nullptr:hit_unit(f,x,y,false,impl_->fog);
-                ok=a.action_order(0,a.get_order_type(static_cast<Orders>(id)),{x,y},target,nullptr,false)||ok;
+                ok=a.action_order(0,a.get_order_type(static_cast<Orders>(id)),{x,y},target,nullptr,queue)||ok;
             }
         }
     }

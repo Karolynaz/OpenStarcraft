@@ -134,6 +134,10 @@ int main(int argc, char** argv) {
 			if (op == "click" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_up(SDL_BUTTON_LEFT, a, b, t); }
 			else if (op == "sclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_up(SDL_BUTTON_LEFT, a, b, t + 1000); }
 			else if (op == "sdrag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
+			else if (op == "srclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, true); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
+			else if (op == "ckey" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				SDL_Event e{}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDL_GetKeyFromName(arg); e.key.keysym.mod = KMOD_LCTRL; app.event(e, t);
+			}
 			else if (op == "rclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, false); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
 			else if (op == "move" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->mouse_move(a, b);
 			else if (op == "drag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
@@ -186,7 +190,27 @@ int main(int argc, char** argv) {
 				std::vector<port3ds::UnitView> units(port3ds::Engine::unit_capacity);
 				const auto n = app.engine->visible_units(units.data(), units.size());
 				unsigned long sum = 0; for (size_t i = 0; i < n; ++i) sum = sum * 31 + unsigned(units[i].x) * 7919u + unsigned(units[i].y);
-				std::printf("units frame=%u n=%zu sum=%lu\n", app.engine->frame(), n, sum);
+				port3ds::UnitView sel[64]; const auto k = app.engine->selected_units(sel, 64); long mx = 0; for (size_t i = 0; i < k; ++i) mx += sel[i].x;
+				std::printf("units frame=%u n=%zu sum=%lu sel_mean_x=%ld\n", app.engine->frame(), n, sum, k ? mx / long(k) : -1);
+			}
+			else if (op == "wavcheck" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				// Debug: report whether sound\<arg> decodes and its length.
+				auto c = audio.load_wav(arg);
+				std::printf("wav %s %s %.2fs\n", arg, c ? "ok" : "missing", c ? c->samples.size() / 22050.0 : 0.0);
+			}
+			else if (op == "sfxcheck" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+				const bool before = audio.effects[unsigned(a)] != nullptr;
+				audio.ensure(unsigned(a));
+				std::printf("sfx %d bank=%d now=%d name=%s\n", a, int(before), int(audio.effects[unsigned(a)] != nullptr), unsigned(a) < audio.sfx_names.size() ? audio.sfx_names[unsigned(a)].c_str() : "?");
+			}
+			else if (op == "filecheck" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				bwgame::a_vector<uint8_t> d; const bool ok = pc::try_load(assets.load, d, arg);
+				std::printf("file %s %s %zu\n", arg, ok ? "ok" : "missing", d.size());
+			}
+			else if (op == "dump" && std::sscanf(line.c_str(), "%*s %255s %255s", arg, arg + 256) == 2) {
+				// Debug: copy a file out of the MPQs.
+				bwgame::a_vector<uint8_t> d; pc::try_load(assets.load, d, arg);
+				if (FILE* f = std::fopen(arg + 256, "wb")) { std::fwrite(d.data(), 1, d.size(), f); std::fclose(f); }
 			}
 			else if (op == "quit") app.quit = true;
 		}

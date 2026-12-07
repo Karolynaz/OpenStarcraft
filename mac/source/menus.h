@@ -311,6 +311,7 @@ struct App {
 		const auto r = pending;
 		game.reset();
 		engine.reset(new port3ds::Engine);
+		engine->set_desktop_voices(true);
 		audio.stop_effects();
 		audio.clear_mission_speech();
 		bool ok = false;
@@ -361,6 +362,7 @@ struct App {
 		if (r.kind != LaunchRequest::load) engine->start_recording(session.c_str());
 		current = r;
 		game.reset(new GameScreen(assets, *engine));
+		game->play_named = [this](const std::string& n) { audio.play_named(n); };
 		game->attach();
 		if (r.kind == LaunchRequest::load) { game->cam_x = int(view.camera_x); game->cam_y = int(view.camera_y); game->clamp_camera(); }
 		race_music(game->race);
@@ -613,6 +615,7 @@ struct App {
 				vol = std::max(0.f, 1.f - d / 512.f);
 				if (vol <= 0.02f) continue;
 			}
+			if (std::getenv("OPENBW_SOUND_LOG")) std::printf("sound %u\n", ev.id);
 			audio.play(ev.id, pan, vol);
 		}
 	}

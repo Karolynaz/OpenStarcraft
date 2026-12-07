@@ -153,7 +153,7 @@ bool Engine::apply_journal_commands(savegame::Reader& reader){
   case savegame::workers:case savegame::workers_all:select_workers(r.a,r.b);break;
   case savegame::store:store_group(r.a);break;
   case savegame::recall:recall_group(r.a);break;
-  case savegame::command:command(Command(r.a),r.b,r.c);break;
+  case savegame::command:command(Command(r.a&0xff),r.b,r.c,(r.a&0x100)!=0);break;
   case savegame::perform:perform(unsigned(r.a),r.b,r.c);break;
   case savegame::move:move_selected(r.a,r.b);break;
   case savegame::cancel:cancel_selected_work(r.a);break;
