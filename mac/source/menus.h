@@ -24,7 +24,35 @@ struct LaunchRequest {
 	unsigned game_type = 0;
 };
 
-struct MenuItem { std::string label; bool enabled = true; std::string value; };
+struct MenuItem { std::string label; bool enabled = true; std::string value; int x0 = -1, y0 = 0, x1 = 0, y1 = 0, tx = 0, ty = 0; };
+
+// One control of an original glue dialog layout (rez\*.bin).
+struct GlueControl { int x0 = 0, y0 = 0, x1 = 0, y1 = 0, id = 0, type = 0, tx = 0, ty = 0; std::string text; };
+inline std::vector<GlueControl> load_glue(const Loader& load, const char* name) {
+	std::vector<GlueControl> out;
+	a_vector<uint8_t> d;
+	if (!try_load(load, d, name) || d.size() < 86) return out;
+	auto u32 = [&](size_t o) { return o + 4 <= d.size() ? uint32_t(d[o] | d[o + 1] << 8 | d[o + 2] << 16 | uint32_t(d[o + 3]) << 24) : 0u; };
+	auto s16 = [&](size_t o) { return o + 2 <= d.size() ? int(int16_t(d[o] | d[o + 1] << 8)) : 0; };
+	auto str = [&](size_t o) { std::string s; while (o && o < d.size() && d[o]) s += char(d[o++]); return s; };
+	size_t o = u32(0x42);
+	for (int guard = 0; o && o + 86 <= d.size() && guard < 200; ++guard) {
+		GlueControl c;
+		c.x0 = s16(o + 4); c.y0 = s16(o + 6); c.x1 = s16(o + 8); c.y1 = s16(o + 10);
+		c.text = str(u32(o + 0x14)); c.id = s16(o + 0x20); c.type = s16(o + 0x22);
+		c.tx = s16(o + 0x46); c.ty = s16(o + 0x48);
+		out.push_back(c);
+		o = u32(o);
+	}
+	return out;
+}
+// Button text without its hotkey prefix and colour codes.
+inline std::string glue_label(const GlueControl& c) {
+	std::string s = c.text, out;
+	if (c.type == 14 && !s.empty()) s.erase(0, 1);
+	for (char ch : s) if (ch == '\n' || static_cast<unsigned char>(ch) >= 0x20) out += ch;
+	return out;
+}
 
 struct App {
 	enum class Screen { title, main, episodes, missions, skirmish, load, options, loading, briefing, game, pause, save, objectives, end_mission, result };
@@ -187,8 +215,35 @@ struct App {
 		selected = 0; scroll = 0; hover = -1; message.clear();
 		while (selected < int(items.size()) && !items[selected].enabled) ++selected;
 	}
+	// ---- Original glue layouts ----------------------------------------------
+	bool brood_war = true;
+	std::map<std::string, std::vector<GlueControl>> glues;
+	const std::vector<GlueControl>& glue(const char* bin) {
+		auto it = glues.find(bin);
+		if (it == glues.end()) it = glues.emplace(bin, load_glue(assets.load, bin)).first;
+		return it->second;
+	}
+	const GlueControl* control(const char* bin, int id) {
+		for (const auto& c : glue(bin)) if (c.id == id) return &c;
+		return nullptr;
+	}
+	// Put item `i` where the original dialog has control `id`; an empty label
+	// takes the original button text.
+	void place(int i, const char* bin, int id) {
+		if (i < 0 || i >= int(items.size())) return;
+		if (const auto* c = control(bin, id)) {
+			auto& it = items[size_t(i)];
+			it.x0 = c->x0; it.y0 = c->y0; it.x1 = c->x1; it.y1 = c->y1; it.tx = c->tx; it.ty = c->ty;
+			if (it.label.empty()) it.label = glue_label(*c);
+		}
+	}
+	const char* race_bin() const { return brood_war ? "rez\\gluexpcmpgn.bin" : "rez\\glucmpgn.bin"; }
 	void show_main() {
-		open(Screen::main, "", {{"Campaign"}, {"Custom Game"}, {"Load Game"}, {"Options"}, {"Exit"}}, Screen::main);
+		// Main menu (rez\glumain.bin). The animated pictures are videos that are
+		// not part of these MPQs; the buttons keep their original places.
+		open(Screen::main, "", {{""}, {"", false}, {"", false}, {"Options"}, {""}}, Screen::main);
+		const char* bin = "rez\\glumain.bin";
+		place(0, bin, 3); place(1, bin, 4); place(2, bin, 5); place(3, bin, 8); place(4, bin, 2);
 	}
 	static const char* episode_name(unsigned e) {
 		static const char* names[] = {"Episode I: Rebel Yell", "Episode II: Overmind", "Episode III: The Fall",
@@ -203,11 +258,18 @@ struct App {
 		if (!m.brood) return race_order;
 		return m.race == 2 ? 3 : m.race == 1 ? 4 : 5;
 	}
+	// Race selection (rez\glucmpgn.bin / gluexpcmpgn.bin). Items 0-2 are the
+	// episodes in the original button order.
+	unsigned race_episode(int i) const {
+		static const unsigned original[3] = {0, 1, 2}, expansion[3] = {3, 4, 5};
+		return (brood_war ? expansion : original)[i];
+	}
 	void show_episodes() {
-		std::vector<MenuItem> list;
-		for (unsigned e = 0; e < 7; ++e) list.push_back({episode_name(e)});
-		list.push_back({"Back"});
-		open(Screen::episodes, "Select Campaign", list, Screen::main);
+		open(Screen::episodes, "", {{""}, {""}, {""}, {""}, {""}, {""}, {brood_war ? "StarCraft Episodes" : "Brood War Episodes"}}, Screen::main);
+		const char* bin = race_bin();
+		const int ids_original[3] = {7, 8, 6}, ids_expansion[3] = {6, 7, 8};
+		for (int i = 0; i < 3; ++i) place(i, bin, (brood_war ? ids_expansion : ids_original)[i]);
+		place(3, bin, 5); place(4, bin, 10); place(5, bin, 9); place(6, bin, 11);
 	}
 	void show_missions(unsigned e) {
 		episode = e;
@@ -215,8 +277,14 @@ struct App {
 		std::vector<MenuItem> list;
 		bool previous_done = true;
 		std::vector<std::string> chapters;
+		for (unsigned pass = 0; pass < 2; ++pass)
 		for (unsigned i = 0; i < port3ds::campaign::count; ++i) {
-			if (mission_episode(i) != e) continue;
+			// Boot Camp opens Episode I, as in the original.
+			const unsigned want = pass == 0 ? (e == 0 ? 6u : ~0u) : e;
+			if (pass == 1 && i == 0) previous_done = true; // Boot Camp is optional
+			if (mission_episode(i) != want) continue;
+			// Like the 3DS build, list Boot Camp only when its map was prepared.
+			if (want == 6) { FILE* f = std::fopen((root + "/campaign/" + port3ds::campaign::missions[i].key + ".chk").c_str(), "rb"); if (!f) continue; std::fclose(f); }
 			const auto chapter = port3ds::campaign::chapter_key(port3ds::campaign::missions[i].key);
 			if (std::find(chapters.begin(), chapters.end(), chapter) != chapters.end()) {
 				if (is_completed(i)) previous_done = true;
@@ -248,8 +316,13 @@ struct App {
 		list.push_back({"Start Game", !maps.empty()});
 		list.push_back({"Back"});
 		const int keep = selected;
-		open(Screen::skirmish, "Custom Game", list, Screen::main);
+		open(Screen::skirmish, "Custom Game", list, Screen::episodes);
 		selected = keep;
+		// Create Game screen (rez\glucustm.bin): slot races on the right
+		// column, game type and difficulty in the two combo boxes.
+		const char* bin = "rez\\glucustm.bin";
+		place(1, bin, 28); place(2, bin, 29); place(3, bin, 30); place(4, bin, 18); place(5, bin, 17); place(6, bin, 12); place(7, bin, 13);
+		items[6].label = "Ok"; items[7].label = "Cancel";
 	}
 	std::string slot_path(unsigned slot) const { return user_dir + "saves/slot" + std::to_string(slot + 1) + ".ob3"; }
 	std::string describe_save(unsigned slot) const {
@@ -357,6 +430,7 @@ struct App {
 			engine.reset();
 			show_main();
 			message = error_text;
+			std::fprintf(stderr, "launch failed: %s\n", error_text.c_str());
 			return;
 		}
 		if (r.kind != LaunchRequest::load) engine->start_recording(session.c_str());
@@ -400,13 +474,15 @@ struct App {
 		switch (screen) {
 		case Screen::main:
 			if (index == 0) show_episodes();
-			else if (index == 1) { selected = 0; show_skirmish(); selected = 6; }
-			else if (index == 2) show_slots(false);
 			else if (index == 3) show_options(Screen::main);
-			else quit = true;
+			else if (index == 4) quit = true;
 			break;
 		case Screen::episodes:
-			if (index == 7) show_main(); else show_missions(unsigned(index));
+			if (index < 3) show_missions(race_episode(index));
+			else if (index == 3) show_slots(false);
+			else if (index == 4) { selected = 0; show_skirmish(); selected = 6; }
+			else if (index == 5) show_main();
+			else { brood_war = !brood_war; show_episodes(); }
 			break;
 		case Screen::missions:
 			if (index >= int(episode_missions.size())) { show_episodes(); break; }
@@ -421,12 +497,12 @@ struct App {
 			else if (index == 4) s.difficulty = s.difficulty == port3ds::AiDifficulty::easy ? port3ds::AiDifficulty::medium : port3ds::AiDifficulty::easy;
 			else if (index == 5) s.game_type = (s.game_type + 1) % 3;
 			else if (index == 6) { s.map = maps[size_t(skirmish_map) % maps.size()]; launch(s); return; }
-			else { show_main(); return; }
+			else { show_episodes(); return; }
 			show_skirmish();
 			break;
 		}
 		case Screen::load:
-			if (index >= 8) { if (game) show_pause(); else show_main(); break; }
+			if (index >= 8) { if (game) show_pause(); else show_episodes(); break; }
 			{ LaunchRequest r; r.kind = LaunchRequest::load; r.map = slot_path(unsigned(index)); launch(r); }
 			break;
 		case Screen::save:
@@ -475,8 +551,8 @@ struct App {
 		case Screen::main: break;
 		case Screen::episodes: show_main(); break;
 		case Screen::missions: show_episodes(); break;
-		case Screen::skirmish: show_main(); break;
-		case Screen::load: if (game) show_pause(); else show_main(); break;
+		case Screen::skirmish: show_episodes(); break;
+		case Screen::load: if (game) show_pause(); else show_episodes(); break;
 		case Screen::save: show_pause(); break;
 		case Screen::options: save_settings(); if (back_to == Screen::pause) show_pause(); else show_main(); break;
 		case Screen::pause: screen = Screen::game; break;
@@ -490,7 +566,11 @@ struct App {
 	int menu_top() const { return screen == Screen::main ? 210 : 120; }
 	int visible_rows() const { return screen == Screen::main ? 8 : 12; }
 	int hit_item(int x, int y) const {
-		(void)x;
+		for (int i = 0; i < int(items.size()); ++i) {
+			const auto& it = items[size_t(i)];
+			if (it.x0 >= 0 && x >= it.x0 && x <= it.x1 && y >= it.y0 && y <= it.y1) return i;
+		}
+		for (const auto& it : items) if (it.x0 >= 0) return -1;
 		if (screen == Screen::briefing || screen == Screen::result || screen == Screen::objectives) {
 			for (int i = 0; i < int(items.size()); ++i) { const int bx = 200 + i * 130; if (x >= bx && x < bx + 110 && y >= 420 && y < 446) return i; }
 			return -1;
@@ -501,6 +581,11 @@ struct App {
 		}
 		return -1;
 	}
+	// Map list of the Create Game screen.
+	static constexpr int map_list_x0 = 60, map_list_y0 = 130, map_list_x1 = 347, map_list_y1 = 247, map_row_h = 13;
+	int map_list_top = 0;
+	int map_rows() const { return (map_list_y1 - map_list_y0) / map_row_h; }
+	bool in_map_list(int x, int y) const { return x >= map_list_x0 && x <= map_list_x1 && y >= map_list_y0 && y < map_list_y0 + map_rows() * map_row_h; }
 	bool in_menu() const { return screen != Screen::game && screen != Screen::loading; }
 	void event(const SDL_Event& e, uint64_t now) {
 		if (e.type == SDL_MOUSEMOTION) { mouse_x = e.motion.x; mouse_y = e.motion.y; }
@@ -542,10 +627,16 @@ struct App {
 		switch (e.type) {
 		case SDL_MOUSEMOTION: hover = hit_item(e.motion.x, e.motion.y); break;
 		case SDL_MOUSEBUTTONDOWN:
+			if (screen == Screen::skirmish && e.button.button == SDL_BUTTON_LEFT && in_map_list(e.button.x, e.button.y)) {
+				const int row = map_list_top + (e.button.y - map_list_y0) / map_row_h;
+				if (row < int(maps.size())) { skirmish_map = row; show_skirmish(); }
+				break;
+			}
 			if (e.button.button == SDL_BUTTON_LEFT) activate(hit_item(e.button.x, e.button.y));
 			else if (e.button.button == SDL_BUTTON_RIGHT) back();
 			break;
 		case SDL_MOUSEWHEEL:
+			if (screen == Screen::skirmish) { map_list_top = std::max(0, std::min(map_list_top - e.wheel.y, std::max(0, int(maps.size()) - map_rows()))); break; }
 			scroll = std::max(0, std::min(scroll - e.wheel.y, std::max(0, int(items.size()) - visible_rows())));
 			break;
 		case SDL_KEYDOWN:
@@ -664,8 +755,7 @@ struct App {
 		for (int y = y0; y < y1; ++y) { if (y >= 0 && y < screen_h) { if (x0 >= 0 && x0 < screen_w) out[y * screen_w + x0] = c; if (x1 - 1 >= 0 && x1 - 1 < screen_w) out[y * screen_w + x1 - 1] = c; } }
 	}
 	void text(uint32_t* out, const Font& f, const std::string& s, int x, int y, uint32_t color) {
-		f.draw(s, x + 1, y + 1, [&](int px, int py, uint8_t a) { if (px >= 0 && py >= 0 && px < screen_w && py < screen_h) blend(out[py * screen_w + px], 0xff000000u, a); });
-		f.draw(s, x, y, [&](int px, int py, uint8_t a) { if (px >= 0 && py >= 0 && px < screen_w && py < screen_h) blend(out[py * screen_w + px], color, a); });
+		draw_text(out, screen_w, screen_h, f, s, x, y, color);
 	}
 	void text_center(uint32_t* out, const Font& f, const std::string& s, int cx, int y, uint32_t color) { text(out, f, s, cx - f.width(s) / 2, y, color); }
 	void wrapped(uint32_t* out, const std::string& s, int x, int y, int width, uint32_t color) {
@@ -708,6 +798,92 @@ struct App {
 		}
 		if (scroll > 0) text_center(out, assets.font10, "^", 320, menu_top() - 18, gold);
 		if (scroll + visible_rows() < int(items.size())) text_center(out, assets.font10, "v", 320, item_y(scroll + visible_rows()), gold);
+	}
+	// An original glue panel (PCX with its own palette; index 0 is clear).
+	void draw_panel(uint32_t* out, const std::string& name, int x, int y, const Pcx* screen_palette) {
+		const auto& p = background(name.c_str());
+		if (!p.valid()) return;
+		const auto& pal = screen_palette && screen_palette->valid() ? screen_palette->palette : p.palette;
+		for (int yy = 0; yy < p.height; ++yy) for (int xx = 0; xx < p.width; ++xx) {
+			const uint8_t i = p.at(xx, yy);
+			const int dx = x + xx, dy = y + yy;
+			if (!i || dx < 0 || dy < 0 || dx >= screen_w || dy >= screen_h) continue;
+			const auto c = pal[i];
+			out[dy * screen_w + dx] = 0xff000000u | uint32_t(c.r) << 16 | uint32_t(c.g) << 8 | c.b;
+		}
+	}
+	// Panels use the screen's palette, as glue screens share one. A panel
+	// missing from the MPQs becomes a dark framed area of the same size.
+	void draw_glue_panels(uint32_t* out, const char* bin, const char* screen_bg, std::initializer_list<int> skip = {}) {
+		const auto& bg = background(screen_bg);
+		for (const auto& c : glue(bin)) {
+			if (c.type != 5 || std::find(skip.begin(), skip.end(), c.id) != skip.end()) continue;
+			if (background(c.text.c_str()).valid()) draw_panel(out, c.text, c.x0, c.y0, &bg);
+			else {
+				shade_rect(out, c.x0 + 20, c.y0 + 40, c.x1 - 12, c.y1 - 8, 0.35f);
+				frame_rect(out, c.x0 + 20, c.y0 + 40, c.x1 - 12, c.y1 - 8, 0xff3c6c3cu);
+			}
+		}
+	}
+	// Buttons placed on original layouts: light-up text, highlighted under the
+	// mouse; combo boxes show their value.
+	void draw_glue_items(uint32_t* out) {
+		const uint32_t normal = 0xffd8c060u, light = 0xffffffffu, off = 0xff707070u, value = 0xffd0f0d0u;
+		for (int i = 0; i < int(items.size()); ++i) {
+			const auto& it = items[size_t(i)];
+			if (it.x0 < 0) continue;
+			const bool active = (i == hover || i == selected) && it.enabled;
+			const uint32_t c = !it.enabled ? off : active ? light : normal;
+			if (!it.value.empty()) {
+				shade_rect(out, it.x0, it.y0, it.x1 + 1, it.y1 + 1, 0.45f);
+				frame_rect(out, it.x0, it.y0, it.x1 + 1, it.y1 + 1, active ? 0xff60a060u : 0xff305830u);
+				text(out, assets.font10, it.value, it.x0 + 5, it.y0 + (it.y1 - it.y0 - 12) / 2, active ? light : value);
+				continue;
+			}
+			std::vector<std::string> lines;
+			{ std::string l; for (char ch : it.label) { if (ch == '\n') { lines.push_back(l); l.clear(); } else l += ch; } lines.push_back(l); }
+			const bool big = it.y1 - it.y0 > 30;
+			const Font& f1 = big ? assets.font16 : assets.font10;
+			const int h = f1.height() + int(lines.size() - 1) * assets.font10.height();
+			for (size_t k = 0; k < lines.size(); ++k) {
+				const Font& f = k ? assets.font10 : f1;
+				const int ly = (it.tx || it.ty) ? it.y0 + it.ty : big ? (it.y0 + it.y1 - h) / 2 : it.y0 + (it.y1 - it.y0 - f.height()) / 2;
+				const int y = ly + (k ? f1.height() + int(k - 1) * assets.font10.height() : 0);
+				if (it.tx || it.ty) text(out, f, lines[k], it.x0 + it.tx, y, k ? (it.enabled ? value : off) : c);
+				else if (big) text_center(out, f, lines[k], (it.x0 + it.x1) / 2, y, k ? (it.enabled ? value : off) : c);
+				else text(out, f, lines[k], it.x0 + 4, y, c);
+			}
+		}
+	}
+	void draw_create_game(uint32_t* out) {
+		const char* bin = "rez\\glucustm.bin";
+		draw_background(out, "glue\\palnl\\backgnd.pcx", 1.f);
+		draw_glue_panels(out, bin, "glue\\palnl\\backgnd.pcx");
+		const uint32_t gold = 0xffd8c060u, white = 0xffffffffu, green = 0xffd0f0d0u, grey = 0xff707070u;
+		text(out, assets.font16, "Create Game", 40, 66, gold);
+		const std::string selected_map = maps.empty() ? "" : maps[size_t(skirmish_map) % maps.size()];
+		auto base = [](const std::string& p) { const auto k = p.find_last_of('/'); return k == std::string::npos ? p : p.substr(k + 1); };
+		auto folder = [](const std::string& p) { const auto k = p.find_last_of('/'); return k == std::string::npos ? std::string("Maps") : "Maps/" + p.substr(0, k); };
+		text(out, assets.font10, folder(selected_map), 60, 104, green);
+		if (skirmish_map < map_list_top) map_list_top = skirmish_map;
+		if (skirmish_map >= map_list_top + map_rows()) map_list_top = skirmish_map - map_rows() + 1;
+		for (int r = 0; r < map_rows() && map_list_top + r < int(maps.size()); ++r) {
+			const int i = map_list_top + r, y = map_list_y0 + r * map_row_h;
+			if (i == skirmish_map) shade_rect(out, map_list_x0, y, map_list_x1, y + map_row_h, 0.4f);
+			text(out, assets.font10, base(maps[size_t(i)]), map_list_x0 + 4, y, i == skirmish_map ? white : gold);
+		}
+		// Map information panel.
+		std::string title = base(selected_map);
+		if (title.size() > 4 && (title.substr(title.size() - 4) == ".scm" || title.substr(title.size() - 4) == ".scx")) title.resize(title.size() - 4);
+		text_center(out, assets.font16, title, 505, 74, white);
+		wrapped(out, std::string("Map file: ") + selected_map, 414, 112, 180, green);
+		text(out, assets.font10, "Game Type", 58, 264, gold);
+		text(out, assets.font10, "Difficulty", 58, 286, gold);
+		// Player slots: occupants on the left; races are the placed items.
+		const auto& s = skirmish_setup;
+		const char* occupant[8] = {"You", "Computer", s.opponents[1] >= 0 ? "Computer" : "Closed", "Closed", "Closed", "Closed", "Closed", "Closed"};
+		for (int r = 0; r < 8; ++r) if (const auto* c = control(bin, 20 + r)) text(out, assets.font10, occupant[r], c->x0 + 4, c->y0 + 1, r == 0 ? white : r < 2 || s.opponents[1] >= 0 && r == 2 ? green : grey);
+		draw_glue_items(out);
 	}
 	void draw_buttons(uint32_t* out) {
 		for (int i = 0; i < int(items.size()); ++i) {
@@ -777,6 +953,22 @@ struct App {
 			draw_buttons(out);
 			break;
 		}
+		case Screen::skirmish:
+			draw_create_game(out);
+			break;
+		case Screen::episodes:
+			draw_background(out, "glue\\palmm\\backgnd.pcx", 1.f);
+			draw_glue_panels(out, race_bin(), "glue\\palmm\\backgnd.pcx");
+			text(out, assets.font10, brood_war ? "Brood War" : "StarCraft", 12, 8, 0xffd8c060u);
+			draw_glue_items(out);
+			break;
+		case Screen::main:
+			draw_background(out, "glue\\palmm\\backgnd.pcx", 1.f);
+			draw_glue_panels(out, "rez\\glumain.bin", "glue\\palmm\\backgnd.pcx", {6, 7});
+			text_center(out, assets.font10, "OpenBW for macOS", 320, 466, 0xff909090u);
+			draw_glue_items(out);
+			if (!message.empty()) wrapped(out, message, 220, 440, 400, 0xffff7070u);
+			break;
 		case Screen::result:
 			draw_background(out, "glue\\palmm\\backgnd.pcx", 0.3f);
 			text_center(out, assets.font16, title, 320, 150, victory ? 0xff60ff60u : 0xffff5050u);

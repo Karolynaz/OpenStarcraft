@@ -113,16 +113,23 @@ struct Font {
 		if (it != cache.end()) return it->second;
 		if (cache.size() > 4000) cache.clear();
 		Raster r;
-		CFStringRef str = CFStringCreateWithBytes(nullptr, (const UInt8*)text.data(), CFIndex(text.size()), kCFStringEncodingWindowsLatin1, false);
+		// Glyph by glyph on whole-pixel advances, as a bitmap font would be.
 		CTFontRef font = CTFontCreateWithName(bold ? CFSTR("Helvetica-Bold") : CFSTR("Helvetica"), size, nullptr);
-		const void* keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName};
-		const void* values[] = {font, kCFBooleanTrue};
-		CFDictionaryRef attrs = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-		CFAttributedStringRef astr = CFAttributedStringCreate(nullptr, str ? str : CFSTR(""), attrs);
-		CTLineRef line = CTLineCreateWithAttributedString(astr);
-		CGFloat ascent = 0, descent = 0, leading = 0;
-		const double width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-		r.w = std::max(1, int(std::ceil(width)) + 1);
+		std::vector<UniChar> chars;
+		for (unsigned char c : text) {
+			UniChar u = c;
+			if (c >= 0x80 && c < 0xa0) { CFStringRef one = CFStringCreateWithBytes(nullptr, &c, 1, kCFStringEncodingWindowsLatin1, false); if (one) { u = CFStringGetCharacterAtIndex(one, 0); CFRelease(one); } }
+			chars.push_back(u);
+		}
+		std::vector<CGGlyph> glyphs(chars.size());
+		CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size()));
+		std::vector<CGSize> adv(glyphs.size());
+		CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs.data(), adv.data(), CFIndex(glyphs.size()));
+		std::vector<CGPoint> pos(glyphs.size());
+		int pen = 0;
+		for (size_t i = 0; i < glyphs.size(); ++i) { pos[i] = CGPointMake(pen, 0); pen += std::max(1, int(std::lround(adv[i].width))); }
+		const double ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font);
+		r.w = std::max(1, pen + 1);
 		r.h = std::max(1, int(std::ceil(ascent + descent)) + 1);
 		r.ascent = int(std::ceil(ascent));
 		r.alpha.assign(size_t(r.w) * r.h, 0);
@@ -131,12 +138,14 @@ struct Font {
 		if (ctx) {
 			CGContextSetGrayFillColor(ctx, 1, 1);
 			CGContextSetShouldSmoothFonts(ctx, false);
-			CGContextSetTextPosition(ctx, 0, std::ceil(descent));
-			CTLineDraw(line, ctx);
+			// Hard pixel edges, like the original bitmap fonts.
+			CGContextSetShouldAntialias(ctx, false);
+			CGContextTranslateCTM(ctx, 0, std::ceil(descent));
+			CTFontDrawGlyphs(font, glyphs.data(), pos.data(), glyphs.size(), ctx);
 			CGContextRelease(ctx);
 		}
 		CGColorSpaceRelease(gray);
-		CFRelease(line); CFRelease(astr); CFRelease(attrs); CFRelease(font); if (str) CFRelease(str);
+		CFRelease(font);
 		return cache.emplace(text, std::move(r)).first->second;
 	}
 	int width(const std::string& s) const { return s.empty() ? 0 : raster(s).w - 1; }
@@ -159,6 +168,31 @@ inline void blend(uint32_t& p, uint32_t color, uint8_t a) {
 	const uint32_t g = ((p >> 8 & 255) * inv + (color >> 8 & 255) * a) / 255;
 	const uint32_t b = ((p & 255) * inv + (color & 255) * a) / 255;
 	p = 0xff000000u | r << 16 | g << 8 | b;
+}
+
+// Original-style text: a dark drop shadow and the colour shaded from bright
+// at the top of the letters to darker at the baseline, as in the shaded
+// palette ramps of the game's tFont tables.
+inline void draw_text(uint32_t* out, int w, int h, const Font& f, const std::string& s, int x, int y, uint32_t color) {
+	if (s.empty()) return;
+	const auto& r = f.raster(s);
+	const int top = y + int(f.size) - r.ascent;
+	auto shade = [&](int row) {
+		const float t = std::min(1.f, std::max(0.f, float(row) / float(std::max(1, r.ascent))));
+		const float k = 1.08f - 0.38f * t;
+		auto ch = [&](int sh) { return uint32_t(std::min(255.f, float(color >> sh & 255) * k)) << sh; };
+		return 0xff000000u | ch(16) | ch(8) | ch(0);
+	};
+	for (int pass = 0; pass < 2; ++pass)
+		for (int yy = 0; yy < r.h; ++yy) {
+			const uint32_t c = pass ? shade(yy) : 0xff000000u;
+			for (int xx = 0; xx < r.w; ++xx) {
+				const uint8_t a = r.alpha[size_t(yy) * r.w + xx];
+				if (!a) continue;
+				const int px = x + xx + (pass ? 0 : 1), py = top + yy + (pass ? 0 : 1);
+				if (px >= 0 && py >= 0 && px < w && py < h) blend(out[py * w + px], c, pass ? a : uint8_t(a * 3 / 4));
+			}
+		}
 }
 
 }

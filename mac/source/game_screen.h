@@ -487,12 +487,7 @@ struct GameScreen {
 	// ---- Drawing ------------------------------------------------------------
 	uint32_t* rgba = nullptr;
 	void text8(const Font& f, const std::string& s, int x, int y, TextColor color) {
-		f.draw(s, x + 1, y + 1, [&](int px, int py, uint8_t a) {
-			if (px >= 0 && py >= 0 && px < screen_w && py < screen_h) blend(rgba[py * screen_w + px], 0xff000000u, a);
-		});
-		f.draw(s, x, y, [&](int px, int py, uint8_t a) {
-			if (px >= 0 && py >= 0 && px < screen_w && py < screen_h) blend(rgba[py * screen_w + px], color, a);
-		});
+		draw_text(rgba, screen_w, screen_h, f, s, x, y, color);
 	}
 	void text8_center(const Font& f, const std::string& s, int cx, int y, TextColor color) { text8(f, s, cx - f.width(s) / 2, y, color); }
 

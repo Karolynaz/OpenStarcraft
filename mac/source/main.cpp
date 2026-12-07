@@ -212,6 +212,20 @@ int main(int argc, char** argv) {
 				bwgame::a_vector<uint8_t> d; pc::try_load(assets.load, d, arg);
 				if (FILE* f = std::fopen(arg + 256, "wb")) { std::fwrite(d.data(), 1, d.size(), f); std::fclose(f); }
 			}
+			else if (op == "grpsheet" && std::sscanf(line.c_str(), "%*s %d %160s %160s %160s", &a, arg, arg + 170, arg + 340) == 4) {
+				// Debug: GRP frames a..a+47 in an 8x6 grid with a PCX palette.
+				bwgame::grp_t grp; const auto pal = pc::load_pcx(assets.load, arg + 170);
+				std::fill(frame.begin(), frame.end(), 0xff202020u);
+				if (pc::load_grp(assets.load, arg, grp)) {
+					std::vector<uint8_t> buf(pc::screen_w * pc::screen_h, 0);
+					for (int i = 0; i < 48 && size_t(a + i) < grp.frames.size(); ++i)
+						pc::blit_grp(grp, size_t(a + i), (i % 8) * 80, (i / 8) * 80, buf.data(), pc::screen_w, pc::screen_w, pc::screen_h, [](uint8_t c) { return c; });
+					for (size_t i = 0; i < buf.size(); ++i) if (buf[i]) { const auto c = pal.palette[buf[i]]; frame[i] = 0xff000000u | c.r << 16 | c.g << 8 | c.b; }
+					std::printf("grp %s frames=%zu %zux%zu\n", arg, grp.frames.size(), grp.width, grp.height);
+				}
+				SDL_Surface* sf = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
+				SDL_SaveBMP(sf, arg + 340); SDL_FreeSurface(sf);
+			}
 			else if (op == "quit") app.quit = true;
 		}
 		if (screenshot && script.empty() && ++rendered >= shot_frames) {

@@ -70,8 +70,13 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
 
 ## Known differences from the original
 
-- Text uses the macOS Helvetica font: the FNT fonts in these MPQs use an
-  encoded format the client does not decode yet.
-- Command hotkeys come from `stat_txt.tbl` where a button text matches; the rest use the first free letter of the name.
-- Menus reuse the original backgrounds but are simple lists, without the
-  animated glue screens; there is no multiplayer.
+- Text uses a pixel-edged Helvetica with the original shading and drop
+  shadow: the FNT fonts in these MPQs use an encoded format the client does
+  not decode.
+- The main menu, the race selection and the Create Game screen follow the
+  original layouts (`rez\\*.bin`) and panels. Their animated pictures are
+  videos that are not in these MPQs, and the Create Game panels missing from
+  them are drawn as plain frames. Other menus are simple lists.
+- Command hotkeys come from `stat_txt.tbl` where a button text matches; the
+  rest use the first free letter of the name.
+- There is no multiplayer.
