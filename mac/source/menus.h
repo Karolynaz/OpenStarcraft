@@ -2,6 +2,8 @@
 // custom games, save/load, in-game menu, mission briefing and results.
 #pragma once
 #include "game_screen.h"
+#include "draw2d.h"
+#include "title_figures.h"
 #include "mac_audio.h"
 #include <SDL.h>
 #include <algorithm>
@@ -55,7 +57,7 @@ inline std::string glue_label(const GlueControl& c) {
 }
 
 struct App {
-	enum class Screen { title, main, episodes, missions, skirmish, load, replays, options, loading, briefing, game, pause, save, objectives, end_mission, result };
+	enum class Screen { title, main, missions, skirmish, load, replays, options, loading, briefing, game, pause, save, objectives, end_mission, result };
 	Assets& assets;
 	std::string root, user_dir;
 	Audio& audio;
@@ -79,6 +81,8 @@ struct App {
 	int music_level = 6, sound_level = 8;
 	int scale_mode = 1; // 0 smooth, 1 sharp pixels, 2 sharp at whole multiples
 	bool muted = false;
+	int language = 0; // 0 English, 1 Lithuanian (only the title menu is translated so far)
+	const char* tr(const char* en, const char* lt) const { return language == 1 ? lt : en; }
 	uint32_t elapsed_ms = 0;
 	double tick_debt = 0;
 	uint32_t result_delay = 0;
@@ -161,12 +165,13 @@ struct App {
 			else if (k == "music") music_level = std::max(0, std::min(10, v));
 			else if (k == "sound") sound_level = std::max(0, std::min(10, v));
 			else if (k == "scale") scale_mode = std::max(0, std::min(2, v));
+			else if (k == "lang") language = std::max(0, std::min(1, v));
 		}
 		apply_volume();
 	}
 	void save_settings() {
 		std::ofstream f(user_dir + "settings.txt");
-		f << "speed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\n";
+		f << "speed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\n";
 	}
 	void apply_volume() { audio.music_volume = muted ? 0.f : music_level / 10.f * 0.7f; audio.effects_volume = muted ? 0.f : sound_level / 10.f; }
 	void load_progress() {
@@ -219,7 +224,6 @@ struct App {
 		while (selected < int(items.size()) && !items[selected].enabled) ++selected;
 	}
 	// ---- Original glue layouts ----------------------------------------------
-	bool brood_war = true;
 	std::map<std::string, std::vector<GlueControl>> glues;
 	const std::vector<GlueControl>& glue(const char* bin) {
 		auto it = glues.find(bin);
@@ -240,13 +244,118 @@ struct App {
 			if (it.label.empty()) it.label = glue_label(*c);
 		}
 	}
-	const char* race_bin() const { return brood_war ? "rez\\gluexpcmpgn.bin" : "rez\\glucmpgn.bin"; }
+	// ---- Title menu ---------------------------------------------------------
+	// One screen for everything: Singleplayer/Multiplayer tabs on top, the six
+	// campaign episodes as figurines in a row (three at a time; the chevrons
+	// slide to the other three), Load / Play Custom / Options below. It is all
+	// drawn by code (draw2d.h) and laid out from the canvas size.
+	enum TitleItem { t_load = 6, t_custom = 7, t_options = 8, t_single = 9, t_multi = 10, t_next = 11, t_prev = 12, t_count = 13 };
+	int page = 0;          // 0: episodes I-III, 1: IV-VI
+	float page_pos = 0;    // follows `page` for the slide
+	TitleFigures figures;
+	Font title_tab{15, "AvenirNext-DemiBold", true, 1.2f}, title_button{13, "AvenirNext-DemiBold", true, 1.6f};
+	Font title_race{22, "AvenirNext-Medium", true, 0.6f}, title_episode{15, "AvenirNext-Regular", true, 0.6f}, title_note{12, "AvenirNext-Medium", true};
+	static const char* roman(unsigned e) { static const char* r[] = {"I", "II", "III", "IV", "V", "VI"}; return r[e % 6]; }
+	static unsigned episode_race(unsigned e) { static const unsigned r[] = {1, 0, 2, 2, 1, 0}; return r[e % 6]; }
+	std::string race_label(unsigned race) const { return race == 0 ? tr("Zerg", "Zergai") : race == 2 ? tr("Protoss", "Protosai") : tr("Terran", "Teranai"); }
 	void show_main() {
-		// Main menu (rez\glumain.bin). The animated pictures are videos that are
-		// not part of these MPQs; the buttons keep their original places.
-		open(Screen::main, "", {{""}, {"", false}, {"", false}, {"Options"}, {""}}, Screen::main);
-		const char* bin = "rez\\glumain.bin";
-		place(0, bin, 3); place(1, bin, 4); place(2, bin, 5); place(3, bin, 8); place(4, bin, 2);
+		const int keep = screen == Screen::main ? selected : -1;
+		std::vector<MenuItem> list(t_count);
+		for (unsigned e = 0; e < 6; ++e) list[e].label = race_label(episode_race(e));
+		list[t_load].label = tr("LOAD", "ĮKELTI");
+		list[t_custom].label = tr("PLAY CUSTOM", "PASIRINKTINIS ŽAIDIMAS");
+		list[t_options].label = tr("OPTIONS", "NUSTATYMAI");
+		list[t_single].label = tr("SINGLEPLAYER", "VIENAS ŽAIDĖJAS");
+		list[t_multi] = {tr("MULTIPLAYER", "KELI ŽAIDĖJAI"), false};
+		list[t_next].label = ">"; list[t_prev].label = "<";
+		const std::string note = message;
+		open(Screen::main, "", list, Screen::main);
+		message = note;
+		selected = keep >= 0 ? keep : episode < 6 && int(episode / 3) == page ? int(episode) : page * 3 + 1;
+		layout_main();
+	}
+	float eased_page() const { const float t = std::max(0.f, std::min(1.f, page_pos)); return t * t * (3 - 2 * t); }
+	float figure_x(unsigned e) const {
+		const float spacing = std::min(200.f, screen_w * 0.31f);
+		return screen_w / 2.f + float(int(e % 3) - 1) * spacing + (float(e / 3) - eased_page()) * float(screen_w);
+	}
+	int pedestal_y() const { return screen_h - 158; }
+	int buttons_y() const { return screen_h - 56; }
+	static constexpr int button_h = 28, tab_line_y = 52;
+	int button_width(int i) const { return std::max(150, title_button.width(items[size_t(i)].label) + 46); }
+	// Hit rectangles for the mouse, from the current layout.
+	void layout_main() {
+		if (screen != Screen::main || items.size() < t_count) return;
+		for (unsigned e = 0; e < 6; ++e) {
+			const int x = int(figure_x(e)), py = pedestal_y();
+			auto& it = items[e];
+			it.x0 = x - 80; it.x1 = x + 80; it.y0 = py - 170; it.y1 = py + 72;
+			if (it.x1 < 0 || it.x0 >= screen_w || e / 3 != unsigned(page)) it.x0 = it.x1 = -1000;
+		}
+		int total = 2 * 22;
+		for (int i = t_load; i <= t_options; ++i) total += button_width(i);
+		int x = screen_w / 2 - total / 2;
+		for (int i = t_load; i <= t_options; ++i) {
+			auto& it = items[size_t(i)];
+			it.x0 = x; it.x1 = x + button_width(i); it.y0 = buttons_y(); it.y1 = buttons_y() + button_h;
+			x = it.x1 + 22;
+		}
+		const int w0 = title_tab.width(items[t_single].label) + 40, w1 = title_tab.width(items[t_multi].label) + 40;
+		const int tx = screen_w / 2 - (w0 + w1 + 8) / 2;
+		items[t_single].x0 = tx; items[t_single].x1 = tx + w0; items[t_multi].x0 = tx + w0 + 8; items[t_multi].x1 = tx + w0 + 8 + w1;
+		for (int i : {int(t_single), int(t_multi)}) { items[size_t(i)].y0 = tab_line_y - 34; items[size_t(i)].y1 = tab_line_y + 3; }
+		const int cy = chevron_y();
+		auto& n = items[t_next]; auto& pv = items[t_prev];
+		n.y0 = pv.y0 = cy - 34; n.y1 = pv.y1 = cy + 34;
+		n.x0 = screen_w - 46; n.x1 = screen_w - 4; pv.x0 = 4; pv.x1 = 46;
+		if (page == 0) pv.x0 = pv.x1 = -1000; else n.x0 = n.x1 = -1000;
+		n.enabled = page == 0; pv.enabled = page == 1;
+	}
+	int chevron_y() const { return pedestal_y() - 82; }
+	void title_key(SDL_Keycode k) {
+		int s = selected;
+		if (k == SDLK_RIGHT || k == SDLK_LEFT) {
+			const int d = k == SDLK_RIGHT ? 1 : -1;
+			if (s < 6) s = std::max(0, std::min(5, s + d));
+			else if (s >= t_load && s <= t_options) s = std::max(int(t_load), std::min(int(t_options), s + d));
+			else s = t_single;
+		} else if (k == SDLK_DOWN) {
+			if (s >= t_single) s = page * 3 + 1;
+			else if (s < 6) s = t_load + s % 3;
+		} else if (k == SDLK_UP) {
+			if (s >= t_load && s <= t_options) s = page * 3 + (s - t_load);
+			else if (s < 6) s = t_single;
+		} else if (k == SDLK_TAB) {
+			s = s < 6 ? int(t_load) : s < t_options ? s + 1 : page * 3;
+		} else if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) { activate(s); return; }
+		else if (k == SDLK_PAGEDOWN) { activate(t_next); return; }
+		else if (k == SDLK_PAGEUP) { activate(t_prev); return; }
+		else return;
+		selected = s;
+		if (s < 6 && s / 3 != page) page = s / 3;
+		hover = -1;
+		layout_main();
+	}
+	void activate_title(int index) {
+		if (index < 6) { show_missions(unsigned(index)); return; }
+		switch (index) {
+		case t_load: show_slots(false); break;
+		case t_custom: selected = 0; show_skirmish(); selected = 6; break;
+		case t_options: show_options(Screen::main); break;
+		case t_next: case t_prev:
+			page = index == t_next ? 1 : 0;
+			if (selected < 6) selected = page * 3 + selected % 3;
+			else if (selected == t_next || selected == t_prev) selected = page * 3 + (page ? 0 : 2);
+			layout_main();
+			break;
+		default: break;
+		}
+	}
+	void update_title(float dt) {
+		const float target = float(page);
+		const float step = dt / 0.38f;
+		page_pos = page_pos < target ? std::min(target, page_pos + step) : std::max(target, page_pos - step);
+		layout_main();
 	}
 	static const char* episode_name(unsigned e) {
 		static const char* names[] = {"Episode I: Rebel Yell", "Episode II: Overmind", "Episode III: The Fall",
@@ -260,21 +369,6 @@ struct App {
 		const unsigned race_order = m.race == 1 ? 0 : m.race == 0 ? 1 : 2;
 		if (!m.brood) return race_order;
 		return m.race == 2 ? 3 : m.race == 1 ? 4 : 5;
-	}
-	// Race selection (rez\glucmpgn.bin / gluexpcmpgn.bin). Items 0-2 are the
-	// episodes in the original button order.
-	unsigned race_episode(int i) const {
-		static const unsigned original[3] = {0, 1, 2}, expansion[3] = {3, 4, 5};
-		return (brood_war ? expansion : original)[i];
-	}
-	void show_episodes() {
-		open(Screen::episodes, "", {{""}, {""}, {""}, {""}, {""}, {""}, {""}, {brood_war ? "Brood War  (switch to StarCraft)" : "StarCraft  (switch to Brood War)"}}, Screen::main);
-		const char* bin = race_bin();
-		const int ids_original[3] = {7, 8, 6}, ids_expansion[3] = {6, 7, 8};
-		for (int i = 0; i < 3; ++i) place(i, bin, (brood_war ? ids_expansion : ids_original)[i]);
-		place(3, bin, 5); place(4, bin, 10); place(5, bin, 9); place(6, bin, 11);
-		if (items[6].label.empty()) items[6].label = "Load Replay";
-		auto& t = items[7]; t.x0 = 8; t.y0 = 4; t.x1 = 8 + assets.font10.width(t.label) + 4; t.y1 = 22; t.tx = 2; t.ty = 3;
 	}
 	// Replays: every save and the recording of the last game hold the whole
 	// match from its start, so any of them can be watched.
@@ -292,7 +386,7 @@ struct App {
 		}
 		if (list.empty()) list.push_back({"No replays yet", false});
 		list.push_back({"Cancel"});
-		open(Screen::replays, "Load Replay", list, Screen::episodes);
+		open(Screen::replays, "Load Replay", list, Screen::main);
 	}
 	void show_missions(unsigned e) {
 		episode = e;
@@ -323,7 +417,7 @@ struct App {
 			previous_done = done;
 		}
 		list.push_back({"Back"});
-		open(Screen::missions, episode_name(e), list, Screen::episodes);
+		open(Screen::missions, episode_name(e), list, Screen::main);
 	}
 	static const char* race_name(int r) { return r == 0 ? "Zerg" : r == 1 ? "Terran" : r == 2 ? "Protoss" : r == 3 ? "Random" : "Closed"; }
 	void show_skirmish() {
@@ -339,7 +433,7 @@ struct App {
 		list.push_back({"Start Game", !maps.empty()});
 		list.push_back({"Back"});
 		const int keep = selected;
-		open(Screen::skirmish, "Custom Game", list, Screen::episodes);
+		open(Screen::skirmish, "Custom Game", list, Screen::main);
 		selected = keep;
 		// Create Game screen (rez\glucustm.bin): slot races on the right
 		// column, game type and difficulty in the two combo boxes.
@@ -384,6 +478,7 @@ struct App {
 		list.push_back({"Sound effects", true, std::to_string(sound_level * 10) + "%"});
 		list.push_back({"Toggle fullscreen", true});
 		list.push_back({"Scaling", true, scale_name(scale_mode)});
+		list.push_back({"Language", true, language == 1 ? "Lietuvių" : "English"});
 		list.push_back({"Back"});
 		const int keep = selected;
 		open(Screen::options, "Options", list, back);
@@ -509,21 +604,9 @@ struct App {
 		selected = index;
 		const std::string label = items[index].label;
 		switch (screen) {
-		case Screen::main:
-			if (index == 0) show_episodes();
-			else if (index == 3) show_options(Screen::main);
-			else if (index == 4) quit = true;
-			break;
-		case Screen::episodes:
-			if (index < 3) show_missions(race_episode(index));
-			else if (index == 3) show_slots(false);
-			else if (index == 4) { selected = 0; show_skirmish(); selected = 6; }
-			else if (index == 5) show_main();
-			else if (index == 6) show_replays();
-			else { brood_war = !brood_war; show_episodes(); selected = 7; }
-			break;
+		case Screen::main: activate_title(index); break;
 		case Screen::missions:
-			if (index >= int(episode_missions.size())) { show_episodes(); break; }
+			if (index >= int(episode_missions.size())) { show_main(); break; }
 			{ LaunchRequest r; r.kind = LaunchRequest::campaign; r.mission = episode_missions[index]; launch(r); }
 			break;
 		case Screen::skirmish: {
@@ -535,16 +618,16 @@ struct App {
 			else if (index == 4) s.difficulty = s.difficulty == port3ds::AiDifficulty::easy ? port3ds::AiDifficulty::medium : port3ds::AiDifficulty::easy;
 			else if (index == 5) s.game_type = (s.game_type + 1) % 3;
 			else if (index == 6) { s.map = maps[size_t(skirmish_map) % maps.size()]; launch(s); return; }
-			else { show_episodes(); return; }
+			else { show_main(); return; }
 			show_skirmish();
 			break;
 		}
 		case Screen::load:
-			if (index >= 8) { if (game) show_pause(); else show_episodes(); break; }
+			if (index >= 8) { if (game) show_pause(); else show_main(); break; }
 			{ LaunchRequest r; r.kind = LaunchRequest::load; r.map = slot_path(unsigned(index)); launch(r); }
 			break;
 		case Screen::replays:
-			if (index >= int(replay_paths.size())) { show_episodes(); break; }
+			if (index >= int(replay_paths.size())) { show_main(); break; }
 			{ LaunchRequest r; r.kind = LaunchRequest::replay; r.map = replay_paths[size_t(index)]; launch(r); }
 			break;
 		case Screen::save:
@@ -556,6 +639,7 @@ struct App {
 			else if (index == 2) sound_level = (sound_level + 1) % 11;
 			else if (index == 3) toggle_fullscreen();
 			else if (index == 4) scale_mode = (scale_mode + 1) % 3;
+			else if (index == 5) language = 1 - language;
 			else { save_settings(); if (back_to == Screen::pause) show_pause(); else show_main(); return; }
 			apply_volume(); save_settings();
 			show_options(back_to);
@@ -592,11 +676,10 @@ struct App {
 	void back() {
 		switch (screen) {
 		case Screen::main: break;
-		case Screen::episodes: show_main(); break;
-		case Screen::missions: show_episodes(); break;
-		case Screen::skirmish: show_episodes(); break;
-		case Screen::load: if (game) show_pause(); else show_episodes(); break;
-		case Screen::replays: show_episodes(); break;
+		case Screen::missions: show_main(); break;
+		case Screen::skirmish: show_main(); break;
+		case Screen::load: if (game) show_pause(); else show_main(); break;
+		case Screen::replays: show_main(); break;
 		case Screen::save: show_pause(); break;
 		case Screen::options: save_settings(); if (back_to == Screen::pause) show_pause(); else show_main(); break;
 		case Screen::pause: screen = Screen::game; break;
@@ -689,6 +772,7 @@ struct App {
 			return;
 		}
 		if (!in_menu()) return;
+		if (screen == Screen::main && e.type == SDL_KEYDOWN) { title_key(e.key.keysym.sym); return; }
 		switch (e.type) {
 		case SDL_MOUSEMOTION: hover = hit_item(e.motion.x, e.motion.y); break;
 		case SDL_MOUSEBUTTONDOWN:
@@ -730,7 +814,7 @@ struct App {
 		case 1: if (playing && !game->watching) show_pause(); else if (in_game_menu) screen = Screen::game; break;
 		case 2: if (playing) { replay_paused = !replay_paused; game->say(replay_paused ? "Paused" : "Playing"); } break;
 		case 3: if (playing && !game->watching) show_slots(true); break;
-		case 4: if (!game || !game->watching) { if (!game) show_episodes(); show_slots(false); } break;
+		case 4: if (!game || !game->watching) show_slots(false); break;
 		case 5: if (!game) show_replays(); break;
 		case 6: case 7:
 			speed_index = std::max(0, std::min(6, speed_index + (code == 6 ? 1 : -1))); save_settings();
@@ -762,6 +846,7 @@ struct App {
 		audio.poll();
 		if (screen == Screen::loading) { if (++load_frames >= 2) finish_launch(); return; }
 		if (screen == Screen::title && elapsed_ms > 4000) screen = Screen::main;
+		if (screen == Screen::main) update_title(dt);
 		if (screen == Screen::briefing && brief.page < brief.ms.size()) {
 			const uint32_t ms = brief.ms[brief.page] ? brief.ms[brief.page] + 900 : 6000;
 			if (elapsed_ms - brief.page_start > ms) next_brief_page();
@@ -996,6 +1081,112 @@ struct App {
 			text_center(out, assets.font10, items[i].label, bx + 55, 427, active ? 0xffffffffu : 0xffe8c860u);
 		}
 	}
+	// ---- Title menu drawing -------------------------------------------------
+	static constexpr uint32_t t_bg = 0xff030407u, t_line = 0xff1c3c3au, t_green = 0xff2cf0aau, t_text = 0xff30e6a6u,
+		t_dim = 0xff4c7a6cu, t_lavender = 0xffaaaae6u, t_purple = 0xffa046ffu;
+	void plain_text(Canvas& cv, const Font& f, const std::string& s, int x, int y, uint32_t c, float a = 1) {
+		f.draw(s, x, y, [&](int px, int py, uint8_t al) { cv.blend(px, py, c, al / 255.f * a); });
+	}
+	void plain_center(Canvas& cv, const Font& f, const std::string& s, int cx, int y, uint32_t c, float a = 1) { plain_text(cv, f, s, cx - f.width(s) / 2, y, c, a); }
+	void draw_pedestal(Canvas& cv, float cx, float cy, bool active) {
+		// Outer hairline, the segmented violet ring and its light.
+		cv.ring(cx, cy, 84, 25, 1.2f, 0xff1d4644u, 0.9f);
+		cv.ring(cx, cy, 72, 21, 1, 0xff16302eu, 0.7f);
+		const float glow = active ? 0.55f : 0.22f;
+		cv.ring(cx, cy, 60, 17, 14, t_purple, glow * 0.35f, {}, true);
+		cv.ring(cx, cy, 60, 17, 7, active ? 0xffc070ffu : t_purple, active ? 1.f : 0.85f, [](float a) {
+			const float seg = 6.2831853f / 18;
+			const float f = std::fmod(a + 6.2831853f + 0.1f, seg);
+			return f > 0.12f || (a > 0.6f && a < 2.5f);
+		});
+		cv.ring(cx, cy, 52, 14, 1.2f, 0xff7a3ad0u, active ? 0.9f : 0.5f, [](float a) { return std::fmod(a + 6.3f, 0.7f) > 0.25f; });
+		// Shadow on the pedestal.
+		std::vector<Pt> sh;
+		for (int i = 0; i < 24; ++i) { const float t = i * 6.2831853f / 24; sh.push_back({cx + std::cos(t) * 30, cy - 2 + std::sin(t) * 7}); }
+		cv.fill_poly(sh, 0xff000000u, 0.55f);
+	}
+	void draw_figure(Canvas& cv, unsigned e, float cx, float foot, bool active) {
+		figures.draw(root, e, active, elapsed_ms, cx, foot, 168, active ? 1.f : 0.72f, [&](int x, int y, uint32_t c, float a) { cv.blend(x, y, c, a); });
+	}
+	void draw_button(Canvas& cv, const MenuItem& it, bool active) {
+		const float x0 = float(it.x0), y0 = float(it.y0), x1 = float(it.x1), y1 = float(it.y1);
+		const auto shape = chamfer_rect(x0, y0, x1, y1, 7);
+		if (active) {
+			cv.glow(shape, t_green, 1.f, 9);
+			cv.fill_poly(shape, [&](int y) { return mix(0xff12704eu, 0xff083a2au, (y - y0) / (y1 - y0)); });
+			cv.polyline(shape, 0xff40ffbau, 2, 1, true);
+			// Offset corner brackets, as on the highlighted button.
+			cv.polyline({{x0 - 4, y0 + 15}, {x0 - 4, y0 + 4}, {x0 + 5, y0 - 4}, {x0 + 64, y0 - 4}}, t_green, 2.4f);
+			cv.polyline({{x1 + 4, y1 - 15}, {x1 + 4, y1 - 4}, {x1 - 5, y1 + 4}, {x1 - 64, y1 + 4}}, t_green, 2.4f);
+		} else {
+			cv.fill_poly(shape, 0xff0a1016u);
+			cv.polyline(shape, 0xff345650u, 1.2f, 1, true);
+		}
+		const int ty = int(y0) + (int(y1 - y0) - title_button.height()) / 2 + 1;
+		plain_center(cv, title_button, it.label, int((x0 + x1) / 2), ty, active ? 0xffffffffu : 0xff6a9488u);
+	}
+	void draw_chevron(Canvas& cv, bool right, float alpha, bool active) {
+		if (alpha <= 0.01f) return;
+		const float cy = float(chevron_y()), x = right ? screen_w - 30.f : 30.f, s = right ? 1.f : -1.f;
+		const std::vector<Pt> tri = {{x - 9 * s, cy - 19}, {x + 11 * s, cy}, {x - 9 * s, cy + 19}};
+		if (active) cv.glow(tri, t_green, alpha, 8);
+		cv.fill_poly(tri, active ? 0xff70ffccu : 0xff22d898u, alpha);
+	}
+	void draw_title(uint32_t* out) {
+		Canvas cv{out, screen_w, screen_h};
+		cv.clear(t_bg);
+		const float W = float(screen_w);
+		const int act = hover >= 0 ? hover : selected;
+		// Frame along the top, dipping around the tabs.
+		const auto& ts = items[t_single]; const auto& tm = items[t_multi];
+		const float ty = 16, ul = float(tab_line_y), tl = float(ts.x0) - 14, tr_ = float(tm.x1) + 14;
+		cv.polyline({{8, ty}, {tl - 34, ty}, {tl - 8, ul}}, t_line, 1.2f);
+		cv.polyline({{W - 8, ty}, {tr_ + 34, ty}, {tr_ + 8, ul}}, t_line, 1.2f);
+		cv.line(tl + 6, ul, tr_ - 6, ul, t_line, 1);
+		cv.polyline({{tl + 3, ul - 6}, {tl - 1, ul - 6}, {tl - 1, ul + 1}, {tl + 3, ul + 1}}, 0xff2c8a6cu, 1.2f);
+		cv.polyline({{tr_ - 3, ul - 6}, {tr_ + 1, ul - 6}, {tr_ + 1, ul + 1}, {tr_ - 3, ul + 1}}, 0xff2c8a6cu, 1.2f);
+		for (int i = 0; i < 3; ++i) cv.line(W - 104 + i * 5, ty + 4, W - 104 + i * 5, ty + 9, t_line, 1.2f);
+		// Tabs: Singleplayer is the active one.
+		{
+			const float x0 = float(ts.x0), x1 = float(ts.x1);
+			cv.fill_poly({{x0 + 4, ul - 34}, {x1 - 4, ul - 34}, {x1, ul}, {x0, ul}}, [&](int y) { return mix(t_bg, 0xff0c5a40u, (y - (ul - 34)) / 34.f); });
+			const std::vector<Pt> bar = {{x0 - 2, ul - 3}, {x1 + 2, ul - 3}, {x1 - 5, ul + 3}, {x0 + 5, ul + 3}};
+			cv.glow(bar, t_green, 1.2f, 8);
+			cv.fill_poly(bar, t_green);
+			plain_center(cv, title_tab, ts.label, int((x0 + x1) / 2), int(ul) - 26, 0xffffffffu);
+			const bool h = act == t_multi;
+			plain_center(cv, title_tab, tm.label, (tm.x0 + tm.x1) / 2, int(ul) - 26, h ? 0xff74b4a2u : t_dim);
+			if (h) plain_center(cv, title_note, tr("Coming later", "Bus vėliau"), (tm.x0 + tm.x1) / 2, int(ul) + 8, 0xff74b4a2u);
+		}
+		// Episodes, three at a time.
+		const float py = float(pedestal_y());
+		for (unsigned e = 0; e < 6; ++e) {
+			const float cx = figure_x(e);
+			if (cx < -120 || cx > W + 120) continue;
+			const bool active = int(e) == act;
+			draw_pedestal(cv, cx, py, active);
+			draw_figure(cv, e, cx, py, active);
+			plain_center(cv, title_race, items[e].label, int(cx), int(py) + 30, active ? 0xff8cffd6u : t_text);
+			plain_center(cv, title_episode, std::string(tr("Episode ", "Epizodas ")) + roman(e), int(cx), int(py) + 58, active ? 0xffd4d4ffu : t_lavender);
+		}
+		const float e = eased_page();
+		draw_chevron(cv, true, 1 - e, act == t_next);
+		draw_chevron(cv, false, e, act == t_prev);
+		// Frame along the bottom, stepping down beside the buttons.
+		const auto& b0 = items[t_load]; const auto& b2 = items[t_options];
+		const float by = float(buttons_y()), bl = float(b0.x0) - 16, br = float(b2.x1) + 16;
+		if (bl > 40) {
+			const float step = std::min(30.f, bl - 14);
+			cv.polyline({{8, by - 12}, {bl - step, by - 12}, {bl - 6, by + button_h - 6}, {bl + 4, by + button_h - 6}}, t_line, 1.2f);
+			cv.polyline({{W - 8, by - 12}, {br + step, by - 12}, {br + 6, by + button_h - 6}, {br - 4, by + button_h - 6}}, t_line, 1.2f);
+		} else {
+			cv.line(8, by - 12, W - 8, by - 12, t_line, 1.2f);
+		}
+		const auto& b1 = items[t_custom];
+		cv.line(float(b1.x0 + b1.x1) / 2, by + button_h + 5, float(b1.x0 + b1.x1) / 2, float(screen_h) - 4, t_line, 1.2f);
+		for (int i = t_load; i <= t_options; ++i) draw_button(cv, items[size_t(i)], i == act);
+		if (!message.empty()) plain_center(cv, title_note, message, screen_w / 2, int(by) - 34, 0xffff7070u);
+	}
 	void render(uint32_t* out) {
 		const uint32_t gold = 0xffe8c860u;
 		switch (screen) {
@@ -1058,17 +1249,8 @@ struct App {
 		case Screen::skirmish:
 			draw_create_game(out);
 			break;
-		case Screen::episodes:
-			draw_background(out, "glue\\palmm\\backgnd.pcx", 1.f);
-			draw_glue_panels(out, race_bin(), "glue\\palmm\\backgnd.pcx");
-			draw_glue_items(out);
-			break;
 		case Screen::main:
-			draw_background(out, "glue\\palmm\\backgnd.pcx", 1.f);
-			draw_glue_panels(out, "rez\\glumain.bin", "glue\\palmm\\backgnd.pcx", {6, 7});
-			text_center(out, assets.font10, "OpenBW for macOS", 320, 466, 0xff909090u);
-			draw_glue_items(out);
-			if (!message.empty()) wrapped(out, message, 220, 440, 400, 0xffff7070u);
+			draw_title(out);
 			break;
 		case Screen::result:
 			draw_background(out, "glue\\palmm\\backgnd.pcx", 0.3f);

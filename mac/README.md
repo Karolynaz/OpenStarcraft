@@ -38,6 +38,12 @@ ready, annoyed lines) to the 3DS shared bank `audio/effects-all.bin` from
 your own MPQs, keeping the original as `effects-all.bin.orig`; copy the new
 bank and its `.json` to the 3DS SD card.
 
+`make -C mac figures` makes the title menu figurines at full size
+(`ui/figures.bin` in the data folder) from the race videos on your discs: it
+needs ffmpeg and the folder holding `StarCraft.mpq` and `BroodWar.mpq`
+(`DISCS=...`, default `../data files`). Without it the menu uses the smaller
+3DS copies in `ui/animations.bin`.
+
 `make -C mac test` runs the headless gameplay checks in `tests/run_tests.py`
 (selection, orders, rally, repair, alerts, voices, saves, replays, cheats).
 
@@ -84,8 +90,7 @@ mute). The scaling choice is also in Options.
 ## Replays
 
 Every save and the recording of the last game (`session.ob3`) hold the match
-from its start. Load Replay on the race selection screen (or Game > Watch
-Replay) plays one back: P or Space pauses, +/- change the speed, Esc leaves.
+from its start. Game > Watch Replay in the menu bar plays one back: P or Space pauses, +/- change the speed, Esc leaves.
 
 
 ## Sound
@@ -111,10 +116,15 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
 - Text uses a pixel-edged Helvetica with the original shading and drop
   shadow: the FNT fonts in these MPQs use an encoded format the client does
   not decode.
-- The main menu, the race selection and the Create Game screen follow the
-  original layouts (`rez\\*.bin`) and panels. Their animated pictures are
-  videos that are not in these MPQs, and the Create Game panels missing from
-  them are drawn as plain frames. Other menus are simple lists.
+- The title menu is new and drawn by code (it adapts to the canvas size):
+  Singleplayer/Multiplayer tabs, the six campaign episodes as the original
+  animated race figures on pedestals (three at a time; the arrow at the side
+  slides to the other three; arrow keys, Tab and Page Up/Down work too), and
+  Load, Play Custom and Options. Options > Language switches it between
+  English and Lithuanian; the rest of the game is still in English.
+- The Create Game screen follows the original layout (`rez\\glucustm.bin`);
+  its panels missing from these MPQs are drawn as plain frames. Other menus
+  are simple lists.
 - Command hotkeys come from `stat_txt.tbl` where a button text matches; the
   rest use the first free letter of the name.
 - There is no multiplayer.

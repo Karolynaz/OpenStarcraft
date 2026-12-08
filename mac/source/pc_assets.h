@@ -104,30 +104,45 @@ void blit_grp(const bwgame::grp_t& grp, size_t frame, int x, int y, uint8_t* dst
 // MPQs use an obfuscated format). Rasterised strings are cached.
 struct Font {
 	float size = 10; bool bold = false;
+	const char* face = nullptr; // PostScript name; default Helvetica
+	bool smooth = false;        // anti-aliased (title screen) instead of hard pixels
+	float tracking = 0;         // extra pixels between letters
 	struct Raster { int w = 0, h = 0, ascent = 0; std::vector<uint8_t> alpha; };
 	mutable std::unordered_map<std::string, Raster> cache;
 	Font() = default;
 	Font(float s, bool b) : size(s), bold(b) {}
+	Font(float s, const char* f, bool aa, float track = 0) : size(s), face(f), smooth(aa), tracking(track) {}
+	// UTF-8 when the bytes form valid sequences (menu translations), otherwise
+	// Windows-1252 as in the game's own strings.
+	static std::vector<UniChar> decode(const std::string& text) {
+		std::vector<UniChar> out;
+		for (size_t i = 0; i < text.size(); ++i) {
+			const unsigned char c = (unsigned char)text[i];
+			if (c >= 0xc2 && c < 0xe0 && i + 1 < text.size() && ((unsigned char)text[i + 1] & 0xc0) == 0x80) { out.push_back(UniChar((c & 0x1f) << 6 | ((unsigned char)text[i + 1] & 0x3f))); ++i; continue; }
+			if (c >= 0xe0 && c < 0xf0 && i + 2 < text.size() && ((unsigned char)text[i + 1] & 0xc0) == 0x80 && ((unsigned char)text[i + 2] & 0xc0) == 0x80) { out.push_back(UniChar((c & 0x0f) << 12 | ((unsigned char)text[i + 1] & 0x3f) << 6 | ((unsigned char)text[i + 2] & 0x3f))); i += 2; continue; }
+			UniChar u = c;
+			if (c >= 0x80 && c < 0xa0) { CFStringRef one = CFStringCreateWithBytes(nullptr, &c, 1, kCFStringEncodingWindowsLatin1, false); if (one) { u = CFStringGetCharacterAtIndex(one, 0); CFRelease(one); } }
+			out.push_back(u);
+		}
+		return out;
+	}
 	const Raster& raster(const std::string& text) const {
 		auto it = cache.find(text);
 		if (it != cache.end()) return it->second;
 		if (cache.size() > 4000) cache.clear();
 		Raster r;
 		// Glyph by glyph on whole-pixel advances, as a bitmap font would be.
-		CTFontRef font = CTFontCreateWithName(bold ? CFSTR("Helvetica-Bold") : CFSTR("Helvetica"), size, nullptr);
-		std::vector<UniChar> chars;
-		for (unsigned char c : text) {
-			UniChar u = c;
-			if (c >= 0x80 && c < 0xa0) { CFStringRef one = CFStringCreateWithBytes(nullptr, &c, 1, kCFStringEncodingWindowsLatin1, false); if (one) { u = CFStringGetCharacterAtIndex(one, 0); CFRelease(one); } }
-			chars.push_back(u);
-		}
+		CFStringRef name = face ? CFStringCreateWithCString(nullptr, face, kCFStringEncodingUTF8) : nullptr;
+		CTFontRef font = CTFontCreateWithName(name ? name : bold ? CFSTR("Helvetica-Bold") : CFSTR("Helvetica"), size, nullptr);
+		if (name) CFRelease(name);
+		std::vector<UniChar> chars = decode(text);
 		std::vector<CGGlyph> glyphs(chars.size());
 		CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size()));
 		std::vector<CGSize> adv(glyphs.size());
 		CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs.data(), adv.data(), CFIndex(glyphs.size()));
 		std::vector<CGPoint> pos(glyphs.size());
 		int pen = 0;
-		for (size_t i = 0; i < glyphs.size(); ++i) { pos[i] = CGPointMake(pen, 0); pen += std::max(1, int(std::lround(adv[i].width))); }
+		for (size_t i = 0; i < glyphs.size(); ++i) { pos[i] = CGPointMake(pen, 0); pen += std::max(1, int(std::lround(adv[i].width + tracking))); }
 		const double ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font);
 		r.w = std::max(1, pen + 1);
 		r.h = std::max(1, int(std::ceil(ascent + descent)) + 1);
@@ -139,7 +154,7 @@ struct Font {
 			CGContextSetGrayFillColor(ctx, 1, 1);
 			CGContextSetShouldSmoothFonts(ctx, false);
 			// Hard pixel edges, like the original bitmap fonts.
-			CGContextSetShouldAntialias(ctx, false);
+			CGContextSetShouldAntialias(ctx, smooth);
 			CGContextTranslateCTM(ctx, 0, std::ceil(descent));
 			CTFontDrawGlyphs(font, glyphs.data(), pos.data(), glyphs.size(), ctx);
 			CGContextRelease(ctx);

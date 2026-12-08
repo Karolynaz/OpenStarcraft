@@ -10,7 +10,7 @@ CXXFLAGS := -std=gnu++14 -O2 -g -fno-strict-aliasing -Wno-deprecated-declaration
 OBJ := build/main.o build/engine.o build/sdl2.o build/mac_menu.o
 HEADERS := $(wildcard source/*.h) $(ROOT)/ui/ui.h $(wildcard $(PORT)/include/*.h) $(ROOT)/bwgame.h
 
-.PHONY: all app clean run icon universal test 3ds-sounds
+.PHONY: all app clean run icon universal test 3ds-sounds figures
 all: build/openbw-mac
 
 build:
@@ -25,7 +25,7 @@ build/mac_menu.o: source/mac_menu.mm source/mac_menu.h | build
 build/sdl2.o: $(ROOT)/ui/sdl2.cpp | build
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 build/openbw-mac: $(OBJ)
-	$(CXX) $(OBJ) $(SDL_LIBS) -framework Cocoa -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+	$(CXX) $(OBJ) $(SDL_LIBS) -framework Cocoa -framework CoreText -framework CoreGraphics -framework CoreFoundation -lz -o $@
 
 clean:
 	rm -rf build
@@ -60,11 +60,18 @@ app: build/openbw-mac icon
 
 # App icon cut from the title art in the player's own data (not committed).
 build/export-pcx: tools/export_pcx.cpp build/engine.o build/sdl2.o
-	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -lz -o $@
 # 3DS: add the voices this client plays (advisor, ready/annoyed lines) to the
 # prepared shared bank, from your own MPQs. Keeps effects-all.bin.orig.
 build/extend-bank: tools/extend_bank.cpp build/engine.o build/sdl2.o
-	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -lz -o $@
+# Title menu figurines at full size, from the SMK videos on your discs
+# (the folder with StarCraft.mpq / BroodWar.mpq). Needs ffmpeg.
+DISCS ?= ../data files
+figures:
+	$(MAKE) -C $(PORT) build/frontend-export
+	rm -rf build/frontend-art && $(PORT)/build/frontend-export "$(DISCS)" build/frontend-art
+	python3 tools/export_figures.py build/frontend-art "$(DATA)/ui/figures.bin"
 3ds-sounds: build/extend-bank
 	if [ ! -f "$(DATA)/audio/effects-all.bin.orig" ]; then cp "$(DATA)/audio/effects-all.bin" "$(DATA)/audio/effects-all.bin.orig"; fi
 	build/extend-bank "$(DATA)" "$(DATA)/audio/effects-all.bin.orig" "$(DATA)/audio/effects-all.bin"
@@ -95,7 +102,7 @@ universal:
 	$(CXX) $(UNI_CXXFLAGS) -c $(ROOT)/ui/sdl2.cpp -o $(UNI)/sdl2.o
 	$(CXX) $(UNI_CXXFLAGS) -fobjc-arc -c source/mac_menu.mm -o $(UNI)/mac_menu.o
 	$(CXX) $(UNI_FLAGS) $(UNI)/*.o -F$(dir $(SDL2_FRAMEWORK)) -framework SDL2 -Wl,-rpath,@executable_path/../Frameworks \
-		-framework Cocoa -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $(UNI)/OpenBW
+		-framework Cocoa -framework CoreText -framework CoreGraphics -framework CoreFoundation -lz -o $(UNI)/OpenBW
 	rm -rf $(UNI_APP)
 	mkdir -p $(UNI_APP)/Contents/MacOS $(UNI_APP)/Contents/Frameworks $(UNI_APP)/Contents/Resources
 	cp $(UNI)/OpenBW $(UNI_APP)/Contents/MacOS/OpenBW

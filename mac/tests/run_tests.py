@@ -60,12 +60,18 @@ def test(fn):
 
 @test
 def menus_and_replay_list():
-    out = run(["wait 3", "key space", "wait 2", "screen", "menu 0", "wait 2", "screen", "menu 6", "wait 2", "screen"], args=[])
+    # Title menu: six episode figurines, Load / Play Custom / Options, the
+    # two tabs and the two chevrons; the chevron slides to episodes IV-VI.
+    out = run(["wait 3", "key space", "wait 2", "screen", "titlepage", "menu 11", "wait 30", "titlepage",
+               "menu 3", "wait 2", "screen", "key Escape", "wait 2", "menucmd 5", "wait 2", "screen"], args=[])
     s = lines(out, "screen")
     assert len(s) == 3, out
-    assert s[0].startswith("screen 1 ") and "Single Player" in s[0], s[0]
-    assert s[1].startswith("screen 2 "), s[1]          # race selection
-    assert s[2].startswith("screen 6 "), s[2]          # Load Replay list
+    assert s[0].startswith("screen 1 items=13 first=Terran"), s[0]
+    p = lines(out, "titlepage")
+    assert p[0].startswith("titlepage 0 pos=0.00"), p
+    assert p[1].startswith("titlepage 1 pos=1.00"), p
+    assert s[1].startswith("screen 2 "), s[1]          # Episode IV missions
+    assert s[2].startswith("screen 5 "), s[2]          # Load Replay list (menu bar)
 
 
 @test
@@ -148,7 +154,7 @@ def save_load_and_replay_match():
                "load 7", "wait 3", "replaystate", "replay 7", "wait 400", "replaystate"])
     saved = field(lines(out, "save 7")[-1], "frame")
     loaded, replayed = lines(out, "replaystate")
-    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 10 and field(loaded, "frame") >= saved, loaded
+    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 9 and field(loaded, "frame") >= saved, loaded
     assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1 and field(replayed, "frame") == saved, replayed
 
 
@@ -160,7 +166,7 @@ def three_ds_a_button_engages_and_replays():
                "save 6", "load 6", "wait 3", "replaystate", "replay 6", "wait 300", "replaystate"], args=["--campaign", "1"])
     assert "37:14" in lines(out, "orders")[-1], out
     loaded, replayed = lines(out, "replaystate")
-    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 10, loaded
+    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 9, loaded
     assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1, replayed
 
 

@@ -260,6 +260,7 @@ int main(int argc, char** argv) {
 				std::printf("\n");
 			}
 			else if (op == "replay" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::replay; r.map = a >= 0 ? app.slot_path(unsigned(a)) : app.user_dir + "session.ob3"; app.launch(r); }
+			else if (op == "titlepage") std::printf("titlepage %d pos=%.2f lang=%d\n", app.page, app.page_pos, app.language);
 			else if (op == "screen") std::printf("screen %d items=%zu first=%s\n", int(app.screen), app.items.size(), app.items.empty() ? "" : app.items[0].label.c_str());
 			else if (op == "chat" && g) { app.enter_message(line.size() > 5 ? line.substr(5) : ""); std::printf("chat: %s\n", g->status.c_str()); }
 			else if (op == "result") std::printf("result screen=%d winner=%d\n", int(app.screen), app.engine ? app.engine->snapshot(false, false).winner : -9);
