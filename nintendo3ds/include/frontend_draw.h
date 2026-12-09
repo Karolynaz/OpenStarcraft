@@ -294,7 +294,8 @@ inline void draw_title_menu(Frontend& f,MenuAnimation& animation,C2D_TextBuf tex
  }
 }
 inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
- const auto green=C2D_Color32(104,180,68,255),bright=C2D_Color32(195,255,146,255),white=C2D_Color32(183,185,241,255),dim=C2D_Color32(76,88,69,255);
+ // Title-menu palette: teal labels lighting up mint, lavender text.
+ const auto green=C2D_Color32(122,180,164,255),bright=C2D_Color32(140,255,214,255),white=C2D_Color32(190,190,240,255),dim=C2D_Color32(74,90,86,255);
  auto label=[&](const char* text_,int id,float x,float y,float size=.40f){ui_text(text,text_,x,y,size,f.hover==id?bright:green,true);};
  if(f.dialog==Frontend::Dialog::briefing){
   // The touch screen owns navigation; objectives and speech live only above.
@@ -341,7 +342,8 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
  if(f.save_failed)ui_text(text,"Settings could not be saved",160,16,.32f,white,true);
  if(f.dialog!=Frontend::Dialog::none){
   C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,150));
-  C2D_DrawRectSolid(14,30,0,292,188,C2D_Color32(5,9,8,255));ui_border({14,30,292,188},C2D_Color32(105,110,103,255));ui_border({17,33,286,182},C2D_Color32(170,35,23,255));
+  {float p[12];title_chamfer({14,30,292,188},10,p);ui_fill(p,6,C2D_Color32(4,6,10,250),C2D_Color32(4,6,10,250),30,218);ui_polyline(p,6,C2D_Color32(40,84,80,255),1.4f,true);
+   C2D_DrawRectSolid(110,30,0,100,2,C2D_Color32(44,240,170,255));C2D_DrawRectSolid(108,29,0,104,5,C2D_Color32(44,240,170,40));}
   if(f.dialog==Frontend::Dialog::load_slots){
    ui_text(text,"Load Game",160,38,.58f,white,true);
    for(unsigned i=0;i<5;++i){const UiRect r={24,60+int(i)*28,272,24};if(f.hover==int(120+i))ui_border(r,bright);ui_limited(text,(ui_fits(f.load_labels[i].c_str(),.43f,260)?f.load_labels[i]:f.load_short_labels[i]).c_str(),30,r.y+4,.43f,260,1,f.load_enabled[i]?(f.hover==int(120+i)?bright:green):dim);}
