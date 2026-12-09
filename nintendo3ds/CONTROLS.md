@@ -88,7 +88,13 @@ numbers; selected-unit names stay in the lower information panel.
 
 ## Scenarios and pause menu
 
-Startup opens the title menu. Play Custom uses selected map/races, up to two
+Startup opens the title menu (lower screen): Singleplayer/Multiplayer tabs,
+the six campaign episodes as figures in a row (three at a time; tap the
+chevron or press D-pad left/right past the edge to slide to the others),
+and Load, Play Custom and Options below. D-pad up/down moves between the
+figures and the buttons; A or a tap opens one. Title Options sets the
+language (English or Lithuanian; only the title menu is translated so far).
+Play Custom uses selected map/races, up to two
 AI opponents and Easy/Medium difficulty. START → Options → Test scenarios
 contains race laboratories and all-unit observer battles. Labs have prerequisite
 buildings and explicit 10,000/10,000 funds, but native costs/research durations.
@@ -128,7 +134,7 @@ packages exclude player saves and session journals.
 
 ## First campaign mission (2026-10-25)
 
-Title -> Options -> Original -> Terran (Episode I) starts Wasteland.
+Title -> Terran, Episode I starts Wasteland.
 The lower screen shows the private original text briefing: A/Next advances,
 B/Back returns, and Begin starts the mission. Other campaigns remain unavailable.
 

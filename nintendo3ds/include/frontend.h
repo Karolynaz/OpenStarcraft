@@ -22,7 +22,7 @@ struct BriefingLayout {
  static UiRect text(){return {43,52,340,163};}
 };
 struct Frontend {
- enum class Screen {campaign,custom};enum class Dialog {none,version,unsupported,exit,error,map_list,briefing,story,load_slots,campaign_missions,episode_complete};
+ enum class Screen {campaign,custom};enum class Dialog {none,version,unsupported,exit,error,map_list,briefing,story,load_slots,campaign_missions,episode_complete,options};
  Screen screen=Screen::campaign;Dialog dialog=Dialog::none;
  bool brood=true,play=false,load=false,quit=false,save_failed=false;
  bool saved_notice=false,campaign_start=false;
@@ -152,7 +152,7 @@ struct Frontend {
  char error[192]{};
  bool leaving=false;Screen destination=Screen::campaign;
  MapPreview preview;bool preview_dirty=true;float transition=1;
- float x=234,y=185;int hover=-1;
+ float x=160,y=218;int hover=-1;
  std::string directory,base,settings,user_root,asset_root;
  std::string campaign_folder()const{return asset_root.empty()?base+"/../campaign/":asset_root+"campaign/";}
  std::string progress_path()const{return (user_root.empty()?base+"/../":user_root)+"campaign/progress.cfg";}
@@ -164,9 +164,22 @@ struct Frontend {
  const char* ai_name(unsigned i)const{return !ai_available(i) || ai[i]==4?"Off":ai[i]==3?"Random":race_name(ai[i]);}
  std::string map_path()const{if(campaign_start)return campaign_folder()+campaign::missions[mission].key+".chk";return selected_map<maps.size()?(maps[selected_map].root.empty()?directory:maps[selected_map].root)+"/"+maps[selected_map].name:"";}
  MatchSetup match(unsigned seed)const{MatchSetup m;if(campaign_start)return m;m.enabled=true;m.game_type=game_type;if(game_type==0)m.teams={{0,1,1}};m.difficulty=difficulty?AiDifficulty::medium:AiDifficulty::easy;m.races[0]=int(race);for(unsigned i=0;i<2;++i){seed=seed*1664525u+1013904223u;m.races[i+1]=!ai_available(i) || ai[i]==4?-1:ai[i]==3?int((seed>>16)%3):int(ai[i]);}return m;}
- static UiRect campaign_button(unsigned i){return i==2?UiRect{92,205,136,24}:UiRect{18+int(i)*148,174,136,24};}
+ // Title menu (Screen::campaign): Singleplayer/Multiplayer tabs, the six
+ // episodes three at a time (the chevrons slide to the other three) and
+ // Load / Play Custom / Options. Ids: episodes 150-155, chevrons 156/157,
+ // Load 5, Play Custom 3, Options 4.
+ unsigned page=0,language=0;float page_pos=0;
+ std::array<UiRect,3> title_buttons{{{8,206,92,24},{108,206,104,24},{220,206,92,24}}}; // widened to the labels by the drawing code
+ unsigned title_layout_language=~0u;
+ const char* tr(const char* en,const char* lt)const{return language==1?lt:en;}
+ static unsigned episode_race(unsigned e){static const unsigned r[]={1,0,2,2,1,0};return r[e%6];}
+ static int episode_center(unsigned slot){return 160+(int(slot%3)-1)*104;}
+ static UiRect episode_rect(unsigned slot){return {episode_center(slot)-50,30,100,140};}
+ static UiRect chevron_rect(bool next){return next?UiRect{288,54,32,64}:UiRect{0,54,32,64};}
+ float eased_page()const{const float t=std::max(0.f,std::min(1.f,page_pos));return t*t*(3-2*t);}
  void navigate(Screen to){if(leaving || transition<1 || screen==to)return;destination=to;leaving=true;transition=1;}
  void advance(float dt){
+  page_pos=page_pos<page?std::min(float(page),page_pos+dt/.38f):std::max(float(page),page_pos-dt/.38f);
   if(leaving){transition=std::max(0.f,transition-dt/.38f);if(transition<.00001f){screen=destination;leaving=false;transition=0;if(screen==Screen::custom)preview_dirty=true;}}
   else transition=std::min(1.f,transition+dt/.38f);
  }
@@ -193,7 +206,7 @@ struct Frontend {
   // Installed bundles keep authored assets read-only; user-added custom maps
   // and all profile/progress files remain on the SD card.
   if(userdata){const auto custom=user_root+"maps";if(auto* dir=opendir(custom.c_str())){closedir(dir);directory=custom;}}
-  if(FILE* f=std::fopen(settings.c_str(),"r")){unsigned v,r;if(std::fscanf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u",&v,&r)==2){brood=v==1;race=r<3?r:1;}char line[128];while(std::fgets(line,sizeof line,f)){unsigned value;if(std::sscanf(line,"difficulty=%u",&value)==1)difficulty=value==1?1:0;if(std::sscanf(line,"portraits=%u",&value)==1)show_portraits=value!=0;if(std::sscanf(line,"music=%u",&value)==1)music_volume=std::min(100u,value);if(std::sscanf(line,"effects=%u",&value)==1)effects_volume=std::min(100u,value);}std::fclose(f);}else save();scan();
+  if(FILE* f=std::fopen(settings.c_str(),"r")){unsigned v,r;if(std::fscanf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u",&v,&r)==2){brood=v==1;race=r<3?r:1;}char line[128];while(std::fgets(line,sizeof line,f)){unsigned value;if(std::sscanf(line,"difficulty=%u",&value)==1)difficulty=value==1?1:0;if(std::sscanf(line,"portraits=%u",&value)==1)show_portraits=value!=0;if(std::sscanf(line,"music=%u",&value)==1)music_volume=std::min(100u,value);if(std::sscanf(line,"effects=%u",&value)==1)effects_volume=std::min(100u,value);if(std::sscanf(line,"language=%u",&value)==1)language=value==1?1:0;}std::fclose(f);}else save();page=brood?1:0;page_pos=float(page);scan();
   if(FILE* progress=std::fopen(progress_path().c_str(),"r")){
    char line[80];
    while(std::fgets(line,sizeof line,progress)){
@@ -253,7 +266,7 @@ struct Frontend {
  }
  void save(){
   const auto temp=settings+".tmp";FILE* f=std::fopen(temp.c_str(),"w");if(!f){save_failed=true;return;}
-  const bool ok=std::fprintf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u\nname=Player1\ndifficulty=%u\nportraits=%u\nmusic=%u\neffects=%u\n",brood?1:0,race,difficulty,show_portraits?1:0,music_volume,effects_volume)>0;
+  const bool ok=std::fprintf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u\nname=Player1\ndifficulty=%u\nportraits=%u\nmusic=%u\neffects=%u\nlanguage=%u\n",brood?1:0,race,difficulty,show_portraits?1:0,music_volume,effects_volume,language)>0;
   const bool closed=std::fclose(f)==0;save_failed=!ok || !closed || std::rename(temp.c_str(),settings.c_str())!=0;
  }
  void stick(int dx,int dy,float dt){
@@ -284,9 +297,12 @@ struct Frontend {
   if(dialog==Dialog::version){if(UiRect{34,67,252,48}.hit(px,py))return 30;if(UiRect{34,128,252,48}.hit(px,py))return 31;if(UiRect{112,192,96,19}.hit(px,py))return 32;return -1;}
   if(dialog==Dialog::unsupported || dialog==Dialog::error)return UiRect{112,183,96,22}.hit(px,py)?32:-1;
   if(dialog==Dialog::exit){if(UiRect{45,174,100,23}.hit(px,py))return 33;return UiRect{175,174,100,23}.hit(px,py)?32:-1;}
+  if(dialog==Dialog::options){if(UiRect{34,78,252,30}.hit(px,py))return 161;return UiRect{112,183,96,22}.hit(px,py)?32:-1;}
   if(screen==Screen::campaign){
-   static const int ids[]={5,3,4};for(unsigned i=0;i<3;++i)if(campaign_button(i).hit(px,py))return ids[i];
-   for(unsigned i=0;i<3;++i)if(UiRect{8+int(i)*104,20,96,143}.hit(px,py))return int(i);
+   static const int ids[]={5,3,4};for(unsigned i=0;i<3;++i)if(title_buttons[i].hit(px,py))return ids[i];
+   if(page_pos!=float(page))return -1;
+   if(chevron_rect(page==0).hit(px,py))return page==0?156:157;
+   for(unsigned i=0;i<3;++i)if(episode_rect(i).hit(px,py))return int(150+page*3+i);
   }else{
    if(transition<1)return -1;
 
@@ -341,11 +357,13 @@ struct Frontend {
   if(dialog==Dialog::briefing && rich_briefing){if(briefing_loading)return;if(id==111)return_from_presentation();else if(briefing_ready() && id==116){briefing_loading=true;briefing_exit=0;campaign_start=true;play=false;}return;}
   if(dialog==Dialog::briefing){if(id==112 || id==113){open_briefing(campaign::adjacent(mission,id==112?-1:1));return;}if(id==110){if(briefing_page+1<briefing.size()){++briefing_page;briefing_started=false;}else {dialog=Dialog::none;campaign_start=true;play=true;}}else if(id==111)back();return;}
   if(dialog==Dialog::map_list){if(id>=70 && id<75 && scroll+unsigned(id-70)<maps.size()){selected_map=scroll+unsigned(id-70);preview_dirty=true;dialog=Dialog::none;}else if(id==90 || id==91){if(id==90)scroll=scroll>=5?scroll-5:0;else if(scroll+5<maps.size())scroll+=5;}else if(id==32)dialog=Dialog::none;return;}
+  if(dialog==Dialog::options){if(id==161){language=1-language;title_layout_language=~0u;save();}else if(id==32)dialog=Dialog::none;return;}
   if(dialog!=Dialog::none){if(dialog==Dialog::version && (id==30 || id==31)){brood=id==31;save();dialog=Dialog::none;}else if(id==33 && dialog==Dialog::exit)quit=true;else if(id==32)dialog=Dialog::none;return;}
-  if(screen==Screen::campaign){if(id==5){load=true;}else if(id<3){
-   static const unsigned original_races[]={0,1,2},brood_races[]={1,2,0};
-   open_episode(campaign::opening(brood,(brood?brood_races:original_races)[id]));
-  }else if(id==3){campaign_start=false;navigate(Screen::custom);}else if(id==4)dialog=Dialog::version;}
+  if(screen==Screen::campaign){if(id==5){load=true;}else if(id>=150 && id<156){
+   const unsigned e=unsigned(id-150);brood=e>=3;save();
+   open_episode(campaign::opening(brood,episode_race(e)));
+  }else if(id==156 || id==157){page=id==156?1:0;const auto r=episode_rect(1);x=float(r.x+r.w/2);y=float(r.y+r.h/2);}
+  else if(id==3){campaign_start=false;navigate(Screen::custom);}else if(id==4){dialog=Dialog::options;x=160;y=93;hover=161;}}
   else if(id==60){scroll=selected_map/5*5;dialog=Dialog::map_list;x=160;y=77+(selected_map-scroll)*24;}
   else if(id>=40 && id<52)adjust(unsigned(id-40)/2,id%2?1:-1);
   else if(id==10 && preview.valid && selected_map<maps.size() && !maps[selected_map].folder){save();play=true;}
@@ -380,6 +398,20 @@ struct Frontend {
    if(maps.empty())return;
    if(direction==1 || direction==3){activate(direction==1?91:90);x=160;y=77;}
    else {unsigned row=y<67 || y>=187?0:unsigned(y-67)/24;unsigned index=std::min(scroll+row,unsigned(maps.size()-1));index=(index+maps.size()+(direction==0?-1:1))%maps.size();scroll=index/5*5;x=160;y=77+(index-scroll)*24;}
+   hover=hit(int(x),int(y));return;
+  }
+  if(screen==Screen::campaign && dialog==Dialog::none && !leaving && transition==1){
+   // Title menu: left/right along the episodes (sliding to the other page)
+   // or the buttons, up/down between the two rows.
+   static const int order[]={5,3,4};
+   int at=-1;for(int i=0;i<3;++i)if(hover==order[i])at=i;
+   auto focus=[&](UiRect r){x=float(r.x+r.w/2);y=float(r.y+r.h/2);};
+   const unsigned episode=hover>=150 && hover<156?unsigned(hover-150):page*3+1;
+   if(direction==1 || direction==3){const int d=direction==1?1:-1;
+    if(at>=0)focus(title_buttons[unsigned(std::max(0,std::min(2,at+d)))]);
+    else {const int e=std::max(0,std::min(5,int(episode)+d));page=unsigned(e)/3;focus(episode_rect(unsigned(e)%3));}
+   }else if(direction==2 && at<0)focus(title_buttons[episode%3]);
+   else if(direction==0 && at>=0)focus(episode_rect(unsigned(at)));
    hover=hit(int(x),int(y));return;
   }
   if(screen!=Screen::custom || dialog!=Dialog::none || leaving || transition<1)return;

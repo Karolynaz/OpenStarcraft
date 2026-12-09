@@ -180,6 +180,119 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
   art.draw_preview(x,y,w,h);ui_border({int(x)-1,int(y)-1,int(w)+2,int(h)+2},C2D_Color32(150,35,24,255));
  }
 }
+// ---- Title menu (drawn by code, as on the Mac) ------------------------------
+inline unsigned ui_mix(unsigned a,unsigned b,float t){t=std::max(0.f,std::min(1.f,t));auto ch=[&](int s){return unsigned(float(a>>s&255)*(1-t)+float(b>>s&255)*t+.5f)<<s;};return ch(0)|ch(8)|ch(16)|ch(24);}
+inline void ui_polyline(const float* p,unsigned n,unsigned c,float w,bool closed=false){for(unsigned i=0;i+1<n;++i)C2D_DrawLine(p[2*i],p[2*i+1],c,p[2*i+2],p[2*i+3],c,w,0);if(closed && n>2)C2D_DrawLine(p[2*n-2],p[2*n-1],c,p[0],p[1],c,w,0);}
+// Convex polygon, coloured from `top` to `bottom` between y0 and y1.
+inline void ui_fill(const float* p,unsigned n,unsigned top,unsigned bottom,float y0,float y1){
+ auto c=[&](float y){return ui_mix(top,bottom,(y-y0)/std::max(1.f,y1-y0));};
+ for(unsigned i=1;i+1<n;++i)C2D_DrawTriangle(p[0],p[1],c(p[1]),p[2*i],p[2*i+1],c(p[2*i+1]),p[2*i+2],p[2*i+3],c(p[2*i+3]),0);
+}
+// Ellipse ring from line segments; `gaps` cuts it into segments.
+inline void ui_ring(float cx,float cy,float rx,float ry,unsigned c,float w,bool gaps=false){
+ const unsigned n=36;
+ for(unsigned i=0;i<n;++i){if(gaps && i%3==2 && (i<6 || i>16))continue;const float a=i*6.2831853f/n,b=(i+1)*6.2831853f/n;
+  C2D_DrawLine(cx+rx*std::cos(a),cy+ry*std::sin(a),c,cx+rx*std::cos(b),cy+ry*std::sin(b),c,w,0);}
+}
+inline void title_chamfer(UiRect r,float cut,float* p){const float x0=r.x,y0=r.y,x1=r.x+r.w,y1=r.y+r.h;const float v[12]={x0+cut,y0,x1,y0,x1,y1-cut,x1-cut,y1,x0,y1,x0,y0+cut};std::memcpy(p,v,sizeof v);}
+// Content box of each figure video at the 3DS export scale (left, top,
+// right, bottom), so all six can be drawn the same height.
+struct FigureBox{const char* name;float l,t,r,b;};
+inline const FigureBox& title_figure_box(unsigned e){
+ static const FigureBox boxes[6]={{"v0_Terr",1,1,74,64},{"v0_Zerg",3,1,62,72},{"v0_Prot",3,2,56,66},{"v1_Prot",11,0,45,77},{"v1_Terr",10,0,44,79},{"v1_Zerg",6,3,55,91}};
+ return boxes[e%6];
+}
+inline void draw_title_menu(Frontend& f,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
+ const auto line=C2D_Color32(28,60,58,255),green=C2D_Color32(44,240,170,255),label_green=C2D_Color32(48,230,166,255),dim=C2D_Color32(76,122,108,255);
+ const auto lavender=C2D_Color32(170,170,230,255),white=C2D_Color32(255,255,255,255),purple=C2D_Color32(160,70,255,255);
+ const bool idle=f.dialog==Frontend::Dialog::none && !f.leaving && f.transition==1;
+ const int act=idle?f.hover:-1;
+ const float shift=340*f.slide();
+ // Buttons grow to fit their labels (longer in Lithuanian).
+ const char* labels[3]={f.tr("LOAD","ĮKELTI"),f.tr("PLAY CUSTOM","PASIRINKTINIS ŽAIDIMAS"),f.tr("OPTIONS","NUSTATYMAI")};
+ static float button_size=.42f;
+ if(f.title_layout_language!=f.language){
+  if(auto measure=C2D_TextBufNew(64)){
+   // Widen to the labels; when they do not fit the screen, shrink the
+   // padding and then the text.
+   int w[3],total=0,gap=8;
+   for(float size:{.42f,.38f,.34f}){
+    for(int pad:{20,10}){total=0;for(unsigned i=0;i<3;++i){w[i]=std::max(pad==20?84:64,int(ui_width(measure,labels[i],size))+pad);total+=w[i];}
+     gap=pad==20?8:4;button_size=size;if(total+2*gap<=312)break;}
+    if(total+2*gap<=312)break;
+   }
+   C2D_TextBufDelete(measure);
+   int x=160-(total+2*gap)/2;
+   for(unsigned i=0;i<3;++i){f.title_buttons[i]={x,206,w[i],24};x+=w[i]+gap;}
+   f.title_layout_language=f.language;
+  }
+ }
+ // Frame and tabs on top.
+ const char* single=f.tr("SINGLEPLAYER","VIENAS ŽAIDĖJAS");const char* multi=f.tr("MULTIPLAYER","KELI ŽAIDĖJAI");
+ const float tab_size=.42f,ul=26;
+ const float tl=50-shift,tr=270+shift;
+ {const float p[]={4,5,tl-14,5,tl-2,ul};ui_polyline(p,3,line,1.2f);}
+ {const float p[]={316,5,tr+14,5,tr+2,ul};ui_polyline(p,3,line,1.2f);}
+ C2D_DrawLine(tl+4,ul,line,tr-4,ul,line,1,0);
+ {const float x0=tl+6,x1=160-2;
+  C2D_DrawRectangle(x0,ul-20,0,x1-x0,20,C2D_Color32(0,0,0,0),C2D_Color32(0,0,0,0),C2D_Color32(12,90,64,255),C2D_Color32(12,90,64,255));
+  C2D_DrawRectSolid(x0-1,ul-2,0,x1-x0+2,3,green);C2D_DrawRectSolid(x0-2,ul-4,0,x1-x0+4,7,C2D_Color32(44,240,170,40));
+  ui_centered(text,single,{int(x0),int(ul-20),int(x1-x0),18},tab_size,white);
+  ui_centered(text,multi,{162,int(ul-20),int(tr-6-162),18},tab_size,dim);
+ }
+ // Episodes, three at a time; the chevron slides to the others.
+ const float feet=124,height=82,e_pos=f.eased_page();
+ for(unsigned e=0;e<6;++e){
+  const float cx=160+(int(e%3)-1)*104+(float(e/3)-e_pos)*320+(e%3==0?-shift:e%3==2?shift:0);
+  if(cx<-60 || cx>380)continue;
+  const bool hover=act==int(150+e);
+  ui_ring(cx,feet,46,13,line,1);
+  ui_ring(cx,feet,35,10,C2D_Color32(160,70,255,hover?120:50),7);
+  ui_ring(cx,feet,35,10,hover?C2D_Color32(196,120,255,255):purple,3,true);
+  C2D_DrawEllipseSolid(cx-17,feet-5,0,34,8,C2D_Color32(0,0,0,150));
+  const auto& box=title_figure_box(e);const float s=height/(box.b-box.t);
+  unsigned w=0,h=0;
+  if(animation.size(box.name,w,h)){
+   // Anchor: bottom centre of the video frame, as on the original screen.
+   const float ax=cx-((box.l+box.r)/2-w/2.f)*s,ay=feet+3+(h-box.b)*s;
+   animation.draw(box.name,e,frame,ax-w*s/2,ay-h*s,hover?1.f:.7f,s,s);
+   if(hover){char on[40];std::snprintf(on,sizeof on,"%sOn",box.name);unsigned ow=0,oh=0;if(animation.size(on,ow,oh))animation.draw(on,6,frame,ax-ow*s/2,ay-oh*s,1,s,s);}
+  }
+  static const char* roman[]={"I","II","III","IV","V","VI"};
+  const unsigned race=Frontend::episode_race(e);
+  ui_text(text,race==0?f.tr("Zerg","Zergai"):race==2?f.tr("Protoss","Protosai"):f.tr("Terran","Teranai"),cx,144,.55f,hover?C2D_Color32(140,255,214,255):label_green,true);
+  char episode[32];std::snprintf(episode,sizeof episode,"%s%s",f.tr("Episode ","Epizodas "),roman[e]);
+  ui_text(text,episode,cx,164,.42f,hover?C2D_Color32(212,212,255,255):lavender,true);
+ }
+ for(unsigned next=0;next<2;++next){
+  const float a=next?1-e_pos:e_pos;if(a<.02f)continue;
+  const bool h=act==(next?156:157);const float x=next?306+shift:14-shift,s=next?1.f:-1.f,y=86;
+  C2D_DrawTriangle(x-6*s,y-13,C2D_Color32(34,216,152,unsigned(255*a)),x+8*s,y,C2D_Color32(34,216,152,unsigned(255*a)),x-6*s,y+13,C2D_Color32(34,216,152,unsigned(255*a)),0);
+  if(h)C2D_DrawTriangle(x-6*s,y-13,C2D_Color32(140,255,214,200),x+8*s,y,C2D_Color32(140,255,214,200),x-6*s,y+13,C2D_Color32(140,255,214,200),0);
+ }
+ // Buttons, with the frame stepping down beside them.
+ const float by=206,bl=f.title_buttons[0].x-shift,br=f.title_buttons[2].x+f.title_buttons[2].w+shift;
+ if(bl>24){const float p[]={4,by-8,bl-16,by-8,bl-6,by+18,bl,by+18};ui_polyline(p,4,line,1.2f);const float q[]={316,by-8,br+16,by-8,br+6,by+18,br,by+18};ui_polyline(q,4,line,1.2f);}
+ else C2D_DrawLine(4,by-8,line,316,by-8,line,1.2f,0);
+ C2D_DrawLine(160,by+28,line,160,238,line,1.2f,0);
+ static const int ids[]={5,3,4};
+ for(unsigned i=0;i<3;++i){
+  UiRect r=f.title_buttons[i];r.x+=int(i==0?-shift:i==2?shift:0);r.y+=int(i==1?shift*.3f:0);
+  float p[12];title_chamfer(r,5,p);
+  const bool on=act==ids[i];
+  if(on){
+   for(float w=6;w>=2;w-=2)ui_polyline(p,6,C2D_Color32(44,240,170,30),w*2,true);
+   ui_fill(p,6,C2D_Color32(18,112,78,255),C2D_Color32(8,58,42,255),r.y,r.y+r.h);
+   ui_polyline(p,6,C2D_Color32(64,255,186,255),1.6f,true);
+   const float a[]={r.x-3.f,r.y+10.f,r.x-3.f,r.y+2.f,r.x+3.f,r.y-3.f,r.x+34.f,r.y-3.f};ui_polyline(a,4,green,1.8f);
+   const float b[]={r.x+r.w+3.f,r.y+r.h-10.f,r.x+r.w+3.f,r.y+r.h-2.f,r.x+r.w-3.f,r.y+r.h+3.f,r.x+r.w-34.f,r.y+r.h+3.f};ui_polyline(b,4,green,1.8f);
+  }else{
+   ui_fill(p,6,C2D_Color32(10,16,22,255),C2D_Color32(10,16,22,255),r.y,r.y+r.h);
+   ui_polyline(p,6,C2D_Color32(52,86,80,255),1.2f,true);
+  }
+  ui_centered(text,labels[i],r,button_size,on?white:C2D_Color32(106,148,136,255));
+ }
+}
 inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
  const auto green=C2D_Color32(104,180,68,255),bright=C2D_Color32(195,255,146,255),white=C2D_Color32(183,185,241,255),dim=C2D_Color32(76,88,69,255);
  auto label=[&](const char* text_,int id,float x,float y,float size=.40f){ui_text(text,text_,x,y,size,f.hover==id?bright:green,true);};
@@ -201,30 +314,7 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
  }
  const bool campaign=f.screen==Frontend::Screen::campaign;
  if(campaign){
-  const float shift=340*f.slide();art.draw("campaign_left",-shift,0);art.draw("campaign_right",160+shift,0);
-  const char* races[3]={f.brood?"Terr":"Zerg",f.brood?"Prot":"Terr",f.brood?"Zerg":"Prot"};
-  const char* names[3]={f.brood?"Terran":"Zerg",f.brood?"Protoss":"Terran",f.brood?"Zerg":"Protoss"};
-  const char* episodes[3]={f.brood?"Episode V":"Episode II",f.brood?"Episode IV":"Episode I",f.brood?"Episode VI":"Episode III"};
-  for(int i=0;i<3;++i){const float cx=56+i*104+(i==2?shift:-shift),feet=113;char key[64];unsigned w=0,h=0;
-   // One disk slot is shared: every actor draws the same immutable frame.
-   if(animation.size("disk",w,h))animation.draw("disk",3,frame,cx-w/2.f,feet-4);
-   const bool hover=f.hover==i && f.dialog==Frontend::Dialog::none;
-   std::snprintf(key,sizeof key,"v%u_%s%s",f.brood?1:0,races[i],"");
-   if(animation.size(key,w,h))animation.draw(key,unsigned(i),frame,cx-w/2.f,feet-h,hover?1.f:.64f);
-   if(hover){std::snprintf(key,sizeof key,"v%u_%sOn",f.brood?1:0,races[i]);if(animation.size(key,w,h))animation.draw(key,4+unsigned(i),frame,cx-w/2.f,feet-h);}
-   label(names[i],i,cx,130,.57f);ui_text(text,episodes[i],cx,149,.42f,white,true);
-  }
-  // A single frame holds both side controls and the centered lower control.
-  C2D_DrawRectSolid(8-shift,164,0,304,74,C2D_Color32(3,7,12,245));
-  art.draw("title_panel",8-shift,164);
-  const char* button_names[]={"Load","Play Custom","Options"};
-  for(unsigned i=0;i<3;++i){auto r=Frontend::campaign_button(i);r.x+=int(i==1?shift:-shift);
-   C2D_DrawRectSolid(r.x,r.y,0,r.w,r.h,C2D_Color32(2,5,5,255));art.draw("title_button",r.x,r.y);
-   art.draw(i==0?"title_leg_left":i==1?"title_leg_right":"title_leg_bottom",i==0?r.x-12:i==1?r.x+r.w:r.x+(r.w-26)/2,i==2?r.y+r.h:r.y+2);
-   const bool hovered=!f.leaving && f.transition==1 && f.dialog==Frontend::Dialog::none && Frontend::campaign_button(i).hit(int(f.x),int(f.y));
-   const auto color=hovered?bright:green;
-   ui_centered(text,button_names[i],r,.55f,color);
-  }
+  draw_title_menu(f,animation,text,frame);
  }else{
   art.draw("custom_bottom",0,0);
   const float shift=340*f.slide();
@@ -290,6 +380,10 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
    }
    label("<",90,50,195,.52f);label("Cancel",32,160,195,.47f);label(">",91,270,195,.52f);
   }
+  else if(f.dialog==Frontend::Dialog::options){ui_text(text,f.tr("Options","Nustatymai"),160,43,.55f,white,true);
+   char row[64];std::snprintf(row,sizeof row,"%s: %s",f.tr("Language","Kalba"),f.language==1?"Lietuvių":"English");
+   if(f.hover==161)ui_border({34,78,252,30},bright);ui_centered(text,row,{34,78,252,30},.50f,f.hover==161?bright:green);
+   ui_text(text,f.tr("A: change","A: keisti"),160,118,.40f,white,true);label("OK",32,160,185,.45f);}
   else if(f.dialog==Frontend::Dialog::version){ui_text(text,"Select Game",160,43,.55f,white,true);art.draw("logo_sc",37,63);label("Original",30,160,108,.42f);art.draw("logo_bw",37,123);label("Expansion",31,160,173,.42f);label("Cancel",32,160,194);}
   else if(f.dialog==Frontend::Dialog::error){ui_text(text,"Cannot start match",160,51,.50f,white,true);C2D_Text t;C2D_TextParse(&t,text,f.error);C2D_DrawText(&t,C2D_WithColor|C2D_WordWrap,29,85,0,.42f,.42f,white,260.f);label("OK",32,160,185,.45f);}
   else if(f.dialog==Frontend::Dialog::unsupported){ui_text(text,f.saved_notice?"Load Saved":"Campaign",160,58,.55f,white,true);ui_text(text,"Available now: Original Terran 1",160,103,.44f,white,true);ui_text(text,"Choose Original in Options.",160,121,.44f,white,true);label("OK",32,160,185,.45f);}

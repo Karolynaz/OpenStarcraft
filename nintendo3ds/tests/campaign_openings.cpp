@@ -14,7 +14,7 @@ int main(int argc,char**argv){
  assert(directory);
  const std::string work=std::string(directory)+"/";
  for(unsigned i=0;i<campaign::count;++i){const auto& m=campaign::missions[i];std::string path=std::string(argv[2])+"/"+m.key+".chk";
-  Frontend front;front.base=std::string(argv[2])+"/../maps";front.brood=m.brood;unsigned card=m.brood?(m.race==1?0:m.race==2?1:2):(m.race==0?0:m.race==1?1:2);
+  Frontend front;front.base=std::string(argv[2])+"/../maps";front.brood=m.brood;const int card=150+int(m.brood?(m.race==2?3:m.race==1?4:5):(m.race==1?0:m.race==0?1:2));
   for(unsigned j=0;j<i;++j)
    if(campaign::missions[j].brood==m.brood && campaign::missions[j].race==m.race){
     if(campaign::same_chapter(j,i))front.next_missions[(m.brood?3:0)+m.race]=m.key;
