@@ -967,24 +967,52 @@ struct App {
 			if (x < screen_w && y < screen_h) out[y * screen_w + x] = (j == 0 || j == i / 2 + (i < 8 ? i / 2 : 0)) ? 0xff10a010u : 0xff40ff40u;
 		}
 	}
+	// Lists in the title menu's style: a framed panel with its heading on a
+	// lit tab, rows that light up green under the mouse or keyboard.
+	void draw_menu_panel(uint32_t* out, const std::string& heading, int x0, int y0, int x1, int y1) {
+		Canvas cv{out, screen_w, screen_h};
+		const auto shape = chamfer_rect(float(x0), float(y0), float(x1), float(y1), 14);
+		cv.fill_poly(shape, t_bg, 0.9f);
+		cv.polyline(shape, t_line, 1.4f, 1, true);
+		const int tw = title_tab.width(heading) + 48, tx = (x0 + x1) / 2 - tw / 2;
+		const float ty = float(y0) + 34;
+		cv.fill_poly({{float(tx) + 4, float(y0) + 4}, {float(tx + tw) - 4, float(y0) + 4}, {float(tx + tw), ty}, {float(tx), ty}}, [&](int y) { return mix(t_bg, 0xff0c5a40u, (y - y0 - 4) / 30.f); });
+		const std::vector<Pt> bar = {{float(tx) - 2, ty - 3}, {float(tx + tw) + 2, ty - 3}, {float(tx + tw) - 5, ty + 3}, {float(tx) + 5, ty + 3}};
+		cv.glow(bar, t_green, 1.f, 7);
+		cv.fill_poly(bar, t_green);
+		cv.line(float(x0) + 18, ty, float(tx) - 8, ty, t_line, 1);
+		cv.line(float(tx + tw) + 8, ty, float(x1) - 18, ty, t_line, 1);
+		plain_center(cv, title_tab, heading, (x0 + x1) / 2, y0 + 10, 0xffffffffu);
+	}
+	int panel_bottom() const {
+		if (screen == Screen::objectives) return screen_h - 40;
+		const int rows = std::min(int(items.size()), visible_rows());
+		return std::min(screen_h - 40, menu_top() + rows * row_h() + 24);
+	}
 	void draw_list(uint32_t* out) {
-		const uint32_t gold = 0xffe8c860u, hi = 0xffffffffu, off = 0xff707070u, value = 0xff60d8ffu;
+		Canvas cv{out, screen_w, screen_h};
 		for (int i = scroll; i < int(items.size()) && i < scroll + visible_rows(); ++i) {
-			const auto& it = items[i];
+			const auto& it = items[size_t(i)];
 			const int y = item_y(i);
-			const bool active = i == selected || i == hover;
-			if (active && it.enabled) shade_rect(out, 90, y - 3, 550, y + row_h() - 5, 0.55f);
-			const uint32_t c = !it.enabled ? off : active ? hi : gold;
-			if (it.value.empty()) text_center(out, assets.font16, it.label, 320, y, c);
+			const bool active = (i == selected || i == hover) && it.enabled;
+			const float x0 = 96, x1 = float(screen_w) - 96, y0 = float(y) - 4, y1 = float(y + row_h()) - 6;
+			if (active) {
+				const auto shape = chamfer_rect(x0, y0, x1, y1, 6);
+				cv.fill_poly(shape, [&](int yy) { return mix(0xff12704eu, 0xff083a2au, (yy - y0) / (y1 - y0)); });
+				cv.polyline(shape, 0xff40ffbau, 1.4f, 1, true);
+			}
+			const uint32_t c = !it.enabled ? 0xff4a5a56u : active ? 0xffffffffu : 0xff7ab4a4u;
+			const int ty = int(y0) + (int(y1 - y0) - title_button.height()) / 2 + 1;
+			if (it.value.empty()) plain_center(cv, title_episode, it.label, screen_w / 2, ty - 2, c);
 			else {
-				text(out, assets.font16, it.label, 110, y, c);
+				plain_text(cv, title_episode, it.label, int(x0) + 14, ty - 2, c);
 				std::string v = it.value;
-				while (assets.font10.width(v) > 300 && v.size() > 4) v = "..." + v.substr(4);
-				text(out, assets.font10, v, 530 - assets.font10.width(v), y + 4, it.enabled ? value : off);
+				while (title_note.width(v) > 260 && v.size() > 4) v = "..." + v.substr(4);
+				plain_text(cv, title_note, v, int(x1) - 14 - title_note.width(v), ty, !it.enabled ? 0xff4a5a56u : active ? 0xffd4d4ffu : t_lavender);
 			}
 		}
-		if (scroll > 0) text_center(out, assets.font10, "^", 320, menu_top() - 18, gold);
-		if (scroll + visible_rows() < int(items.size())) text_center(out, assets.font10, "v", 320, item_y(scroll + visible_rows()), gold);
+		if (scroll > 0) plain_center(cv, title_note, "▲", screen_w / 2, menu_top() - 20, t_dim);
+		if (scroll + visible_rows() < int(items.size())) plain_center(cv, title_note, "▼", screen_w / 2, item_y(scroll + visible_rows()) - 2, t_dim);
 	}
 	// An original glue panel (PCX with its own palette; index 0 is clear).
 	void draw_panel(uint32_t* out, const std::string& name, int x, int y, const Pcx* screen_palette) {
@@ -1074,11 +1102,10 @@ struct App {
 	}
 	void draw_buttons(uint32_t* out) {
 		for (int i = 0; i < int(items.size()); ++i) {
-			const int bx = 200 + i * 130;
-			const bool active = i == selected || i == hover;
-			shade_rect(out, bx, 420, bx + 110, 446, active ? 0.3f : 0.55f);
-			frame_rect(out, bx, 420, bx + 110, 446, active ? 0xff60ff60u : 0xff408040u);
-			text_center(out, assets.font10, items[i].label, bx + 55, 427, active ? 0xffffffffu : 0xffe8c860u);
+			MenuItem it = items[size_t(i)];
+			it.x0 = 200 + i * 130; it.x1 = it.x0 + 110; it.y0 = 420; it.y1 = 446;
+			Canvas cv{out, screen_w, screen_h};
+			draw_button(cv, it, i == selected || i == hover);
 		}
 	}
 	// ---- Title menu drawing -------------------------------------------------
@@ -1203,11 +1230,9 @@ struct App {
 		case Screen::pause: case Screen::save: case Screen::load: case Screen::replays: case Screen::options: case Screen::end_mission: case Screen::objectives:
 			if (game) {
 				game->render(out);
-				shade_rect(out, 0, 0, screen_w, screen_h, 0.45f);
-				shade_rect(out, 70, 60, 570, 440, 0.4f);
-				frame_rect(out, 70, 60, 570, 440, 0xff408040u);
-			} else draw_background(out, "glue\\palmm\\backgnd.pcx", 0.4f);
-			text_center(out, assets.font16, title, 320, 76, gold);
+				shade_rect(out, 0, 0, screen_w, screen_h, 0.35f);
+			} else Canvas{out, screen_w, screen_h}.clear(t_bg);
+			draw_menu_panel(out, title, 70, 62, screen_w - 70, panel_bottom());
 			if (screen == Screen::objectives) {
 				wrapped(out, engine ? engine->campaign_objectives() : "", 100, 120, 440, 0xffffffffu);
 				draw_buttons(out);
@@ -1276,10 +1301,8 @@ struct App {
 			draw_buttons(out);
 			break;
 		default:
-			draw_background(out, "glue\\palmm\\backgnd.pcx", screen == Screen::main ? 1.f : 0.4f);
-			if (screen == Screen::main) {
-				text_center(out, assets.font16, "OpenBW for macOS", 320, 160, gold);
-			} else text_center(out, assets.font16, title, 320, 70, gold);
+			Canvas{out, screen_w, screen_h}.clear(t_bg);
+			draw_menu_panel(out, title, 70, 62, screen_w - 70, panel_bottom());
 			draw_list(out);
 			if (!message.empty()) wrapped(out, message, 80, 440, 480, 0xffff7070u);
 			break;
