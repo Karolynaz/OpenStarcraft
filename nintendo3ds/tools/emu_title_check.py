@@ -2,7 +2,8 @@ import asyncio, sys, subprocess, time
 from pathlib import Path
 sys.path.insert(0, str(Path.home() / "code projects/autoemu/diag/film"))
 import film_common as fc
-ROM = "/Users/karolynaz/Library/Mobile Documents/com~apple~CloudDocs/vibe coding/starcraft3ds/nintendo3ds/out/openbw-3ds.3dsx"
+import os
+ROM = os.environ.get("ROM", "/Users/karolynaz/Library/Mobile Documents/com~apple~CloudDocs/vibe coding/starcraft3ds/nintendo3ds/out/openbw-3ds.3dsx")
 DATA = Path("/Users/karolynaz/Library/Mobile Documents/com~apple~CloudDocs/vibe coding/starcraft3ds/nintendo3ds/local-data/3ds/openbw")
 OUT = Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 steps = sys.argv[2:]
@@ -25,6 +26,8 @@ async def main():
             elif op == "shot": await e.shot(a[0])
             elif op == "press": await e.press(a[0], int(a[1]) if len(a) > 1 else 120)
             elif op == "touch": await e.touch(float(a[0]) / 320, float(a[1]) / 240)
+            elif op == "status":
+                t, _ = await e.call("emulator_get_status"); print(" | ".join(l for l in t.splitlines() if "FPS" in l or "Speed" in l), flush=True)
             elif op == "pad": await e.pad(a[0], int(a[1]) if len(a) > 1 else 600)
         await e.call("emulator_stop")
 asyncio.run(main())

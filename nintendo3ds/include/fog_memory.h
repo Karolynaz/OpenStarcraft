@@ -55,7 +55,7 @@ public:
             if(!building.active)continue;
             archive.fields(building.id,building.x,building.y,building.owner,building.type,
                            building.stamp,building.count,building.visible);
-            if(building.type>=228 || building.id.index()>=Engine::unit_capacity || building.count>building.images.size())throw std::runtime_error("Invalid remembered building");
+            if(building.type>=228 || building.id.index()>Engine::unit_capacity || building.count>building.images.size())throw std::runtime_error("Invalid remembered building");
             for(unsigned i=0;i<building.count;++i){
                 auto& image=building.images[i];
                 archive.fields(image.x,image.y,image.image,image.frame,image.owner,image.flipped,
@@ -83,7 +83,7 @@ public:
         const unsigned w=st.game->map_tile_width,h=st.game->map_tile_height;
         if(width_!=w || height_!=h){creep_.assign(size_t(w)*h,0);pending_.resize((creep_.size()+block_size-1)/block_size);first_update_=true;width_=w;height_=h;}
         update_creep(st);
-        std::array<short,Engine::unit_capacity> slots;
+        std::array<short,Engine::unit_capacity+1> slots; // unit_id_32 indices are 1-based
         slots.fill(-1);
         for(size_t i=0;i<buildings_.size();++i){
             auto& b=buildings_[i];

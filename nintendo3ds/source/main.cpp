@@ -900,7 +900,7 @@ int main() {
             if(frame_pacer.needs_sync(C3D_FrameCounter(0),C3D_FrameCounter(1),render_interval)){
                 const u64 sync_begin=now_us();
                 do C3D_FrameSync();
-                while(frame_pacer.needs_sync(C3D_FrameCounter(0),C3D_FrameCounter(1),render_interval));
+                while(frame_pacer.too_soon(C3D_FrameCounter(0),C3D_FrameCounter(1),render_interval));
                 sync_us=now_us()-sync_begin;
             }
             const u64 gpu_wait_begin=log?now_us():0;

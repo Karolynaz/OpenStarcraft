@@ -11,6 +11,11 @@ public:
     bool needs_sync(std::uint32_t top,std::uint32_t bottom,unsigned interval=1) const {
         return !started_ || top-top_<interval || bottom-bottom_<interval;
     }
+    // True while the previous frame is still too recent. Never true before
+    // the first frame, so a wait loop on it always ends.
+    bool too_soon(std::uint32_t top,std::uint32_t bottom,unsigned interval=1) const {
+        return started_ && (top-top_<interval || bottom-bottom_<interval);
+    }
     void began(std::uint32_t top,std::uint32_t bottom) {
         top_=top;bottom_=bottom;started_=true;
     }

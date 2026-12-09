@@ -4,6 +4,9 @@
 int main() {
     port3ds::FramePacer pacer;
     assert(pacer.needs_sync(100,100));pacer.began(101,101);
+    // The wait loop runs while too_soon(): before the first frame it must end
+    // after one sync (needs_sync stays true then, which hung the first frame).
+    {port3ds::FramePacer fresh;assert(fresh.needs_sync(5,5,2) && !fresh.too_soon(5,5,2));fresh.began(5,5);assert(fresh.too_soon(6,6,2) && !fresh.too_soon(7,7,2));}
     assert(pacer.needs_sync(101,101)); // A fast frame must wait.
     assert(pacer.needs_sync(102,101)); // Both displays must advance.
     assert(!pacer.needs_sync(102,102)); // Work already consumed a refresh.
