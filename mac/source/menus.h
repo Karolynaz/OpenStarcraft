@@ -1133,7 +1133,15 @@ struct App {
 		cv.fill_poly(sh, 0xff000000u, 0.55f);
 	}
 	void draw_figure(Canvas& cv, unsigned e, float cx, float foot, bool active) {
-		figures.draw(root, e, active, elapsed_ms, cx, foot, 168, active ? 1.f : 0.72f, [&](int x, int y, uint32_t c, float a) { cv.blend(x, y, c, a); });
+		// The hover videos reach past the figure; keep them inside its column
+		// so they never spill onto a neighbour or the screen edge.
+		const float half = std::min(200.f, screen_w * 0.31f) / 2;
+		const int left = std::max(0, int(cx - half)), right = std::min(screen_w, int(cx + half));
+		figures.draw(root, e, active, elapsed_ms, cx, foot, 168, active ? 1.f : 0.72f, [&](int x, int y, uint32_t c, float a) {
+			if (x < left || x >= right) return;
+			const float edge = std::min(x - left, right - 1 - x) / 12.f; // soft fade at the column edge
+			cv.blend(x, y, c, edge < 1 ? a * edge : a);
+		});
 	}
 	void draw_button(Canvas& cv, const MenuItem& it, bool active) {
 		const float x0 = float(it.x0), y0 = float(it.y0), x1 = float(it.x1), y1 = float(it.y1);

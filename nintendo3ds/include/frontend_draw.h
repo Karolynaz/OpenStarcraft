@@ -256,7 +256,13 @@ inline void draw_title_menu(Frontend& f,MenuAnimation& animation,C2D_TextBuf tex
    // Anchor: bottom centre of the video frame, as on the original screen.
    const float ax=cx-((box.l+box.r)/2-w/2.f)*s,ay=feet+3+(h-box.b)*s;
    animation.draw(box.name,e,frame,ax-w*s/2,ay-h*s,hover?1.f:.7f,s,s);
-   if(hover){char on[40];std::snprintf(on,sizeof on,"%sOn",box.name);unsigned ow=0,oh=0;if(animation.size(on,ow,oh))animation.draw(on,6,frame,ax-ow*s/2,ay-oh*s,1,s,s);}
+   if(hover){char on[40];std::snprintf(on,sizeof on,"%sOn",box.name);unsigned ow=0,oh=0;if(animation.size(on,ow,oh)){
+    // The hover video reaches past the figure: clip it to the figure's
+    // column. The bottom framebuffer is rotated (240x320), hence the swap.
+    const int x0=std::max(0,int(cx)-52),x1=std::min(320,int(cx)+52);
+    C2D_Flush();C3D_SetScissor(GPU_SCISSOR_NORMAL,0,320-x1,240,320-x0);
+    animation.draw(on,6,frame,ax-ow*s/2,ay-oh*s,1,s,s);
+    C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);}}
   }
   static const char* roman[]={"I","II","III","IV","V","VI"};
   const unsigned race=Frontend::episode_race(e);
