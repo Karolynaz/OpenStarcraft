@@ -350,6 +350,10 @@ bool Engine::load(const char* data_root, const char* map_path, Scenario scenario
     auto rules=scripted?savegame::Rules::staggered_campaign:savegame::Rules::current;
     if(!scripted && setup && setup->enabled)rules=savegame::Rules::melee_contacts;
     if(scenario==Scenario::bw_zerg_bonus)rules=savegame::Rules::staggered_dark_origin;
+#ifdef OPENBW_MAC_LOBBY
+    if(rules==savegame::Rules::staggered_campaign)rules=savegame::Rules::lively_campaign;
+    if(rules==savegame::Rules::staggered_dark_origin)rules=savegame::Rules::lively_dark_origin;
+#endif
     return load_with_rules(data_root,map_path,scenario,setup,progress,rules);
 }
 bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules,const std::vector<std::uint8_t>* saved_map) {
@@ -363,8 +367,8 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
     const bool custom=!campaign && setup && setup->enabled;
     const bool ums=custom && setup->game_type==2;
     const bool scripted=campaign || ums;
-    const bool honor_game_pause=rules==savegame::Rules::dark_origin_pause || rules==savegame::Rules::hostile_dark_origin || rules==savegame::Rules::staggered_dark_origin;
-    const bool load_preplaced_hangars=rules==savegame::Rules::preplaced_hangars || rules==savegame::Rules::hostile_campaign || rules==savegame::Rules::staggered_campaign || honor_game_pause;
+    const bool honor_game_pause=rules==savegame::Rules::dark_origin_pause || rules==savegame::Rules::hostile_dark_origin || rules==savegame::Rules::staggered_dark_origin || rules==savegame::Rules::lively_dark_origin;
+    const bool load_preplaced_hangars=rules==savegame::Rules::preplaced_hangars || rules==savegame::Rules::hostile_campaign || rules==savegame::Rules::staggered_campaign || rules==savegame::Rules::lively_campaign || honor_game_pause;
     impl_->loaded = false;
     impl_->fog=scripted || scenario==Scenario::melee || scenario==Scenario::versus_ai || scenario==Scenario::protoss_versus_ai || scenario==Scenario::zerg_versus_ai;
     if(custom && setup->observer)impl_->fog=false;
@@ -668,7 +672,8 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         if(scripted){
             impl_->sound->campaign_ai.load(load_asset);
             auto& ai=impl_->sound->campaign_ai;
-            ai.stagger=rules==savegame::Rules::staggered_campaign || rules==savegame::Rules::staggered_dark_origin;
+            ai.lively=rules==savegame::Rules::lively_campaign || rules==savegame::Rules::lively_dark_origin;
+            ai.stagger=ai.lively || rules==savegame::Rules::staggered_campaign || rules==savegame::Rules::staggered_dark_origin;
             ai.filter_attack_targets=ai.stagger || rules==savegame::Rules::hostile_campaign || rules==savegame::Rules::hostile_dark_origin;
             impl_->sound->campaign_ai.use_valued_regions=rules!=savegame::Rules::early_bw_zerg;
             impl_->sound->campaign_ai.use_location_alliances=patriots_blood;

@@ -884,6 +884,7 @@ struct GameScreen {
 		}
 		return false;
 	}
+	float pan_x=0, pan_y=0; // fractions of a pixel left over from the last frame
 	void scroll(float dt, const uint8_t* keys, bool focused,int keyboard,int mouse) {
 		const float speed = (300+keyboard*200)*dt;
 		float dx = 0, dy = 0;
@@ -896,7 +897,10 @@ struct GameScreen {
 			if (mouse_x <= 1) dx -= mouse_speed; else if (mouse_x >= screen_w - 2) dx += mouse_speed;
 			if (mouse_y <= 1) dy -= mouse_speed; else if (mouse_y >= screen_h - 2) dy += mouse_speed;
 		}
-		cam_x += int(dx); cam_y += int(dy);
+		pan_x = dx ? pan_x+dx : 0; pan_y = dy ? pan_y+dy : 0;
+		const int mx = int(pan_x), my = int(pan_y);
+		pan_x -= mx; pan_y -= my;
+		cam_x += mx; cam_y += my;
 		clamp_camera();
 	}
 
@@ -1059,7 +1063,8 @@ struct GameScreen {
 		if(!watching && clock_visible){
 			unsigned sec=engine.frame()*42/1000;
 			std::snprintf(buf,sizeof buf,"%02u:%02u",sec/60,sec%60);
-			text8(hud,buf,10,4,text_yellow);
+			// Under the supply counter, clear of mission messages at the top left.
+			text8(hud,buf,extra_width()+588,20,text_yellow);
 		}
 		// Resources, top right (icons are drawn later in colour).
 		std::snprintf(buf, sizeof buf, "%d", snap.minerals); text8(hud, buf, extra_width() + 452, 3, text_normal);
@@ -1072,13 +1077,14 @@ struct GameScreen {
 		if (watching) {
 			const unsigned secs = engine.frame() * 42 / 1000;
 			std::snprintf(buf, sizeof buf, "REPLAY %u:%02u%s", secs / 60, secs % 60, engine.replay_finished() ? "  (ended)" : "");
-			text8(hud, buf, 10, 4, text_yellow);
-			text8(digits, keys.name(SDLK_p)+" pause   "+keys.name(SDLK_EQUALS)+"/"+keys.name(SDLK_MINUS)+" speed   "+keys.name(SDLK_ESCAPE)+" leave", 10, 20, text_grey);
+			const int top=radio_text.empty()?4:84; // below a mission message
+			text8(hud, buf, 10, top, text_yellow);
+			text8(digits, keys.name(SDLK_p)+" pause   "+keys.name(SDLK_EQUALS)+"/"+keys.name(SDLK_MINUS)+" speed   "+keys.name(SDLK_ESCAPE)+" leave", 10, top+16, text_grey);
 		}
 		if (typing) {
 			std::string entry=typed;
 			while(!entry.empty() && hud.width(entry)>screen_w-405)entry.erase(0,1);
-			text8(hud,"Message: "+entry+((anim_ms/400)%2?"_":""),161,336,text_white);
+			text8(hud,"Message: "+entry+((anim_ms/400)%2?"_":""),161,group_top()-17,text_white);
 		}
 		// Status line, mission text.
 		if (!typing && !status.empty() && anim_ms < status_until) text8(hud, status, 10, alliance_box().contains(mouse_x,mouse_y) ? 176 : (gameplay[Gameplay::Idle] || gameplay[Gameplay::Overview] ? 248 : 281), text_yellow);
@@ -1112,8 +1118,9 @@ struct GameScreen {
 			std::snprintf(buf, sizeof buf, "%u:%02u", snap.countdown_seconds / 60, snap.countdown_seconds % 60);
 			text8(hud, buf, extra_width() + 560, 300, text_white);
 		}
-		draw_console_controls(snap);
+		// Tooltips of the minimap buttons go above the management boxes.
 		notifications(false,mouse_x,mouse_y);draw_management(snap);
+		draw_console_controls(snap);
 		if (!typing && (targeting || placing)) text8_center(hud, placing ? "Select Location" : "Select Target", screen_w/2, 341, text_normal);
 	}
 	// RGBA overlays (portrait, icons, wireframes, cursor) after palette conversion.
@@ -1158,7 +1165,7 @@ struct GameScreen {
 		// Selection wireframes.
 		const auto info = engine.selection_info();
 		if (info.valid && info.count == 1) {
-			blit_sprite(out, engine.selection_wireframe(), 170, 390);
+			blit_sprite(out, engine.selection_wireframe(), 170, info.max_shields ? 384 : 390);
 		} else if (info.valid && info.count > 1) {
 			const auto n=group_window();
 			auto* units=group_buffer.data()+selection_offset;

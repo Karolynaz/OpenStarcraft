@@ -1,5 +1,20 @@
 // Desktop-only presentation and hit boxes. Counters always use player-owned units.
-HudBox group_slot(int i)const{return {screen_w/2-145+29*i,349,27,19};}
+// The bar rests on the console, whose top edge differs between the races.
+mutable int group_y=0,group_key=-1;
+int group_top()const{
+	const int key=screen_w*4+int(race);
+	if(group_key!=key){
+		group_key=key;group_y=349;
+		const int left=screen_w/2-146,right=screen_w/2+146;
+		for(int y=300;y<368;++y){
+			int x=left;
+			while(x<right && !in_console(x,y))++x;
+			if(x<right){group_y=std::min(349,y-20);break;}
+		}
+	}
+	return group_y;
+}
+HudBox group_slot(int i)const{return {screen_w/2-145+29*i,group_top(),27,19};}
 HudBox idle_army_box()const{return {135,270,67,24};}
 HudBox idle_box()const{return {7,270,54,24};}
 HudBox production_box()const{return {67,270,62,24};}

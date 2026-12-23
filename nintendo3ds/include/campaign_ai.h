@@ -25,6 +25,9 @@ class CampaignAI {
  // buildingless location is consumed after one successful defensive wave.
  std::array<uint8_t,5000> valued_{};
  unsigned defending_owners_=0;
+ // Units this controller put underground. Other burrowed units are authored
+ // ambushers: they rise for intruders but do not leave with ordinary waves.
+ std::array<unsigned,1700> dug_{};
  std::array<unsigned,1700> roaming_{};std::array<uint8_t,1700> roaming_owner_{};
  unsigned read(const a_vector<uint8_t>& b,unsigned at,unsigned n)const{if(at>b.size() || n>b.size()-at)throw std::runtime_error("Campaign AI bytecode bounds");unsigned v=0;for(unsigned i=0;i<n;++i)v|=unsigned(b[at+i])<<(i*8);return v;}
  unsigned entry(unsigned id,bool& expansion)const{
@@ -32,6 +35,17 @@ class CampaignAI {
   const auto bwtable=read(brood_,0,4);for(unsigned at=bwtable;at+8<=brood_.size();at+=8){unsigned key=read(brood_,at,4);if(!key)break;if(key==id){expansion=true;return read(brood_,at+4,4);}}return 0;
  }
  static bool idle(const unit_t* u){auto o=u->order_type->id;return o==Orders::PlayerGuard || o==Orders::Guard || o==Orders::Stop || o==Orders::Nothing || o==u->unit_type->return_to_idle->id;}
+ bool dug(state_functions& f,const unit_t* u)const{return f.u_burrowed(u) && u->index<dug_.size() && dug_[u->index]==f.get_unit_id_32(u).raw_value;}
+ bool ready(state_functions& f,const unit_t* u)const{return idle(u) || (lively && dug(f,u));}
+ // Burrowed units only accept Unburrow, so queue the march behind it.
+ bool march(state_functions& f,action_functions& a,unsigned owner,unit_t* u,xy target){
+  auto* order=a.get_order_type(Orders::AttackMove);
+  if(lively && f.u_burrowed(u)){
+   if(u->order_type->id==Orders::Unburrowing)return false;
+   f.unburrow_unit(u);f.set_queued_order(u,false,order,target);return true;
+  }
+  a.action_select(owner,u);return a.action_order(owner,order,target,nullptr,nullptr,false);
+ }
  static xy spiral(unsigned n){unsigned r=1;while(n>=8*r){n-=8*r;++r;}int k=n%(2*r),d=r;switch(n/(2*r)){case 0:return {d,-d+k};case 1:return {d-k,d};case 2:return {-d,d-k};default:return {-d+k,-d};}}
  void attack(state_functions& f,unsigned owner,bool all){
   auto& side=sides_[owner];action_state state;action_functions a(f.st,state);auto remaining=side.attack;
@@ -45,7 +59,8 @@ class CampaignAI {
    if(u->order_type->tech_type!=TechTypes::None || u->order_type->id==Orders::NukePaint || u->order_type->id==Orders::NukeTrack)continue;
    if(!all && u->index<committed_.size() && committed_[u->index]==f.get_unit_id_32(u).raw_value)continue;
    if(!(f.unit_or_subunit_ground_weapon(u) || f.unit_or_subunit_air_weapon(u)))continue;if(!all && !remaining[type])continue;
-   a.action_select(owner,u);if(a.action_order(owner,a.get_order_type(Orders::AttackMove),target->sprite->position,nullptr,nullptr,false)){if(u->index<committed_.size())committed_[u->index]=f.get_unit_id_32(u).raw_value;if(remaining[type])--remaining[type];}
+   if(lively && !all && f.u_burrowed(u) && !dug(f,u))continue;
+   if(march(f,a,owner,u,target->sprite->position)){if(u->index<committed_.size())committed_[u->index]=f.get_unit_id_32(u).raw_value;if(remaining[type])--remaining[type];}
   }
  }
  bool attack_target(state_functions& f,unsigned owner,unsigned other)const{
@@ -98,10 +113,10 @@ class CampaignAI {
     if(index<defended_.size() && ((defended_[index]|valued_[index])&(1u<<owner)) && threats.size()<128)threats.push_back(u);
    }
    if(threats.empty())continue;
-   for(auto* u:ptr(f.st.player_units[owner]))if(f.u_completed(u) && !f.unit_dying(u) && !f.us_hidden(u) && !f.ut_worker(u) && !f.ut_building(u) && !f.ut_turret(u) && idle(u) && !(u->index<committed_.size() && committed_[u->index]==f.get_unit_id_32(u).raw_value)){
+   for(auto* u:ptr(f.st.player_units[owner]))if(f.u_completed(u) && !f.unit_dying(u) && !f.us_hidden(u) && !f.ut_worker(u) && !f.ut_building(u) && !f.ut_turret(u) && ready(f,u) && !(u->index<committed_.size() && committed_[u->index]==f.get_unit_id_32(u).raw_value)){
     unit_t* target=nullptr;int nearest=768*768;
     for(auto* enemy:threats)if(f.unit_can_attack_target(u,enemy)){auto d=enemy->sprite->position-u->sprite->position;int n=d.x*d.x+d.y*d.y;if(n<nearest){nearest=n;target=enemy;}}
-    if(target){a.action_select(owner,u);if(a.action_order(owner,a.get_order_type(Orders::AttackMove),target->sprite->position,nullptr,nullptr,false)){
+    if(target){if(march(f,a,owner,u,target->sprite->position)){
      const auto region=f.get_region_at(target->sprite->position)->index;
      if(region<valued_.size() && (valued_[region]&(1u<<owner))){
       bool building=false;for(auto* b:ptr(f.st.player_units[owner]))if(f.ut_building(b) && !f.unit_dying(b) && !f.us_hidden(b) && f.get_region_at(b->sprite->position)->index==region){building=true;break;}
@@ -139,10 +154,15 @@ class CampaignAI {
   if(chosen){action_state state;action_functions a(f.st,state);a.action_select(owner,chosen);if(a.action_order(owner,a.get_order_type(Orders::NukePaint),target->sprite->position,nullptr,nullptr,false)){side.spotter=f.get_unit_id_32(chosen);side.missile=f.get_unit_id_32(armed);}}
  }
  void place_guard(state_functions& f,unsigned owner,unsigned type,unsigned location,xy center){if(type>=228 || location>2)throw std::runtime_error("Campaign guard request bounds");xy position=center;if(location){int nearest=0x7fffffff;for(auto* u:ptr(f.st.visible_units))if(!f.unit_dying(u) && (location==1?f.unit_is_mineral_field(u):f.unit_is(u,UnitTypes::Resource_Vespene_Geyser) || (u->owner==owner && f.unit_is_refinery(u)))){auto d=u->sprite->position-center;int n=d.x*d.x+d.y*d.y;if(n<600*600 && n<nearest){nearest=n;position=u->sprite->position;}}}for(auto& g:guards_)if(!g.active){g={true,owner,type,0,{},position};return;}throw std::runtime_error("Campaign guard capacity");}
- void update_guards(state_functions& f){if(f.st.current_frame%24!=(stagger?2:0))return;action_state state;action_functions a(f.st,state);for(auto& g:guards_)if(g.active){auto* unit=f.get_unit(g.unit);if(g.unit.raw_value && (!unit || f.unit_dying(unit) || unit->owner!=g.owner || (unit->index<committed_.size() && committed_[unit->index]==g.unit.raw_value))){if(!unit || f.unit_dying(unit)){if(++g.deaths>=3){g.active=false;continue;}}g.unit={};unit=nullptr;}if(!unit){for(auto* candidate:ptr(f.st.player_units[g.owner]))if(unsigned(candidate->unit_type->id)==g.type && f.u_completed(candidate) && !f.unit_dying(candidate) && !f.us_hidden(candidate) && !f.ut_turret(candidate) && !(candidate->index<committed_.size() && committed_[candidate->index]==f.get_unit_id_32(candidate).raw_value)){auto id=f.get_unit_id_32(candidate);bool used=false;for(const auto& other:guards_)if(other.active && other.unit==id){used=true;break;}if(!used){unit=candidate;g.unit=id;break;}}}if(unit && idle(unit)){auto d=unit->sprite->position-g.position;if(d.x*d.x+d.y*d.y>96*96){a.action_select(g.owner,unit);a.action_order(g.owner,a.get_order_type(Orders::AttackMove),g.position,nullptr,nullptr,false);}}}}
+ void update_guards(state_functions& f){if(f.st.current_frame%24!=(stagger?2:0))return;action_state state;action_functions a(f.st,state);for(auto& g:guards_)if(g.active){auto* unit=f.get_unit(g.unit);if(g.unit.raw_value && (!unit || f.unit_dying(unit) || unit->owner!=g.owner || (unit->index<committed_.size() && committed_[unit->index]==g.unit.raw_value))){if(!unit || f.unit_dying(unit)){if(++g.deaths>=3){g.active=false;continue;}}g.unit={};unit=nullptr;}if(!unit){for(auto* candidate:ptr(f.st.player_units[g.owner]))if(unsigned(candidate->unit_type->id)==g.type && f.u_completed(candidate) && !f.unit_dying(candidate) && !f.us_hidden(candidate) && !f.ut_turret(candidate) && !(candidate->index<committed_.size() && committed_[candidate->index]==f.get_unit_id_32(candidate).raw_value)){auto id=f.get_unit_id_32(candidate);bool used=false;for(const auto& other:guards_)if(other.active && other.unit==id){used=true;break;}if(!used){unit=candidate;g.unit=id;break;}}}if(unit && ready(f,unit)){auto d=unit->sprite->position-g.position;if(d.x*d.x+d.y*d.y>96*96)march(f,a,g.owner,unit,g.position);}}}
  unsigned unit_count(state_functions& f,unsigned owner,unsigned type,bool completed)const{
   unsigned n=0;for(auto* u:ptr(f.st.player_units[owner]))if(!f.unit_dying(u) && !f.ut_turret(u)){
-   if(unsigned(u->unit_type->id)==type && (!completed || f.u_completed(u)))++n;
+   // Hives and Greater Spires still satisfy requests for what they grew from.
+   const auto have=u->unit_type->id,want=UnitTypes(type);
+   if(lively && ((have==UnitTypes::Zerg_Hive && (want==UnitTypes::Zerg_Lair || want==UnitTypes::Zerg_Hatchery)) ||
+                 (have==UnitTypes::Zerg_Lair && want==UnitTypes::Zerg_Hatchery) ||
+                 (have==UnitTypes::Zerg_Greater_Spire && want==UnitTypes::Zerg_Spire)))++n;
+   else if(unsigned(u->unit_type->id)==type && (!completed || f.u_completed(u)))++n;
    else if(!completed && (f.unit_is_egg(u) || f.unit_is_morphing_building(u)) && !u->build_queue.empty() && unsigned(u->build_queue.front()->id)==type)n+=f.ut_two_units_in_one_egg(f.get_unit_type(UnitTypes(type)))?2:1;
   }return n;
  }
@@ -234,6 +254,83 @@ class CampaignAI {
    for(unsigned attempt=0;attempt<8;++attempt){xy target{f.lcg_rand(29,32,int(f.st.game->map_width)-33),f.lcg_rand(29,32,int(f.st.game->map_height)-33)};if(!f.u_flying(u) && !f.is_reachable(u,target))continue;a.action_select(u->owner,u);if(a.action_order(u->owner,a.get_order_type(Orders::AttackMove),target,nullptr,nullptr,false))break;}
   }
  }
+ // Retail computer players dig in idle Zerg, rise for intruders and burrow
+ // Lurkers to attack. Workers and heroes stay up.
+ void conceal(state_functions& f,unsigned owner){
+  if(f.st.current_frame%12!=int(owner) || f.st.players[owner].controller!=player_t::controller_occupied)return;
+  action_state state;action_functions a(f.st,state);
+  for(auto* u:ptr(f.st.player_units[owner])){
+   if(!f.ut_can_burrow(u) || f.ut_worker(u) || !f.u_completed(u) || f.unit_dying(u) || f.us_hidden(u) || f.unit_is_disabled(u))continue;
+   const auto order=u->order_type->id;
+   if(order==Orders::Burrowing || order==Orders::Unburrowing || !u->order_queue.empty())continue;
+   const bool lurker=f.unit_is(u,UnitTypes::Zerg_Lurker),burrowed=f.u_burrowed(u);
+   const bool resting=burrowed || idle(u);
+   const auto id=f.get_unit_id_32(u).raw_value;
+   const bool committed=u->index<committed_.size() && committed_[u->index]==id;
+   if(!resting && !(lurker && committed))continue;
+   const weapon_type_t* ground=u->unit_type->ground_weapon;const weapon_type_t* air=u->unit_type->air_weapon;
+   const int sight=32*u->unit_type->sight_range;
+   const int range=lurker?(ground?ground->max_range:0):std::min(sight,std::max(160,32*int(u->unit_type->target_acquisition_range)+32));
+   unit_t* threat=nullptr;int nearest=0x7fffffff;bool near=false;
+   const auto pos=u->sprite->position;
+   for(auto* enemy:f.find_units({pos-xy(sight,sight),pos+xy(sight,sight)})){
+    if(enemy->owner>=8 || !hostile(f,owner,enemy->owner) || f.unit_dying(enemy) || f.us_hidden(enemy) || f.u_invincible(enemy) ||
+       !f.player_position_is_visible(owner,enemy->sprite->position) || f.unit_is_undetected(enemy,owner))continue;
+    near=true;
+    if(!(f.u_flying(enemy)?air:ground) || (lurker && f.ut_turret(enemy)))continue;
+    const int distance=f.units_distance(u,enemy);
+    if(distance>range && enemy->order_target.unit!=u)continue;
+    if(lurker && distance>range)continue;
+    if(distance<nearest){nearest=distance;threat=enemy;}
+   }
+   if(burrowed){
+    if(!lurker){if(threat)march(f,a,owner,u,threat->sprite->position);continue;}
+    // Resume an interrupted wave once this position has been cleared.
+    if(threat || near || !committed || u->ground_weapon_cooldown)continue;
+    unit_t* next=nullptr;int best=0x7fffffff;
+    for(auto* enemy:ptr(f.st.visible_units))if(enemy->owner<8 && hostile(f,owner,enemy->owner) && !f.unit_dying(enemy) && !f.ut_turret(enemy) && !f.u_flying(enemy) && f.is_reachable(u,enemy)){
+     auto d=enemy->sprite->position-pos;int n=d.x*d.x+d.y*d.y;if(n<best){best=n;next=enemy;}}
+    if(next)march(f,a,owner,u,next->sprite->position);
+    continue;
+   }
+   if(!f.unit_can_use_tech(u,f.get_tech_type(TechTypes::Burrowing),owner))continue;
+   if(!(lurker && threat)){
+    // Let units settle, and keep patrols on the surface.
+    if(near || !idle(u) || f.ut_hero(u) || (unsigned(f.st.current_frame)/12+u->index)%8)continue;
+    if(u->index<roaming_.size() && roaming_[u->index]==id)continue;
+   }
+   a.action_select(owner,u);
+   if(a.action_burrow(owner,false) && u->index<dug_.size())dug_[u->index]=id;
+  }
+ }
+ // Scripts own towns with captured workers, several bases and refineries.
+ void employ(state_functions& f,action_functions& a,unsigned owner,const unit_t* builder){
+  static_vector<unit_t*,128> workers;static_vector<std::pair<unit_t*,unsigned>,32> refineries;
+  for(auto* u:ptr(f.st.player_units[owner]))if(f.u_completed(u) && !f.unit_dying(u)){
+   if(f.ut_worker(u)){if(workers.size()<128)workers.push_back(u);}
+   else if(f.unit_is_refinery(u) && refineries.size()<32)refineries.push_back({u,0});
+  }
+  auto distance=[](const unit_t* a,const unit_t* b){auto d=a->sprite->position-b->sprite->position;return d.x*d.x+d.y*d.y;};
+  unsigned gas=0;
+  for(auto* w:workers){auto o=w->order_type->id;
+   if(o!=Orders::HarvestGas && o!=Orders::ReturnGas && o!=Orders::MoveToGas && o!=Orders::WaitForGas)continue;
+   ++gas;std::pair<unit_t*,unsigned>* best=nullptr;
+   for(auto& r:refineries)if(!best || distance(w,r.first)<distance(w,best->first))best=&r;
+   if(best)++best->second;
+  }
+  const unsigned gas_limit=workers.size()>7?std::max(3u,unsigned(workers.size())/3):1;
+  for(auto* w:workers){
+   if(w==builder || expansion_worker(f.get_unit_id_32(w)) || f.us_hidden(w) || !(idle(w) || f.u_burrowed(w)))continue;
+   if(f.u_burrowed(w)){if(w->order_type->id==Orders::Burrowed)f.unburrow_unit(w);continue;}
+   unit_t* target=nullptr;int nearest=640*640;std::pair<unit_t*,unsigned>* staffed=nullptr;
+   if(gas<gas_limit)for(auto& r:refineries)if(r.second<3 && distance(w,r.first)<nearest && f.is_reachable(w,r.first)){nearest=distance(w,r.first);staffed=&r;}
+   if(staffed){target=staffed->first;++staffed->second;++gas;}
+   else{nearest=0x7fffffff;for(auto* m:ptr(f.st.visible_units))if(f.unit_is_mineral_field(m) && !f.unit_dying(m) && distance(w,m)<nearest && f.is_reachable(w,m)){nearest=distance(w,m);target=m;}}
+   if(target){a.action_select(owner,w);a.action_default_order(owner,target->sprite->position,target,nullptr,false);}
+  }
+ }
+ // Do not raise workers on an island without minerals.
+ bool can_mine(state_functions& f,const unit_t* from)const{for(auto* m:ptr(f.st.visible_units))if(f.unit_is_mineral_field(m) && !f.unit_dying(m) && f.is_reachable(from,m))return true;return false;}
  void economy(state_functions& f,unsigned owner){
   auto& side=sides_[owner];if(!side.enabled || f.st.current_frame%24!=(stagger?owner*3:0))return;auto& st=f.st;action_state state;action_functions a(st,state);
   if(unsigned(st.players[owner].race)>=3)throw std::runtime_error("Campaign AI race bounds");
@@ -243,30 +340,47 @@ class CampaignAI {
   const auto gas=z?UnitTypes::Zerg_Extractor:p?UnitTypes::Protoss_Assimilator:UnitTypes::Terran_Refinery;
   std::array<unsigned,228> counts{},training{};static_vector<unit_t*,128> workers,parents;unit_t* refinery=nullptr;unsigned live=0;
   for(auto* u:ptr(st.player_units[owner]))if(!f.unit_dying(u) && !f.ut_turret(u)){++live;unsigned id=unsigned(u->unit_type->id);if(id<228 && !(u->index<committed_.size() && committed_[u->index]==f.get_unit_id_32(u).raw_value))++counts[id];for(auto* q:u->build_queue)if(unsigned(q->id)<228){unsigned n=q->id==UnitTypes::Zerg_Zergling?2:1;counts[unsigned(q->id)]+=n;training[unsigned(q->id)]+=n;}
-   if(f.u_completed(u)){if(f.unit_is(u,worker))workers.push_back(u);else if((f.ut_building(u) || f.unit_is(u,UnitTypes::Zerg_Larva)) && parents.size()<128)parents.push_back(u);if(f.unit_is(u,gas))refinery=u;}}
+   if(f.u_completed(u)){if(f.unit_is(u,worker))workers.push_back(u);else if((f.ut_building(u) || f.unit_is(u,UnitTypes::Zerg_Larva)) && parents.size()<128)parents.push_back(u);else if(lively && z && parents.size()<128 && (f.unit_is(u,UnitTypes::Zerg_Hydralisk) || f.unit_is(u,UnitTypes::Zerg_Mutalisk)) && ready(f,u))parents.push_back(u);if(f.unit_is(u,gas))refinery=u;}}
   auto* builder=f.get_unit(side.builder);if(builder && (f.unit_dying(builder) || f.ut_building(builder) || (st.current_frame>side.build_frame+96 && builder->order_type->id!=Orders::PlaceBuilding && builder->order_type->id!=Orders::PlaceProtossBuilding && builder->order_type->id!=Orders::DroneStartBuild && builder->order_type->id!=Orders::ConstructingBuilding && builder->order_type->id!=Orders::DroneLand))){side.builder={};builder=nullptr;}
   unsigned gas_workers=0;for(auto* w:workers){auto o=w->order_type->id;if(o==Orders::HarvestGas || o==Orders::ReturnGas || o==Orders::MoveToGas || o==Orders::WaitForGas)++gas_workers;}
-  for(auto* w:workers)if(w!=builder && !expansion_worker(f.get_unit_id_32(w)) && !f.us_hidden(w) && idle(w)){
+  if(lively)employ(f,a,owner,builder);
+  else for(auto* w:workers)if(w!=builder && !expansion_worker(f.get_unit_id_32(w)) && !f.us_hidden(w) && idle(w)){
    unit_t* target=nullptr;if(refinery && gas_workers<(workers.size()>7?3u:1u)){target=refinery;++gas_workers;}else {int distance=0x7fffffff;for(auto* m:ptr(st.visible_units))if(f.unit_is_mineral_field(m) && !f.unit_dying(m) && f.is_reachable(w,m)){auto d=m->sprite->position-w->sprite->position;int n=d.x*d.x+d.y*d.y;if(n<distance){distance=n;target=m;}}}
    if(target){a.action_select(owner,w);a.action_default_order(owner,target->sprite->position,target,nullptr,false);}
   }
   if(side.suicide && st.current_frame%120==(stagger?owner*3:0))attack(f,owner,true);
-  if(live>=160)return;
+  // The old cap counted buildings, so large authored bases never replaced losses.
+  if(live>=(lively?400u:160u))return;
+  if(lively){
+   counts[unsigned(UnitTypes::Zerg_Lair)]+=counts[unsigned(UnitTypes::Zerg_Hive)];
+   counts[unsigned(UnitTypes::Zerg_Hatchery)]+=counts[unsigned(UnitTypes::Zerg_Lair)];
+   counts[unsigned(UnitTypes::Zerg_Spire)]+=counts[unsigned(UnitTypes::Zerg_Greater_Spire)];
+  }
   auto wants=side.desired;for(unsigned i=0;i<228;++i)wants[i]=std::max(wants[i],side.defense[i]+side.attack[i]);
   unsigned r=unsigned(st.players[owner].race);if(st.supply_available[owner][r]-st.supply_used[owner][r]<=fp1::integer(4))wants[unsigned(supply)]=std::max(wants[unsigned(supply)],counts[unsigned(supply)]+1);
   // Native campaign AI maintains a modest mining staff even with defaultbuild off.
   if(!workers.empty())wants[unsigned(worker)]=std::max(wants[unsigned(worker)],8u);
   for(unsigned id=0;id<228;++id)if(wants[id]>counts[id] && f.get_unit_type(UnitTypes(id))->gas_cost)wants[unsigned(gas)]=std::max(wants[unsigned(gas)],1u);
   for(unsigned id=0;id<228;++id)wants[id]=std::min(wants[id],side.maximum[id]);
+  if(lively && wants[unsigned(UnitTypes::Protoss_Archon)]>counts[unsigned(UnitTypes::Protoss_Archon)]){
+   static_vector<unit_t*,2> pair;
+   for(auto* u:ptr(st.player_units[owner]))if(pair.size()<2 && f.unit_is(u,UnitTypes::Protoss_High_Templar) && f.u_completed(u) && !f.unit_dying(u) && !f.us_hidden(u) && idle(u) && (pair.empty() || f.is_reachable(u,pair[0])))pair.push_back(u);
+   if(pair.size()==2){a.action_select(owner,pair);a.action_morph_archon(owner);}
+   else wants[unsigned(UnitTypes::Protoss_High_Templar)]=std::max(wants[unsigned(UnitTypes::Protoss_High_Templar)],2u);
+  }
   for(unsigned id=0;id<228;++id){unsigned pending=0;for(const auto& g:guards_)if(g.active && g.owner==owner && g.type==id && !g.unit.raw_value)++pending;if(pending>training[id])wants[id]=std::max(wants[id],counts[id]+pending-training[id]);}
   for(unsigned id=0;id<228;++id)if(wants[id]>counts[id]){
    auto* type=f.get_unit_type(UnitTypes(id));if(!f.has_available_resources_for(owner,type))continue;
    if(f.ut_building(type) && !f.ut_addon(type)){
     bool morph=false;for(auto* parent:parents)if(z && f.unit_can_build(parent,type)){a.action_select(owner,parent);if(a.action_morph_building(owner,type)){morph=true;break;}}if(morph)break;
-    if(builder)continue;unit_t* w=nullptr;for(auto* candidate:workers)if(!expansion_worker(f.get_unit_id_32(candidate)) && f.unit_can_build(candidate,type) && !f.us_hidden(candidate)){w=candidate;break;}if(!w)continue;
+    if(builder)continue;unit_t* w=nullptr;for(auto* candidate:workers)if(!expansion_worker(f.get_unit_id_32(candidate)) && f.unit_can_build(candidate,type) && !f.us_hidden(candidate)){
+     if(!lively){w=candidate;break;}
+     // A worker from this town can reach the site; one from another island cannot.
+     auto away=[&](unit_t* c){return distance2(c->sprite->position,side.center);};if(!w || away(candidate)<away(w))w=candidate;
+    }if(!w)continue;
     auto place=[&](xy pos){if(pos.x<type->placement_size.x/2 || pos.y<type->placement_size.y/2 || pos.x>=int(st.game->map_width) || pos.y>=int(st.game->map_height))return false;auto tile=(pos-type->placement_size/2)/32;pos=tile*32+type->placement_size/2;if(!f.can_place_building(w,owner,type,pos,true,true))return false;a.action_select(owner,w);auto order=z?Orders::DroneStartBuild:p?Orders::PlaceProtossBuilding:Orders::PlaceBuilding;if(!a.action_build(owner,a.get_order_type(order),type,{size_t(tile.x),size_t(tile.y)}))return false;side.builder=f.get_unit_id_32(w);side.build_frame=st.current_frame;return true;};
     bool built=false;if(UnitTypes(id)==gas){for(auto* g:ptr(st.visible_units))if(f.unit_is(g,UnitTypes::Resource_Vespene_Geyser)){auto d=g->sprite->position-side.center;if(d.x*d.x+d.y*d.y<600*600 && place(g->sprite->position)){built=true;break;}}}else for(unsigned j=0;j<12;++j){if(side.search>=640)side.search=0;if(place(side.center+spiral(side.search++)*32)){built=true;break;}}if(built)break;
-   }else for(auto* parent:parents)if(parent->build_queue.empty() && f.unit_can_build(parent,type)){a.action_select(owner,parent);bool ok=false;if(f.ut_addon(type)){auto pos=parent->sprite->position-parent->unit_type->placement_size/2+type->addon_position+type->placement_size/2;if(f.can_place_building(parent,owner,type,pos,true,true)){f.place_building(parent,a.get_order_type(Orders::PlaceAddon),type,parent->sprite->position);ok=true;}}else ok=z?a.action_morph(owner,type):a.action_train(owner,type);if(ok){++counts[id];break;}}
+   }else for(auto* parent:parents)if(parent->build_queue.empty() && f.unit_can_build(parent,type) && !(lively && UnitTypes(id)==worker && !can_mine(f,parent))){a.action_select(owner,parent);bool ok=false;if(f.ut_addon(type)){auto pos=parent->sprite->position-parent->unit_type->placement_size/2+type->addon_position+type->placement_size/2;if(f.can_place_building(parent,owner,type,pos,true,true)){f.place_building(parent,a.get_order_type(Orders::PlaceAddon),type,parent->sprite->position);ok=true;}}else ok=z?a.action_morph(owner,type):a.action_train(owner,type);if(ok){++counts[id];break;}}
   }
   for(auto* b:parents)if(f.ut_building(b) && !f.unit_is_researching(b) && !f.unit_is_upgrading(b)){
    bool busy=false;catalogue::techs([&](const auto& e){if(!busy && side.tech[unsigned(e.type)] && zerg::parent(b->unit_type->id,e.parent)){a.action_select(owner,b);busy=a.action_research(owner,a.get_tech_type(e.type));}});
@@ -279,15 +393,18 @@ public:
  bool use_valued_regions=true;
  bool filter_attack_targets=false;
  bool stagger=false;
+ // Burrowing, mixed-race workers and advanced Zerg morphs (new games only).
+ bool lively=false;
  template<class Load>void load(Load load){load(original_,"scripts/aiscript.bin");load(brood_,"scripts/bwscript.bin");if(original_.size()>128*1024 || brood_.size()>128*1024)throw std::runtime_error("Campaign AI script size");}
  void start(state_functions& f,unsigned id,unsigned owner,xy center,const rect* location=nullptr){if(owner>=8)throw std::runtime_error("Campaign AI owner bounds");init_sites(f);
   if(id==0x63697553u){auto& s=sides_[owner];s.enabled=true;s.suicide=true;s.center=center;attack(f,owner,true);return;} // Suic
   bool expansion=false;unsigned pc=entry(id,expansion);if(!pc)throw std::runtime_error("Missing original campaign AI script");auto& thread=launch(pc,owner,expansion,center,f.st.current_frame,location?*location:rect{{0,0},{int(f.st.game->map_width),int(f.st.game->map_height)}});interpret(f,thread);
  }
- void step(state_functions& f){for(auto& t:threads_)if(t.active && f.st.current_frame>=t.wake)interpret(f,t);update_expansions(f);update_guards(f);defend(f);wander(f);for(unsigned p=0;p<8;++p){nuclear(f,p);economy(f,p);}}
+ void step(state_functions& f){for(auto& t:threads_)if(t.active && f.st.current_frame>=t.wake)interpret(f,t);update_expansions(f);update_guards(f);defend(f);wander(f);if(lively)for(unsigned p=1;p<8;++p)conceal(f,p);for(unsigned p=0;p<8;++p){nuclear(f,p);economy(f,p);}}
  template<class Archive> void transfer_snapshot(Archive& archive) {
   archive.fields(committed_,defended_,valued_,defending_owners_,roaming_,roaming_owner_,
                  site_count_,sites_ready_,use_location_alliances,use_valued_regions);
+  if(archive.version()>=6)archive.fields(dug_);
   if(site_count_>=sites_.size())throw std::runtime_error("Invalid campaign resource sites");
   for(auto& site:sites_)archive.value(site.center);
   for(auto& town:towns_)archive.fields(town.active,town.owner,town.center);
@@ -311,6 +428,6 @@ public:
    if(guard.owner>=8 || guard.type>=228)throw std::runtime_error("Invalid campaign guard");
   }
  }
- template<class Add>void digest(Add add,bool include_valued_regions=true)const{for(const auto& t:towns_){add(t.active);add(t.owner);add(t.center.x);add(t.center.y);}add(sites_ready_);add(site_count_);for(unsigned i=1;i<=site_count_;++i){add(sites_[i].center.x);add(sites_[i].center.y);}for(const auto& e:expansions_){add(e.active);add(e.brood);add(e.owner);add(e.site);add(e.pc);add(e.search);add(e.position.x);add(e.position.y);add(e.located);add(e.worker.raw_value);add(e.depot.raw_value);}add(defending_owners_);for(auto region:defended_)add(region);if(include_valued_regions)for(auto region:valued_)add(region);for(const auto& g:guards_){add(g.active);add(g.owner);add(g.type);add(g.deaths);add(g.unit.raw_value);add(g.position.x);add(g.position.y);}for(auto id:committed_)add(id);for(unsigned i=0;i<roaming_.size();++i){add(roaming_[i]);add(roaming_owner_[i]);}for(const auto& t:threads_){add(t.pc);add(t.wake);add(t.owner);add(t.brood);add(t.active);add(t.center.x);add(t.center.y);add(t.depth);for(auto pc:t.calls)add(pc);add(t.killable);add(t.kill_pending);add(t.area.from.x);add(t.area.from.y);add(t.area.to.x);add(t.area.to.y);}for(const auto& s:sides_){add(s.enabled);add(s.suicide);add(s.target_expansion);add(s.nuclear);add(s.nuke_minutes);add(s.nuke_due);add(s.spotter.raw_value);add(s.missile.raw_value);add(s.center.x);add(s.center.y);add(s.search);add(s.build_frame);add(s.builder.raw_value);for(auto n:s.maximum)add(n);for(auto n:s.desired)add(n);for(auto n:s.defense)add(n);for(auto n:s.attack)add(n);for(auto n:s.upgrades)add(n);for(auto n:s.tech)add(n);}}
+ template<class Add>void digest(Add add,bool include_valued_regions=true)const{for(const auto& t:towns_){add(t.active);add(t.owner);add(t.center.x);add(t.center.y);}add(sites_ready_);add(site_count_);for(unsigned i=1;i<=site_count_;++i){add(sites_[i].center.x);add(sites_[i].center.y);}for(const auto& e:expansions_){add(e.active);add(e.brood);add(e.owner);add(e.site);add(e.pc);add(e.search);add(e.position.x);add(e.position.y);add(e.located);add(e.worker.raw_value);add(e.depot.raw_value);}add(defending_owners_);for(auto region:defended_)add(region);if(include_valued_regions)for(auto region:valued_)add(region);for(const auto& g:guards_){add(g.active);add(g.owner);add(g.type);add(g.deaths);add(g.unit.raw_value);add(g.position.x);add(g.position.y);}for(auto id:committed_)add(id);if(lively)for(auto id:dug_)add(id);for(unsigned i=0;i<roaming_.size();++i){add(roaming_[i]);add(roaming_owner_[i]);}for(const auto& t:threads_){add(t.pc);add(t.wake);add(t.owner);add(t.brood);add(t.active);add(t.center.x);add(t.center.y);add(t.depth);for(auto pc:t.calls)add(pc);add(t.killable);add(t.kill_pending);add(t.area.from.x);add(t.area.from.y);add(t.area.to.x);add(t.area.to.y);}for(const auto& s:sides_){add(s.enabled);add(s.suicide);add(s.target_expansion);add(s.nuclear);add(s.nuke_minutes);add(s.nuke_due);add(s.spotter.raw_value);add(s.missile.raw_value);add(s.center.x);add(s.center.y);add(s.search);add(s.build_frame);add(s.builder.raw_value);for(auto n:s.maximum)add(n);for(auto n:s.desired)add(n);for(auto n:s.defense)add(n);for(auto n:s.attack)add(n);for(auto n:s.upgrades)add(n);for(auto n:s.tech)add(n);}}
 };
 }}

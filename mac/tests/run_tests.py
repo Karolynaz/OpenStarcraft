@@ -300,16 +300,37 @@ def movement_match(mode, extra=0):
     with tempfile.TemporaryDirectory() as tmp:
         with open(os.path.join(tmp, "settings.txt"), "w") as profile:
             profile.write(f"gameplay_extra {319|extra}\nmovement {mode}\n")
-        out = run(["wait 10", "key F1", "orders", "key a", "click 320 200", "srclick 420 120", "wait 200",
-                   "orders", "save 3", "wait 60", "load 3", "wait 60", "replaystate", "replay 3",
+        out = run(["wait 10", "key F1", "orders", "key a", "click 320 200", "srclick 420 120", "wait 60",
+                   "orders", "wait 140", "save 3", "wait 60", "load 3", "wait 60", "replaystate", "replay 3",
                    "wait 500", "replaystate"], args=["--map", "Movement Test.chk", "--race", "t"],
                   env={"OPENBW_TEST_PROFILE": tmp})
     first, moving = lines(out, "orders")
     # The dump lists the first 64 units; every one must have joined the attack.
+    # Later, Modern units may pause in a crowd before they resume the trip.
     assert first.count(":") == 64 and moving.count(":14 hp=") == 64, out
     loaded, replayed = lines(out, "replaystate")
     assert field(loaded, "ready") == 1 and field(loaded, "screen") == 9, loaded
     assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1, replayed
+
+
+@test
+def movement_modes_differ():
+    # The setting must reach the engine, and Stop must hold in every mode.
+    routes = []
+    for mode in range(3):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "settings.txt"), "w") as profile:
+                profile.write(f"movement {mode}\n")
+            out = run(["wait 10", "key F1", "hp 0", "rclick 420 240", "wait 60", "hp 0", "press Stop",
+                       "wait 10", "hp 0", "wait 120", "hp 0"],
+                      args=["--map", "Movement Test.chk", "--race", "t"], env={"OPENBW_TEST_PROFILE": tmp})
+        places = [tuple(map(int, line.rsplit(" ", 1)[1].split(","))) for line in lines(out, "hp type=0 ")]
+        n = len(places) // 4
+        start, moving, stopped, later = (places[i * n:(i + 1) * n] for i in range(4))
+        assert n > 150 and sum(a != b for a, b in zip(start, moving)) > n * .8, out
+        assert all(abs(a[0] - b[0]) + abs(a[1] - b[1]) <= 12 for a, b in zip(stopped, later)), out
+        routes.append(moving)
+    assert routes[0] != routes[1] != routes[2] != routes[0], "movement modes behave the same"
 
 
 @test

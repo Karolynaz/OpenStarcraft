@@ -198,9 +198,9 @@ void draw_selection(const port3ds::SelectionInfo& info) {
 	auto fraction=[](int n,int max){return std::to_string(n)+"/"+std::to_string(max);};
 	if(info.max_hp) {
 		int pct=100*info.hp/info.max_hp;
-		text8_center(digits,fraction(info.hp,info.max_hp),202,460,pct>66?text_green:pct>33?text_yellow:text_red);
+		text8_center(digits,fraction(info.hp,info.max_hp),202,info.max_shields?462:460,pct>66?text_green:pct>33?text_yellow:text_red);
 	}
-	if(info.max_shields)text8_center(digits,fraction(info.shields,info.max_shields),202,449,text_normal);
+	if(info.max_shields)text8_center(digits,fraction(info.shields,info.max_shields),202,451,text_normal);
 	unsigned selected=0;
 	auto* u=engine.selected_indices(&selected,1)?st().units_container.try_get(selected):nullptr;
 	if(u && (view->unit_is_carrier(u) || view->unit_is_reaver(u))){

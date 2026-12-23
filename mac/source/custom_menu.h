@@ -398,7 +398,7 @@
 		for(int i:{0,1}) {
 			auto b=action_button(items[i].label,i);
 			if(items[i].enabled) draw_classic_label(cv,b,over_button(b));
-			else plain_center(cv,classic,b.label,(b.x0+b.x1)/2,b.y0+5,0xff59604eu);
+			else plain_center(cv,classic,b.label,(b.x0+b.x1)/2,(b.y0+b.y1-classic.height())/2,0xff59604eu);
 		}
 	}
 	void draw_choices(Canvas& cv) {

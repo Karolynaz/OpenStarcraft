@@ -27,15 +27,17 @@ constexpr unsigned rules_field = 40;
 constexpr unsigned snapshot_size_field = 41;
 constexpr unsigned snapshot_version_field = 42;
 #ifdef OPENBW_MAC_LOBBY
-constexpr unsigned snapshot_version = 5;
+constexpr unsigned snapshot_version = 6;
 #else
 constexpr unsigned snapshot_version = 3;
 #endif
 constexpr unsigned max_snapshot_size = 12 * 1024 * 1024;
 constexpr unsigned early_bw_zerg_scenario = 21;
-enum class Rules : unsigned { current, early_bw_zerg, authored_hangars, preplaced_hangars, dark_origin_pause, hostile_campaign, hostile_dark_origin, staggered_campaign, staggered_dark_origin, melee_contacts };
+enum class Rules : unsigned { current, early_bw_zerg, authored_hangars, preplaced_hangars, dark_origin_pause, hostile_campaign, hostile_dark_origin, staggered_campaign, staggered_dark_origin, melee_contacts, lively_campaign, lively_dark_origin };
 inline unsigned rules_version(Rules rules) {
  // An executable must reject a save when it cannot replay its rule profile.
+ if(rules == Rules::lively_dark_origin)return 12;
+ if(rules == Rules::lively_campaign)return 11;
  if(rules == Rules::melee_contacts)return 10;
  if(rules == Rules::staggered_dark_origin)return 9;
  if(rules == Rules::staggered_campaign)return 8;
@@ -48,8 +50,8 @@ inline unsigned rules_version(Rules rules) {
 }
 inline bool valid_rules(Rules rules, unsigned scenario) {
  return rules == Rules::melee_contacts || rules == Rules::current || rules == Rules::authored_hangars || rules == Rules::preplaced_hangars ||
-        rules == Rules::hostile_campaign || rules == Rules::staggered_campaign ||
-        ((rules == Rules::dark_origin_pause || rules == Rules::hostile_dark_origin || rules == Rules::staggered_dark_origin) && scenario == campaign::dark_origin_scenario) ||
+        rules == Rules::hostile_campaign || rules == Rules::staggered_campaign || rules == Rules::lively_campaign ||
+        ((rules == Rules::dark_origin_pause || rules == Rules::hostile_dark_origin || rules == Rules::staggered_dark_origin || rules == Rules::lively_dark_origin) && scenario == campaign::dark_origin_scenario) ||
         (rules == Rules::early_bw_zerg && scenario == early_bw_zerg_scenario);
 }
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559,

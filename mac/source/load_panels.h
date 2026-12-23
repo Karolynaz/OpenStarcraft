@@ -199,11 +199,12 @@ void draw_picker(uint32_t* out) {
 			auto lower=active?0xffbaff67u:0xfff0f4ffu;
 			const auto& info=save_info[id];
 			plain_text(cv,heading,fit_text(heading,saves[id],x-left-10),left,y,upper);
-			plain_text(cv,detail,fit_text(detail,port3ds::SaveSlots::mission(info),load_x(231)-left),left,y+slot_height()/2,lower);
 			char date[32]{};
 			const std::time_t stamp=std::time_t(info.saved_at);
 			if(stamp>0) if(auto local=std::localtime(&stamp)) std::strftime(date,sizeof date,"%Y-%m-%d %H:%M",local);
-			plain_text(cv,detail,date,load_x(233),y+slot_height()/2,lower);
+			const int date_x=x-10-detail.width(date);
+			plain_text(cv,detail,date,date_x,y+slot_height()/2,lower);
+			plain_text(cv,detail,fit_text(detail,port3ds::SaveSlots::mission(info),date_x-left-8),left,y+slot_height()/2,lower);
 		}
 		draw_scroll(cv,load_bar(),scroll);
 		draw_saved_detail(cv,occupied[cards.first]);

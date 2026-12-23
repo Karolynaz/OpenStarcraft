@@ -193,6 +193,12 @@ build/orders-test: tests/orders.cpp build/engine.o
 orders-test: build/orders-test
 	build/orders-test "$(DATA)"
 
+.PHONY: campaign-test
+build/campaign-test: tests/campaign_life.cpp build/engine.o
+	$(CXX) $(CXXFLAGS) $^ -lz -o $@
+campaign-test: build/campaign-test
+	build/campaign-test "$(DATA)"
+
 # Classic, Improved and Modern movement on the same yards.
 .PHONY: movement-test
 art/Movement-Test.chk: tools/movement_map.py art/HD-Effects.chk

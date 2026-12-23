@@ -187,14 +187,14 @@ void draw_results(uint32_t* out) {
 	for(int i=score_top;i<std::min(score_count,score_top+score_visible);++i) {
 		const auto& row=rows[i];
 		const auto color=colors[row.color];
-		plain_text(cv,title_episode,fit_text(title_episode,row.name,start-(i!=0?44:76)),32,y,white);
-		if(i==0) plain_center(cv,field_font,std::to_string(row.apm),start-22,y+1,pale);
+		plain_text(cv,title_episode,fit_text(title_episode,row.name,start-(i!=0?48:80)),36,y,white);
+		if(i==0) plain_center(cv,field_font,std::to_string(row.apm),start-22,y+9,pale);
 		static const UnitTypes icons[]={UnitTypes::Zerg_Hydralisk,UnitTypes::Terran_Marine,UnitTypes::Protoss_Zealot};
 		const auto& px=portrait_pixels(game->st().game->unit_types.vec[unsigned(icons[row.race])].portrait);
 		if(!px.empty()) for(int v=0;v<14;v++) for(int u=0;u<26;u++)
 			out[(y+20+v)*screen_w+33+u]=pixel555(px[(12+v*2)*60+4+u*2]);
 		cv.fill_rect(29,y+4,31,y+34,color);
-		plain_text(cv,title_note,fit_text(title_note,row.force,start-68),63,y+18,pale);
+		plain_text(cv,title_note,fit_text(title_note,row.force,start-(i!=0?68:102)),63,y+18,pale);
 		for(int c=0;c<3;++c) {
 			const int x=start+c*col+4,r=x+col-9;
 			const unsigned value=row.values[c];

@@ -1780,11 +1780,15 @@ struct App {
 		cv.fill_rect(32,74,screen_w-32,365,0xff02030au);
 		if(custom)plain_center(cv,title_race,title,148,47,0xffecefffu);
 		const int count=custom?3:option_tabs;
+		auto tab=[&](int i){return custom?custom_tab(i):items[items.size()-option_tabs+i];};
+		// One face for the whole row, even when only one label is too wide.
+		bool small=false;
+		for(int i=0;i<count;++i)small|=classic.width(tab(i).label)>=tab(i).x1-tab(i).x0-8;
 		for(int i=0;i<count;++i) {
-			auto b=custom?custom_tab(i):items[items.size()-option_tabs+i];
+			auto b=tab(i);
 			const bool active=i==(custom?lobby_tab:option_tab);
 			draw_tab_face(cv,b,active);
-			draw_classic_label(cv,b,active || over_button(b));
+			draw_classic_label(cv,b,active || over_button(b),small);
 		}
 		overlay_art(out,menu_scene(custom?"lobby":"options"));
 	}
@@ -1843,7 +1847,7 @@ struct App {
 			for (int side:{-1,1}) {
 				int x=cx+side*92;
 				MenuItem button{side<0?"OK":"Cancel",true,"",x-84,290,x+84,326};
-				if(side<0 && draft.find_first_not_of(" ")==std::string::npos) plain_center(cv,classic,"OK",x,298,0xff656565u);
+				if(side<0 && draft.find_first_not_of(" ")==std::string::npos) plain_center(cv,classic,"OK",x,(button.y0+button.y1-classic.height())/2,0xff656565u);
 				else draw_classic_label(cv,button,over_button(button));
 			}
 		}
@@ -1858,7 +1862,7 @@ struct App {
 			auto b=action_button(right?"Cancel":"Watch",right);
 			if(right || selected<int(replay_paths.size()))
 				draw_classic_label(cv,b,over_button(b) || (right && selected==int(items.size())-1));
-			else plain_center(cv,classic,b.label,(b.x0+b.x1)/2,b.y0+5,0xff59604eu);
+			else plain_center(cv,classic,b.label,(b.x0+b.x1)/2,(b.y0+b.y1-classic.height())/2,0xff59604eu);
 		}
 	}
 	void draw_game_dialog() {
@@ -2013,8 +2017,10 @@ struct App {
 		cv.polyline({{x-5*d,cy-12},{x+6*d,cy},{x-5*d,cy+12}}, active ? 0xffb7f36bu : 0xff62ac30u, 3, alpha);
 	}
 	Font classic{15, "Orbitron-Regular", true, .5f};
-	void draw_classic_label(Canvas& cv, const MenuItem& b, bool hot) {
-		const Font& font = classic.width(b.label) < b.x1-b.x0-8 ? classic : title_episode;
+	Font classic_small{13, "Orbitron-Regular", true, 0};
+	void draw_classic_label(Canvas& cv, const MenuItem& b, bool hot, bool small=false) {
+		const Font& face = small ? classic_small : classic;
+		const Font& font = face.width(b.label) < b.x1-b.x0-(small?2:8) ? face : title_episode;
 		const int x = (b.x0+b.x1-font.width(b.label))/2, y = (b.y0+b.y1-font.height())/2;
 		plain_text(cv,font,b.label,x,y,hot ? 0xffb7f36bu : 0xff62ac30u);
 		if (!hot && !b.label.empty()) plain_text(cv,font,b.label.substr(0,(unsigned char)b.label[0]<128?1:2),x,y,0xffa4de64u);
