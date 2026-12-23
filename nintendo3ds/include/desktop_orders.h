@@ -5,7 +5,8 @@ namespace port3ds { namespace detail {
 struct DesktopOrders {
     bool enabled=false;
 #ifdef OPENBW_MAC_LOBBY
-    // Mode 1 preserves old journals. The desktop client records 0 or 2.
+    // Mode 1 preserves old journals. The desktop client records 0 (classic),
+    // 2 (improved) or 3 (modern, see desktop_movement.h).
     unsigned squad_movement=1, automation_flags=0;
     std::array<Engine::UnitPolicy,1700> policies{};
     bool rally(bwgame::state_functions& f,bwgame::unit_t* u,const bwgame::unit_t* producer){
@@ -118,9 +119,18 @@ struct DesktopOrders {
             }
         }
 #endif
+#ifdef OPENBW_MAC_LOBBY
+        if(ar.version()>=5 && squad_movement==modern_movement)for(auto& m:movers){
+            ar.fields(m.id);
+            if(m.id)ar.fields(m.still,m.side_until,m.home_until,m.aim_until,m.chase,m.side,m.lane,m.crowd,m.pos,m.detour,m.home,m.yield,m.aim,m.goal,m.retry,m.retries,m.engage);
+        }
+#endif
         ar.fields(workers,squad_ids,peak,retreat_until);
         for(auto& site:sites)ar.fields(site.worker,site.type,site.pos);
     }
+#ifdef OPENBW_MAC_LOBBY
+    #include "desktop_movement.h"
+#endif
     void cancel(unsigned id){
         for(auto& site:sites)if(site.worker==id)site={};
     }
@@ -174,13 +184,16 @@ struct DesktopOrders {
         if(!v || v==u || v->owner!=u->owner || f.unit_dead(v) || f.ut_building(v) || f.ut_turret(v) ||
            f.u_flying(v) || f.us_hidden(v) || !f.u_completed(v) || !f.unit_can_move(v) || !f.ut_can_move(v) ||
            f.unit_is_disabled(v) || f.u_burrowed(v))return;
-        const bool idle=v->order_queue.empty() &&
+        bool idle=v->order_queue.empty() &&
             (v->order_type->id==Orders::Guard || v->order_type->id==Orders::PlayerGuard);
+#ifdef OPENBW_MAC_LOBBY
+        if(modern())idle=false; // open_lane() moves them and brings them back
+#endif
         const bool advancing=v->order_type->id==Orders::AttackUnit && f.u_ready_to_attack(v) &&
             !v->order_queue.empty() && v->order_queue.front().order_type->id==Orders::AttackMove;
         bool blocked_line=false;
 #ifdef OPENBW_MAC_LOBBY
-        if(squad_movement==2 && order==Orders::AttackMove && v->order_type->id==Orders::AttackUnit &&
+        if(squad_movement>=2 && order==Orders::AttackMove && v->order_type->id==Orders::AttackUnit &&
            !v->order_queue.empty() && v->order_queue.front().order_type->id==Orders::AttackMove){
             auto* close=f.unit_ground_weapon(u);
             auto* ranged=f.unit_ground_weapon(v);
@@ -195,7 +208,7 @@ struct DesktopOrders {
             xy step=along(distance*sign);
             xy dest=v->position+xy(-step.y,step.x);
             #ifdef OPENBW_MAC_LOBBY
-            if(squad_movement==2){
+            if(squad_movement>=2){
                 bool clear=true;
                 for(int i=1;i<=distance/8;++i){
                     auto p=v->position+(dest-v->position)*i/(distance/8);
@@ -221,6 +234,7 @@ struct DesktopOrders {
         if(!enabled)return;
 #ifdef OPENBW_MAC_LOBBY
         production(f);
+        if(modern())modern_step(f);
 #endif
         for(auto* u:ptr(f.st.player_units[0])){
 #ifdef OPENBW_MAC_LOBBY
@@ -236,7 +250,7 @@ struct DesktopOrders {
 #endif
             if(frame%4==0){
 #ifdef OPENBW_MAC_LOBBY
-                if(squad_movement)
+                if(squad_movement && !modern())
 #endif
                 traffic(f,u);
             }

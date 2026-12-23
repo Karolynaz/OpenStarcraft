@@ -279,6 +279,60 @@ def gameplay_settings():
 
 
 @test
+def movement_mode_setting():
+    menu = ["key space", "wait 40", "menu 8", "wait 48", "click 80 59", "wait 12"]
+    # Profiles from before the three modes only know the on/off switch.
+    for old, mode in (("gameplay 16383", 1), ("gameplay 14335", 0), ("gameplay 16383\nmovement 2", 2)):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"OPENBW_TEST_PROFILE": tmp}
+            path = os.path.join(tmp, "settings.txt")
+            with open(path, "w") as profile:
+                profile.write(old+"\n")
+            for step in range(1, 4):
+                run(menu + ["click 100 282", "click 327 420", "wait 30"], args=[], env=env)
+                with open(path) as settings:
+                    data = settings.read()
+                assert f"\nmovement {(mode+step)%3}\n" in data, (old, step, data)
+
+
+def movement_match(mode, extra=0):
+    # Whole armies: a queued attack route, then save, load and replay.
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "settings.txt"), "w") as profile:
+            profile.write(f"gameplay_extra {319|extra}\nmovement {mode}\n")
+        out = run(["wait 10", "key F1", "orders", "key a", "click 320 200", "srclick 420 120", "wait 200",
+                   "orders", "save 3", "wait 60", "load 3", "wait 60", "replaystate", "replay 3",
+                   "wait 500", "replaystate"], args=["--map", "Movement Test.chk", "--race", "t"],
+                  env={"OPENBW_TEST_PROFILE": tmp})
+    first, moving = lines(out, "orders")
+    # The dump lists the first 64 units; every one must have joined the attack.
+    assert first.count(":") == 64 and moving.count(":14 hp=") == 64, out
+    loaded, replayed = lines(out, "replaystate")
+    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 9, loaded
+    assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1, replayed
+
+
+@test
+def movement_classic_save_replay():
+    movement_match(0)
+
+
+@test
+def movement_improved_save_replay():
+    movement_match(1)
+
+
+@test
+def movement_modern_save_replay():
+    movement_match(2)
+
+
+@test
+def movement_modern_automation_save_replay():
+    movement_match(2, 7 << 17)
+
+
+@test
 def gameplay_idle_workers():
     for race, worker in (("t", 7), ("p", 64), ("z", 41)):
         out = run(["wait 2", CAMERA, "drag 250 200 360 230", "press Stop", "wait 10",

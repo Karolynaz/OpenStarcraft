@@ -1,13 +1,16 @@
 // Exercise desktop orders in isolated campaign states, without saves or input.
 #include "engine.h"
 #include "bwgame.h"
+#include "actions.h"
 #include "desktop_orders.h"
 #include <cassert>
 #include <cstdio>
+#include <memory>
 using namespace bwgame;
 using namespace port3ds;
 
 static void traffic(state& st){
+    auto orders=std::make_unique<detail::DesktopOrders>();
     state_functions f(st);
     unit_t *front=nullptr,*rear=nullptr;
     for(auto* u:ptr(st.player_units[0]))if(f.unit_is(u,UnitTypes::Terran_Marine)){
@@ -35,11 +38,11 @@ static void traffic(state& st){
     }
     front->current_speed=fp8::integer(2);
     front->main_order_timer=0;
-    detail::DesktopOrders::traffic(f,front);
+    orders->traffic(f,front);
     assert(front->main_order_timer>0);
     front->current_speed=fp8::integer(0);
     front->main_order_timer=0;
-    detail::DesktopOrders::traffic(f,front);
+    orders->traffic(f,front);
     assert(!front->main_order_timer);
 
     // Reproduce the pathfinder's contact record on the flat starting area.
@@ -51,14 +54,14 @@ static void traffic(state& st){
     rear->path=&contact;
     contact.last_collision_unit=f.get_unit_id(front);
     f.set_unit_order(front,f.get_order_type(Orders::HoldPosition));
-    detail::DesktopOrders::traffic(f,rear);
+    orders->traffic(f,rear);
     assert(front->order_type->id==Orders::HoldPosition);
     f.set_unit_order(front,f.get_order_type(Orders::PlayerGuard));
     front->owner=1;
-    detail::DesktopOrders::traffic(f,rear);
+    orders->traffic(f,rear);
     assert(front->order_type->id==Orders::PlayerGuard);
     front->owner=0;
-    detail::DesktopOrders::traffic(f,rear);
+    orders->traffic(f,rear);
     assert(front->order_type->id==Orders::Move && front->order_target.pos.y!=135);
     rear->path=previous;
     puts("Ramp, blocked approach, hold, enemy and friendly yield PASS");

@@ -367,6 +367,11 @@ struct state_functions {
 #ifdef OPENBW_MAC_LOBBY
 	virtual bool prioritize_wounded()const{return false;}
 	virtual bool desktop_rally(unit_t*,const unit_t*) {return false;}
+	virtual int desktop_target_bias(const unit_t*,const unit_t*)const{return 0;}
+	// True keeps a build order alive while the crowd in front makes room.
+	virtual bool desktop_make_way(unit_t*){return false;}
+	// Workers already assigned to a patch, or -1 for the original search.
+	virtual int desktop_patch_load(const unit_t*,const unit_t*)const{return -1;}
 #endif
 
 	virtual void play_sound(int id, xy position, const unit_t* source_unit = nullptr, bool add_race_index = false) {}
@@ -1956,6 +1961,9 @@ struct state_functions {
 		for (auto& v : targets) {
 			if (v.empty()) continue;
 			return *get_best_score(v, [&](const unit_t* target) {
+#ifdef OPENBW_MAC_LOBBY
+				return xy_length(target->sprite->position - u->sprite->position) + desktop_target_bias(u, target);
+#endif
 				return xy_length(target->sprite->position - u->sprite->position);
 			});
 		}
@@ -4406,7 +4414,7 @@ struct state_functions {
 		auto find_mineral_field = [&](xy pos, int range, bool require_not_being_gathered) {
 			rect area{pos - xy(range, range), pos + xy(range, range)};
 			int ground_height = get_ground_height_at(pos);
-			return find_nearest_unit(pos, area, [&](const unit_t* target) {
+			auto suitable = [&](const unit_t* target) {
 				if (!unit_is_mineral_field(target)) return false;
 				if (!any_neighbor_tile_unoccupied(target)) return false;
 				if (!is_reachable(u->sprite->position, target->sprite->position)) return false;
@@ -4415,7 +4423,20 @@ struct state_functions {
 				if (unit_long_path_distance(target, target->sprite->position, u->sprite->position) > 2 * range) return false;
 				if (require_not_being_gathered && target->building.resource.is_being_gathered) return false;
 				return true;
-			});
+			};
+#ifdef OPENBW_MAC_LOBBY
+			if (desktop_patch_load(u, nullptr) >= 0) {
+				unit_t* best = nullptr;
+				int score = std::numeric_limits<int>::max();
+				for (unit_t* target : find_units(area)) {
+					if (!suitable(target)) continue;
+					int n = xy_length(target->sprite->position - pos) + 72 * desktop_patch_load(u, target);
+					if (n < score) { score = n; best = target; }
+				}
+				return best;
+			}
+#endif
+			return find_nearest_unit(pos, area, suitable);
 		};
 
 		unit_t* target = u->order_target.unit;
@@ -4695,6 +4716,9 @@ struct state_functions {
 			u->order_state = 1;
 		} else if (u->order_state == 1) {
 			if (unit_is_at_move_target(u)) {
+#ifdef OPENBW_MAC_LOBBY
+				if (u_immovable(u) && desktop_make_way(u)) return;
+#endif
 				if (u->build_queue.empty()) error("order_PlaceBuilding: empty build queue");
 				const unit_type_t* unit_type = u->build_queue.front();
 				auto can_build = [&]() {
@@ -6618,6 +6642,9 @@ struct state_functions {
 			u->order_state = 1;
 		} else if (u->order_state == 1) {
 			if (unit_is_at_move_target(u)) {
+#ifdef OPENBW_MAC_LOBBY
+				if (u_immovable(u) && desktop_make_way(u)) return;
+#endif
 				bool success = false;
 				if (!u_immovable(u)) {
 					success = can_place_building(u, u->owner, build_type, u->order_target.pos, true, true);

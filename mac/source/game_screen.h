@@ -20,16 +20,21 @@ using namespace bwgame;
 struct Gameplay {
  enum Key { Production, Batch, SmartCast, Subgroups, Workers, Idle, Army, Groups, Cooldowns, Range, Grid, Traffic, Labels, Overview,
     Split, Routes, Construction, Alerts, Progress, Aim, GridKeys, Rapid, Transport,
-    Repair, Cast, Replace, Train, Heal, Siege, IdleArmy, Sort, Count };
+    Repair, Cast, Replace, Train, Heal, Siege, IdleArmy, Sort, Danger, Overkill, Balance, Count };
  static const char* label(int i){static const char* labels[]={"Multi-building production","Shift trains five","Smart casting","Tab cycles unit types","Worker counts","Idle worker button","Select army (F1)","Control group bar","Ability cooldowns","Defense range","Placement grid","Squad movement","Command hotkeys","Production overview",
     "Separate Drone rally","Rally waypoints","Distribute construction","Event notifications","Building progress",
     "Spell area and range","Grid hotkeys","Rapid fire","Transport unloading",
-    "SCV auto repair","Ability auto-cast","Replace lost workers","Repeat training","Prioritize wounded","Tank positioning","Idle army button","Drag production queue"};return labels[i];}
- unsigned flags=((1u<<Repair)-1) & ~((1u<<GridKeys)|(1u<<Rapid));
+    "SCV auto repair","Ability auto-cast","Replace lost workers","Repeat training","Prioritize wounded","Tank positioning","Idle army button","Drag production queue",
+    "Target nearby threats","Avoid overkill","Balance workers"};return labels[i];}
+ uint64_t flags=((1u<<Repair)-1) & ~((1u<<GridKeys)|(1u<<Rapid));
  int health=0;
+ // 0 Classic, 1 Improved, 2 Modern. The Traffic bit only keeps old settings readable.
+ int movement=1;
+ static const char* movements(int i){static const char* names[]={"Classic","Improved","Modern"};return names[i];}
+ static constexpr unsigned extra=(1u<<20)-1;
  static constexpr unsigned legacy=(1u<<14)-1;
  static const char* bars(int i){static const char* names[]={"Selected","Damaged only","Always","Never"};return names[i];}
- bool operator[](Key key)const{return flags & (1u<<key);}
+ bool operator[](Key key)const{return flags>>key&1;}
 };
 constexpr int classic_w = 640, wide_w = 854, screen_h = 480;
 static int screen_w = classic_w;

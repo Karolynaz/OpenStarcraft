@@ -122,6 +122,7 @@ const std::vector<GameRow> game_rows={
  {"Controls"},{nullptr,G::Army,G::Subgroups},{nullptr,G::GridKeys,G::Rapid},
  {"Interface"},{nullptr,G::Labels,G::Groups},{nullptr,G::Grid,G::Progress},{nullptr,G::Alerts,G::Count},
  {"Optional automation"},{nullptr,G::Repair,G::Cast},{nullptr,G::Replace,G::Train},{nullptr,G::Heal,G::Siege},
+ {nullptr,G::Danger,G::Overkill},{nullptr,G::Balance},
  {"Extra controls"},{nullptr,G::IdleArmy,G::Sort}
 };
 int game_top=0;
@@ -136,8 +137,9 @@ void game_items(std::vector<MenuItem>& list){
 		if(row.title)continue;
 		int x=59,y=81+27*i;
 		for(int id:{row.left,row.right}){
+			if(id<0)continue;
 			game_ids.push_back(id);
-			list.push_back({id==G::Count?std::string("Health   ")+G::bars(gameplay.health):G::label(id),true,"",x,y,x+pitch-4,y+25});
+			list.push_back({id==G::Count?std::string("Health   ")+G::bars(gameplay.health):id==G::Traffic?std::string("Movement   ")+G::movements(gameplay.movement):G::label(id),true,"",x,y,x+pitch-4,y+25});
 			x+=pitch;
 		}
 	}
@@ -176,12 +178,12 @@ void draw_game_items(Canvas& cv){
 	for(int i=0;i<int(game_ids.size());++i){
 		auto& b=items[i]; int id=game_ids[i],x=b.x0,y=b.y0;
 		bool hot=hover==i || (hover<0 && selected==i);
-		if(id==G::Count)card_edge(cv,x,y,b.x1-6,y+24,false,hot);
+		if(id==G::Count || id==G::Traffic)card_edge(cv,x,y,b.x1-6,y+24,false,hot);
 		else{
 			cv.polyline(chamfer_rect(x,y+4,x+16,y+20,2),hot?0xffff4824:0xff9f1408,2,1,true);
 			if(gameplay[G::Key(id)])cv.fill_rect(x+4,y+8,x+12,y+16,0xffffed4a);
 		}
-		plain_text(cv,field_font,b.label,x+(id==G::Count?10:25),y+4,hot?0xffffffff:0xffc7d4fa);
+		plain_text(cv,field_font,b.label,x+(id==G::Count || id==G::Traffic?10:25),y+4,hot?0xffffffff:0xffc7d4fa);
 	}
 	draw_scroll(cv,game_bar(),game_top);
 }

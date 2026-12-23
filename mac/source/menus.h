@@ -199,14 +199,18 @@ struct App {
 	Gameplay gameplay;
 	void load_settings() {
 		std::ifstream f(user_dir + "settings.txt");
-		std::string k; int v;
+		std::string k; int v; bool mode_saved=false;
 		while (f >> k) {
 			if (k == "name") { std::getline(f >> std::ws, username); continue; }
 			if (!(f >> v)) break;
 			if (k=="keys") key_scroll=std::max(0,std::min(6,v));
 			if (k=="mouse") mouse_scroll=std::max(0,std::min(6,v));
-			if (k=="gameplay") gameplay.flags=(gameplay.flags&~Gameplay::legacy)|(unsigned(v)&Gameplay::legacy);
-			if(k=="gameplay_extra")gameplay.flags=(gameplay.flags&Gameplay::legacy)|((unsigned(v)&131071u)<<14);
+			if (k=="gameplay") {
+				gameplay.flags=(gameplay.flags&~uint64_t(Gameplay::legacy))|(unsigned(v)&Gameplay::legacy);
+				if(!mode_saved)gameplay.movement=gameplay[Gameplay::Traffic];
+			}
+			if(k=="movement"){gameplay.movement=std::max(0,std::min(2,v));mode_saved=true;}
+			if(k=="gameplay_extra")gameplay.flags=(gameplay.flags&Gameplay::legacy)|(uint64_t(unsigned(v)&Gameplay::extra)<<14);
 			if(k=="health_bars")gameplay.health=std::max(0,std::min(3,v));
 			if (k == "weather_effects") weather_effects=v!=0;
 			if (k == "hd_effects") hd_effects=v!=0;
@@ -222,7 +226,7 @@ struct App {
 	}
 	void save_settings() {
 		std::ofstream f(user_dir + "settings.txt");
-		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\ngameplay " << (gameplay.flags&Gameplay::legacy) << "\ngameplay_extra " << (gameplay.flags>>14) << "\nhealth_bars " << gameplay.health << "\nweather_effects " << weather_effects << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
+		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\ngameplay " << (gameplay.flags&Gameplay::legacy) << "\ngameplay_extra " << (gameplay.flags>>14) << "\nmovement " << gameplay.movement << "\nhealth_bars " << gameplay.health << "\nweather_effects " << weather_effects << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
 	}
 	void apply_volume() { audio.music_volume = muted ? 0.f : music_level / 10.f * 0.7f; audio.effects_volume = muted ? 0.f : sound_level / 10.f; }
 	void load_progress() {
@@ -237,10 +241,10 @@ struct App {
 		std::ofstream f(user_dir + "campaign.txt");
 		for (auto& k : completed) f << k << "\n";
 	}
-	std::string showcase_path;
-	static bool showcase(const std::string& map){return map=="HD Effects.chk";}
+	std::string showcase_path,movement_map_path;
+	static bool showcase(const std::string& map){return map=="HD Effects.chk" || map=="Movement Test.chk";}
 	std::string map_file(const std::string& map) const {
-		if(showcase(map))return showcase_path;
+		if(showcase(map))return map=="HD Effects.chk"?showcase_path:movement_map_path;
 		return map.empty() || map[0]=='/' ? map : root+"/maps/"+map;
 	}
 	void scan_maps() {
@@ -264,8 +268,10 @@ struct App {
 		visit("", 0);
 		char* base=SDL_GetBasePath();
 		showcase_path=std::string(base?base:"")+"menu-art/HD-Effects.chk";
+		movement_map_path=std::string(base?base:"")+"menu-art/Movement-Test.chk";
 		SDL_free(base);
 		if(std::ifstream(showcase_path))maps.push_back("HD Effects.chk");
+		if(std::ifstream(movement_map_path))maps.push_back("Movement Test.chk");
 		std::sort(maps.begin(), maps.end());
 		for (size_t i = 0; i < maps.size(); ++i) if (maps[i].find("(2)") != std::string::npos || maps[i].find("Lost Temple") != std::string::npos) { skirmish_map = int(i); break; }
 	}
@@ -702,7 +708,10 @@ struct App {
 		} else if(option_tab==gameplay_tab && index<tabs-3) {
 			int id=game_ids[index];
 			if(id==Gameplay::Count)gameplay.health=(gameplay.health+1)%4;
-			else gameplay.flags^=1u<<id;
+			else if(id==Gameplay::Traffic){
+				gameplay.movement=(gameplay.movement+1)%3;
+				gameplay.flags=(gameplay.flags&~(1ull<<id))|(gameplay.movement?1ull<<id:0);
+			}else gameplay.flags^=1ull<<id;
 		}
 		else if (is_slider(index)) slider(index)=(slider(index)+1)%(slider_max()+1);
 		else if (label=="Weather Effects") weather_effects=!weather_effects;

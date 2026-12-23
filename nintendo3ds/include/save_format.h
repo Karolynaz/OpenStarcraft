@@ -27,7 +27,7 @@ constexpr unsigned rules_field = 40;
 constexpr unsigned snapshot_size_field = 41;
 constexpr unsigned snapshot_version_field = 42;
 #ifdef OPENBW_MAC_LOBBY
-constexpr unsigned snapshot_version = 4;
+constexpr unsigned snapshot_version = 5;
 #else
 constexpr unsigned snapshot_version = 3;
 #endif

@@ -31,7 +31,7 @@ build/menu-art/.cards: art/bootcamp.png art/missions0.png art/missions1.png tool
 	build/mission_cards
 	touch $@
 
-LOAD_ART := art/HD-Effects.chk $(foreach mode,classic wide,$(foreach part,base buttons rim,art/load-$(mode)-$(part).png))
+LOAD_ART := art/HD-Effects.chk art/Movement-Test.chk $(foreach mode,classic wide,$(foreach part,base buttons rim,art/load-$(mode)-$(part).png))
 LOAD_ART += $(foreach mode,classic wide,$(foreach part,radio dialog options lobby browser missions title profile game-pause game-controls game-save game-end game-objectives game-footer game-loading brief-t brief-p brief-z,art/menu-$(mode)-$(part).png))
 LOAD_ART += $(foreach id,tv td zv zd pv pd,art/result-$(id).png)
 build/face-variants: tools/face_variants.cpp $(PORT)/tools/original_archive.h ../data_loading.h | build
@@ -192,3 +192,13 @@ build/orders-test: tests/orders.cpp build/engine.o
 	$(CXX) $(CXXFLAGS) $^ -lz -o $@
 orders-test: build/orders-test
 	build/orders-test "$(DATA)"
+
+# Classic, Improved and Modern movement on the same yards.
+.PHONY: movement-test
+art/Movement-Test.chk: tools/movement_map.py art/HD-Effects.chk
+	python3 tools/movement_map.py
+build/movement-test: tests/movement.cpp build/engine.o
+	$(CXX) $(CXXFLAGS) $^ -lz -o $@
+movement-test: build/movement-test art/Movement-Test.chk
+	@printf '%s\n' save army cross march ramp surround wall fire fire+auto fleet drop builder scv probe drone | \
+		xargs -P 5 -I{} build/movement-test "$(DATA)" art/Movement-Test.chk {} $(MODES) | sort -s -k1,1

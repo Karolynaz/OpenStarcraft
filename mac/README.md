@@ -164,7 +164,9 @@ Select Larva at the parent base to stop. Manual queues take precedence.
 Worker replacement queues replacements after combat losses. Drones used
 for construction do not count. The other switches let Medics favour the
 lowest remaining health percentage and place tanks behind the front line
-on long squad attack moves. Tank positioning requires squad movement.
+on long squad attack moves. Tank positioning requires Improved or Modern movement.
+**Target nearby threats**, **Avoid overkill** and **Balance workers** act in
+Modern movement only.
 
 **Extra controls** adds an idle army button and lets you drag one waiting
 production slot onto another to swap them. The active first slot stays fixed.
@@ -178,8 +180,12 @@ available mineral patch or refinery starts gathering. Select Larva works
 across selected hatcheries, lairs and hives.
 
 Smart casting sends each targeted spell to one eligible caster, favouring
-available units near the target. Squad movement spreads long attack moves
-and lets front-line units pass. The placement grid, defensive range rings,
+available units near the target. **Movement** has three modes. Classic is the
+original Brood War movement. Improved spreads long attack moves and lets
+front-line units pass. Modern also predicts collisions, lets idle units step
+aside and return, keeps passages clear and spreads aircraft and drops. Speed,
+size, damage, range and sight never change. Compare the modes on the
+**Movement Test** map, or run `make movement-test`. The placement grid, defensive range rings,
 command keys and spell cooldowns each have a separate switch.
 
 The worker display estimates staffing using two workers per nearby mineral

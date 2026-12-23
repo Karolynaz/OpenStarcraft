@@ -33,6 +33,12 @@ struct Engine::Impl {
 #ifdef OPENBW_MAC_LOBBY
         detail::DesktopOrders* orders=nullptr;
         bool prioritize_wounded()const override{return orders && (orders->automation_flags&32);}
+        int desktop_target_bias(const unit_t* u,const unit_t* t)const override{return orders?orders->target_bias(*this,u,t):0;}
+        bool desktop_make_way(unit_t* u)override{return orders && !u->owner && orders->modern() && orders->make_way(*this,u);}
+        int desktop_patch_load(const unit_t* u,const unit_t* t)const override{
+            if(!orders || u->owner || !orders->modern())return -1;
+            return t?orders->patch_load(*this,u,t):0;
+        }
         bool desktop_rally(unit_t* u,const unit_t* source) override {
             return orders && orders->rally(*this,u,source);
         }
@@ -1534,6 +1540,9 @@ bool Engine::command(Command command, int x, int y, bool queue) {
            command==Command::context_engage)
             formation.prepare(funcs,impl_->selected,{x,y});
         unsigned lane=0;
+        detail::DesktopOrders::ModernFormation places;
+        if(impl_->desktop.modern() && !target && (command==Command::context || command==Command::context_engage || command==Command::attack))
+            places.prepare(impl_->desktop,funcs,impl_->selected,{x,y},queue,command!=Command::context);
 #endif
         auto issue_engage=[&]() {
             if(engage.empty()) return;
@@ -1555,6 +1564,12 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         for(auto id:impl_->selected) if(auto* member=funcs.get_unit(id)) {
             if(member->owner!=0 || funcs.unit_dead(member)) continue;
 #ifdef OPENBW_MAC_LOBBY
+            if(places.has(funcs,member)){
+                const bool attacks=command==Command::attack || engages(member) || (command==Command::context_engage && !reposition && funcs.unit_is(member,UnitTypes::Terran_Medic));
+                commands.action_select(0,member);
+                accepted=commands.action_order(0,commands.get_order_type(attacks?Orders::AttackMove:Orders::Move),places.places[member->index],nullptr,nullptr,queue) || accepted;
+                continue;
+            }
             if(formation.columns && (engages(member) || funcs.unit_is(member,UnitTypes::Terran_Medic))){
                 auto dest=formation.destination(funcs,member,{x,y},lane++);
                 commands.action_select(0,member);
@@ -1911,6 +1926,10 @@ bool Engine::perform(unsigned code,int x,int y) {
         if(impl_->desktop.squad_movement==2 && !queue && kind==OptionKind::order && id==unsigned(Orders::AttackMove))
             formation.prepare(f,impl_->selected,{x,y});
         unsigned lane=0;
+        detail::DesktopOrders::ModernFormation places;
+        detail::DesktopOrders::Landing landing;
+        if(impl_->desktop.modern() && kind==OptionKind::order && (id==unsigned(Orders::AttackMove) || id==unsigned(Orders::Move)))
+            places.prepare(impl_->desktop,f,impl_->selected,{x,y},queue,id==unsigned(Orders::AttackMove));
 #endif
         for(auto uid:impl_->selected)if(auto* member=f.get_unit(uid)) {
             if(member->owner!=0 || f.unit_dead(member) || f.us_hidden(member))continue;
@@ -1934,6 +1953,8 @@ bool Engine::perform(unsigned code,int x,int y) {
                 xy destination(x,y);
 #ifdef OPENBW_MAC_LOBBY
                 if(formation.columns && !target)destination=formation.destination(f,member,destination,lane++);
+                if(places.has(f,member))destination=places.places[member->index];
+                if(impl_->desktop.modern() && order==Orders::MoveUnload)destination=landing.place(f,member,destination);
 #endif
                 ok=a.action_order(0,a.get_order_type(static_cast<Orders>(id)),destination,target,nullptr,queue)||ok;
             }
@@ -2080,7 +2101,7 @@ bool Engine::desktop_edit(unsigned op,unsigned value){
         list.resize(std::remove_if(list.begin(),list.end(),match)-list.begin());
     };
     if(op==movement_mode){
-        if(value>2)return false;
+        if(value>detail::DesktopOrders::modern_movement)return false;
         if(impl_->desktop.squad_movement==value)return true;
         impl_->desktop.squad_movement=value;
     }else if(op==append_id || op==remove_id){

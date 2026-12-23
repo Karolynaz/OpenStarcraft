@@ -6,10 +6,11 @@ bool worker_route=false;
 int active_type=-1;
 void reset_focus(){active_type=-1;focused_id=0;selection_offset=0;}
 void apply_gameplay(Gameplay next){
-	if(!watching)engine.desktop_edit(E::movement_mode,next[Gameplay::Traffic]?2:0);
+	if(!watching)engine.desktop_edit(E::movement_mode,next.movement?next.movement+1:0);
 	if(!watching)engine.control(E::automation,(next[Gameplay::Split]?1u:0u)|(next[Gameplay::Repair]?2u:0u)|(next[Gameplay::Cast]?4u:0u)|
-		(next[Gameplay::Replace]?8u:0u)|(next[Gameplay::Train]?16u:0u)|(next[Gameplay::Heal]?32u:0u)|(next[Gameplay::Siege]?64u:0u));
-	if(gameplay.flags==next.flags && gameplay.health==next.health)return;
+		(next[Gameplay::Replace]?8u:0u)|(next[Gameplay::Train]?16u:0u)|(next[Gameplay::Heal]?32u:0u)|(next[Gameplay::Siege]?64u:0u)|
+		(next[Gameplay::Danger]?128u:0u)|(next[Gameplay::Overkill]?256u:0u)|(next[Gameplay::Balance]?512u:0u));
+	if(gameplay.flags==next.flags && gameplay.health==next.health && gameplay.movement==next.movement)return;
 	gameplay=next;
 	if(!watching)limit_building_selection();
 	if(!gameplay[Gameplay::Subgroups])active_type=-1;
