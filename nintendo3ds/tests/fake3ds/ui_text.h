@@ -14,4 +14,6 @@ inline void C2D_TextOptimize(C2D_Text*){}
 inline void C2D_TextGetDimensions(C2D_Text* t,float sx,float sy,float* w,float* h){*w=t->value.size()*16*sx;*h=30*sy;}
 template<typename... T>inline void C2D_DrawText(C2D_Text* t,unsigned,float,float,float,float,float,unsigned,T...){text_calls::values.push_back(t->value);}
 inline void C2D_DrawRectSolid(float,float,float,float,float,unsigned){}
+inline void C2D_DrawRectangle(float,float,float,float,float,unsigned,unsigned,unsigned,unsigned){}
+inline void C2D_DrawTriangle(float,float,unsigned,float,float,unsigned,float,float,unsigned,float){}
 inline void C2D_DrawLine(float,float,unsigned,float,float,unsigned,float,float){}

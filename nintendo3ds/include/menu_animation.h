@@ -11,7 +11,7 @@ namespace port3ds {
 class MenuAnimation {
  struct Entry{char name[40];unsigned w,h,count,offset;};
  struct Slot{C3D_Tex tex[2]{};unsigned buffer=0,entry=~0u,frame=~0u;};
- FILE* file_=nullptr;std::vector<Entry> entries_;std::array<Slot,7> slots_{};
+ FILE* file_=nullptr;std::vector<Entry> entries_;std::array<Slot,8> slots_{};
  std::array<unsigned short,128*128> pixels_{};
 public:
  ~MenuAnimation(){clear();}
@@ -20,7 +20,7 @@ public:
   bool ok=std::fread(magic,1,8,file_)==8 && !std::memcmp(magic,"OB3AN001",8) && std::fread(&n,4,1,file_)==1 && n>0 && n<=32;
   if(ok){entries_.resize(n);ok=std::fread(entries_.data(),sizeof(Entry),n,file_)==n;}
   if(ok){std::fseek(file_,0,SEEK_END);const long size=std::ftell(file_);for(auto& e:entries_)if(!std::memchr(e.name,0,40) || !e.w || !e.h || e.w>128 || e.h>128 || !e.count || e.count>256 || e.offset<12+n*sizeof(Entry) || e.offset+uint64_t(e.w)*e.h*e.count*2>uint64_t(size))ok=false;}
-  if(ok)for(auto& s:slots_)for(auto& t:s.tex){if(!C3D_TexInit(&t,128,128,GPU_RGBA5551)){ok=false;break;}C3D_TexSetFilter(&t,GPU_NEAREST,GPU_NEAREST);C3D_TexSetWrap(&t,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);}
+  if(ok)for(auto& s:slots_)for(auto& t:s.tex){if(!C3D_TexInit(&t,128,128,GPU_RGBA5551)){ok=false;break;}C3D_TexSetFilter(&t,GPU_LINEAR,GPU_LINEAR);C3D_TexSetWrap(&t,GPU_CLAMP_TO_EDGE,GPU_CLAMP_TO_EDGE);}
   if(!ok)clear();return ok;
  }
  bool size(const char* name,unsigned& w,unsigned& h)const{for(auto& e:entries_)if(!std::strcmp(e.name,name)){w=e.w;h=e.h;return true;}return false;}

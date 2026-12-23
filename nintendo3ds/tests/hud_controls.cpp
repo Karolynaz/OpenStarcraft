@@ -19,4 +19,57 @@ int main(int argc,char**argv){assert(argc==4);Engine e;assert(e.load(argv[1],arg
  // A Protoss worker fixture for visual/controller testing, same source as ROM.
  assert(e.load(argv[1],argv[2],Scenario::protoss_lab));assert(e.start_recording((std::string(argv[3])+".protoss-journal").c_str()));auto probe=pick(e,64);view.camera_x=probe.x-200;view.camera_y=probe.y-120;view.cursor_x=200;view.cursor_y=120;assert(e.save_game((std::string(argv[3])+".protoss").c_str(),view));
  auto nexus=pick(e,154);for(unsigned i=0;i<5;++i)assert(e.perform(option_code(OptionKind::train,64)));ticks(e,24);view.camera_x=nexus.x-200;view.camera_y=nexus.y-120;assert(e.save_game((std::string(argv[3])+".nexus").c_str(),view));
+
+ {
+  // Verify advisor PCM registration, Rally Point option/order/marker, SCV repair, and under-attack voice alerts.
+  assert(e.load(argv[1],argv[2],Scenario::terran_lab));
+  ExtraSound extras[4]{};const auto extra_n=e.extra_sounds(extras,4);
+  assert(extra_n==2 && extras[0].id==118 && extras[1].id==121 && extras[0].samples>1000 && extras[0].samples<=128*1024 && extras[1].samples>1000 && extras[1].samples<=128*1024);
+
+  auto barracks=pick(e,111);
+  assert(e.select_area(0,0,1,1)==0 && e.snapshot().selected==1 && e.snapshot().selection==SelectionKind::barracks);
+  MenuOption sec[32];const auto sec_n=e.options(OptionPage::secondary,sec,32);
+  bool has_rally=false;for(unsigned i=0;i<sec_n;++i)if(sec[i].code==option_code(OptionKind::order,unsigned(Orders::RallyPointTile))){has_rally=true;assert(sec[i].icon==312 && sec[i].target && sec[i].enabled);}
+  assert(has_rally);
+  assert(e.perform(option_code(OptionKind::order,unsigned(Orders::RallyPointTile)),barracks.x+96,barracks.y+64));
+  int rfx=0,rfy=0,rtx=0,rty=0;assert(e.rally_point(rfx,rfy,rtx,rty) && rfx==barracks.x && rfy==barracks.y && rtx==barracks.x+96 && rty==barracks.y+64);
+  assert(e.perform(option_code(OptionKind::train,0)));
+  ticks(e,480);
+
+  auto attacker=pick(e,0);
+  const int dx_rally=attacker.x-(barracks.x+96),dy_rally=attacker.y-(barracks.y+64);
+  assert(dx_rally*dx_rally+dy_rally*dy_rally<96*96);
+  assert(e.perform(option_code(OptionKind::order,unsigned(Orders::AttackUnit)),barracks.x,barracks.y));
+  for(unsigned t=0;t<240;++t){assert(e.tick());auto cur=pick(e,111);if(cur.hp<cur.max_hp)break;}
+  auto damaged=pick(e,111);assert(damaged.hp<damaged.max_hp);
+  assert(e.select(attacker.x,attacker.y));assert(e.perform(option_code(OptionKind::order,unsigned(Orders::Stop))));
+  auto scv=pick(e,7);MenuOption scv_abilities[16];const auto scv_n=e.abilities(scv_abilities,16);
+  bool has_repair=false;for(unsigned i=0;i<scv_n;++i)if(scv_abilities[i].code==option_code(OptionKind::order,unsigned(Orders::Repair))){has_repair=true;assert(scv_abilities[i].icon==232 && scv_abilities[i].target);}
+  assert(has_repair);
+  assert(e.activate(barracks.x,barracks.y));
+  assert(e.snapshot().selected==1 && e.snapshot().selection!=SelectionKind::barracks);
+  auto scv_now=pick(e,7);assert(scv_now.order==unsigned(Orders::Repair) || scv_now.order==unsigned(Orders::Move));
+  const int hp_before=damaged.hp;bool repaired=false;
+  for(unsigned t=0;t<480;++t){assert(e.tick());auto cur=pick(e,111);if(cur.hp>hp_before){repaired=true;break;}}
+  assert(repaired);
+  damaged=pick(e,111);
+  if(damaged.hp<damaged.max_hp){scv_now=pick(e,7);assert(e.perform(option_code(OptionKind::order,unsigned(Orders::Repair)),barracks.x,barracks.y));}
+
+  assert(e.load(argv[1],argv[2],Scenario::terran_battle));
+  SoundEvent drain[256];e.drain_sounds(drain,256);
+  unsigned first_alert=0,alert_count=0;
+  for(unsigned t=0;t<24*45;++t){
+   assert(e.tick());
+   const auto sn=e.drain_sounds(drain,256);
+   for(unsigned i=0;i<sn;++i){
+    if(drain[i].id==118 || drain[i].id==121){
+     assert(drain[i].x==0 && drain[i].y==0);
+     if(first_alert)assert(e.frame()-first_alert>=24*12);
+     first_alert=e.frame();++alert_count;
+    }
+   }
+  }
+  assert(alert_count>=1);
+  puts("Advisor PCM + Rally Point + SCV Repair + Under Attack alerts PASS");
+ }
 }

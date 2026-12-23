@@ -3,6 +3,7 @@
 #include "ui_art.h"
 #include "menu_animation.h"
 #include "briefing_art.h"
+#include "ui_theme.h"
 namespace port3ds {
 inline void ui_text(C2D_TextBuf buf,const char* text,float x,float y,float size,unsigned color,bool center=false){C2D_Text t;C2D_TextParse(&t,buf,text);C2D_TextOptimize(&t);if(center){float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);x-=w/2;}C2D_DrawText(&t,C2D_WithColor,x,y,0,size,size,color);}
 inline void ui_centered(C2D_TextBuf buf,const char* value,UiRect r,float size,unsigned color){
@@ -24,19 +25,66 @@ inline void briefing_speaker_border(UiRect r){
 }
 // Fit readable text by ellipsis/line limits, keeping the font size fixed.
 inline float ui_width(C2D_TextBuf buf,const char* value,float size){C2D_TextBufClear(buf);C2D_Text t;C2D_TextParse(&t,buf,value);float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);return w;}
-inline bool ui_fits(const char* value,float size,float width){auto measure=C2D_TextBufNew(256);if(!measure)return false;const bool fit=ui_width(measure,value,size)<=width;C2D_TextBufDelete(measure);return fit;}
-inline void ui_limited(C2D_TextBuf buf,const char* value,float x,float y,float size,float width,unsigned lines,unsigned color){
- auto measure=C2D_TextBufNew(160);if(!measure)return;
+inline bool ui_fits(const char* value,float size,float width,C2D_TextBuf measure_in=nullptr){C2D_TextBuf tmp=measure_in?nullptr:C2D_TextBufNew(256);C2D_TextBuf measure=measure_in?measure_in:tmp;if(!measure)return false;const bool fit=ui_width(measure,value,size)<=width;if(tmp)C2D_TextBufDelete(tmp);return fit;}
+inline void ui_limited(C2D_TextBuf buf,const char* value,float x,float y,float size,float width,unsigned lines,unsigned color,C2D_TextBuf measure_in=nullptr){
+ C2D_TextBuf tmp=measure_in?nullptr:C2D_TextBufNew(256);C2D_TextBuf measure=measure_in?measure_in:tmp;if(!measure)return;
  const char* at=value;const float line_height=size*30;
- for(unsigned row=0;row<lines && *at;++row){while(*at==' ' || *at=='\n' || *at=='\r')++at;if(!*at)break;char line[160]{};unsigned n=0,last_space=0;
-  while(at[n] && at[n]!='\n' && n<150){line[n]=at[n];line[n+1]=0;if(ui_width(measure,line,size)>width){line[n]=0;break;}if(at[n]==' ')last_space=n;++n;}
+ for(unsigned row=0;row<lines && *at;++row){
+  while(*at==' ' || *at=='\n' || *at=='\r')++at;
+  if(!*at)break;
+  char line[160]{};unsigned n=0;
+  // Measure word-by-word instead of char-by-char (O(words) vs O(chars^2)).
+  while(at[n] && at[n]!='\n' && n<150){
+   unsigned end=n;
+   if(at[end]==' ')++end;
+   while(at[end] && at[end]!='\n' && at[end]!=' ' && end<150)++end;
+   std::memcpy(line+n,at+n,end-n);line[end]=0;
+   if(ui_width(measure,line,size)<=width){n=end;continue;}
+   if(n==0){
+    while(n<150 && at[n] && at[n]!='\n'){line[n]=at[n];line[n+1]=0;if(ui_width(measure,line,size)>width){line[n]=0;break;}++n;}
+   }else line[n]=0;
+   break;
+  }
   if(!n){++at;continue;}
-  if(at[n] && at[n]!='\n' && last_space && row+1<lines){n=last_space;line[n]=0;}
   if(row+1==lines && at[n]){while(n && (std::snprintf(line+n,sizeof(line)-n,"..."),ui_width(measure,line,size)>width))line[--n]=0;}
   ui_text(buf,line,x,y+row*line_height,size,color);at+=n;
  }
- C2D_TextBufDelete(measure);
+ if(tmp)C2D_TextBufDelete(tmp);
 }
+struct CachedTextLines {
+ C2D_TextBuf buf=nullptr;
+ std::string text;
+ std::array<C2D_Text,6> lines{};
+ unsigned count=0;float size=0;
+ void destroy(){if(buf){C2D_TextBufDelete(buf);buf=nullptr;}text.clear();count=0;}
+ void draw(const std::string& value,float x,float y,float font_size,float width,unsigned max_lines,unsigned color,C2D_TextBuf measure){
+  if(!buf)buf=C2D_TextBufNew(1024);
+  if(!buf){ui_limited(measure,value.c_str(),x,y,font_size,width,max_lines,color,measure);return;}
+  if(value!=text || size!=font_size){
+   text=value;size=font_size;count=0;C2D_TextBufClear(buf);
+   const char* at=text.c_str();const unsigned limit=std::min<unsigned>(max_lines,lines.size());
+   for(unsigned row=0;row<limit && *at;++row){
+    while(*at==' ' || *at=='\n' || *at=='\r')++at;
+    if(!*at)break;
+    char line[160]{};unsigned n=0;
+    while(at[n] && at[n]!='\n' && n<150){
+     unsigned end=n;if(at[end]==' ')++end;
+     while(at[end] && at[end]!='\n' && at[end]!=' ' && end<150)++end;
+     std::memcpy(line+n,at+n,end-n);line[end]=0;
+     if(ui_width(measure,line,font_size)<=width){n=end;continue;}
+     if(n==0){while(n<150 && at[n] && at[n]!='\n'){line[n]=at[n];line[n+1]=0;if(ui_width(measure,line,font_size)>width){line[n]=0;break;}++n;}}
+     else line[n]=0;
+     break;
+    }
+    if(!n){++at;continue;}
+    if(row+1==limit && at[n]){while(n && (std::snprintf(line+n,sizeof(line)-n,"..."),ui_width(measure,line,font_size)>width))line[--n]=0;}
+    C2D_TextParse(&lines[count],buf,line);C2D_TextOptimize(&lines[count]);++count;at+=n;
+   }
+  }
+  const float line_height=font_size*30;
+  for(unsigned i=0;i<count;++i)C2D_DrawText(&lines[i],C2D_WithColor,x,y+i*line_height,0,font_size,font_size,color);
+ }
+};
 inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf text,bool loading=false){
  const auto green=C2D_Color32(104,205,68,255),white=C2D_Color32(183,185,241,255);
  if(f.dialog==Frontend::Dialog::story && !loading){
@@ -73,7 +121,7 @@ inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,UiArt& menu,
  }
  art.room(f,animation,tick);art.portraits(f,animation,tick);
  if(f.briefing_loading){ui_centered(text,"Loading",{0,0,320,240},.65f,green);return;}
- const bool zerg=campaign::missions[f.mission].race==0;
+ const bool zerg=campaign::play_race(campaign::missions[f.mission])==0;
  const UiRect start={zerg?237:238,zerg?188:190,66,11};
  ui_centered(text,"Start",start,.40f,f.hover==116?bright:green);
  if(f.briefing_ready()){
@@ -90,7 +138,7 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
   art.draw("frame_top",8,8,.96f,224.f/240);
   const auto white=C2D_Color32(183,185,241,255);
   ui_text(text,"Mission briefing",200,22,.60f,white,true);
-  if(f.briefing_page<f.briefing.size())ui_limited(text,f.briefing[f.briefing_page].c_str(),26,56,Frontend::briefing_font,Frontend::briefing_width,Frontend::briefing_rows,white);
+  if(f.briefing_started && f.briefing_page<f.briefing.size())ui_limited(text,f.briefing[f.briefing_page].c_str(),26,56,Frontend::briefing_font,Frontend::briefing_width,Frontend::briefing_rows,white);
   return;
  }
  if(f.screen==Frontend::Screen::campaign){art.draw("title",0,0);return;}
@@ -108,9 +156,11 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
   art.draw_preview(x,y,w,h);ui_border({int(x)-1,int(y)-1,int(w)+2,int(h)+2},C2D_Color32(150,35,24,255));
  }
 }
-inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
- const auto green=C2D_Color32(104,180,68,255),bright=C2D_Color32(195,255,146,255),white=C2D_Color32(183,185,241,255),dim=C2D_Color32(76,88,69,255);
+inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame,float time_sec=0.0f){
+ const float anim_time=time_sec>0.0f?time_sec:frame*0.125f;
+ const auto green=C2D_Color32(104,195,72,255),bright=C2D_Color32(195,255,146,255),white=C2D_Color32(183,185,241,255),dim=C2D_Color32(76,88,69,255);
  auto label=[&](const char* text_,int id,float x,float y,float size=.40f){ui_text(text,text_,x,y,size,f.hover==id?bright:green,true);};
+ auto alpha_color=[](unsigned rgb,float a){const unsigned alpha=std::max(0u,std::min(255u,unsigned(a*255.f)));return (rgb&0x00ffffffu)|(alpha<<24);};
  if(f.dialog==Frontend::Dialog::briefing){
   // The touch screen owns navigation; objectives and speech live only above.
   art.draw("custom_bottom",0,0);
@@ -129,31 +179,40 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
  }
  const bool campaign=f.screen==Frontend::Screen::campaign;
  if(campaign){
-  const float shift=340*f.slide();art.draw("campaign_left",-shift,0);art.draw("campaign_right",160+shift,0);
-  art.draw("title_button",112-shift,8,96.f/136,22.f/24);ui_centered(text,"AI tests",{int(112-shift),8,96,22},.49f,f.hover==6?bright:green);
-  const char* races[3]={f.brood?"Terr":"Zerg",f.brood?"Prot":"Terr",f.brood?"Zerg":"Prot"};
-  const char* names[3]={f.brood?"Terran":"Zerg",f.brood?"Protoss":"Terran",f.brood?"Zerg":"Protoss"};
-  const char* episodes[3]={f.brood?"Episode V":"Episode II",f.brood?"Episode IV":"Episode I",f.brood?"Episode VI":"Episode III"};
-  for(int i=0;i<3;++i){const float cx=56+i*104+(i==2?shift:-shift),feet=113;char key[64];unsigned w=0,h=0;
-   // One disk slot is shared: every actor draws the same immutable frame.
-   if(animation.size("disk",w,h))animation.draw("disk",3,frame,cx-w/2.f,feet-4);
-   const bool hover=f.hover==i && f.dialog==Frontend::Dialog::none;
-   std::snprintf(key,sizeof key,"v%u_%s%s",f.brood?1:0,races[i],"");
-   if(animation.size(key,w,h))animation.draw(key,unsigned(i),frame,cx-w/2.f,feet-h,hover?1.f:.64f);
-   if(hover){std::snprintf(key,sizeof key,"v%u_%sOn",f.brood?1:0,races[i]);if(animation.size(key,w,h))animation.draw(key,4+unsigned(i),frame,cx-w/2.f,feet-h);}
-   label(names[i],i,cx,130,.57f);ui_text(text,episodes[i],cx,149,.42f,white,true);
+  const float shift=340*f.slide();
+  const int ow=ui_button_width(text,"Options",.47f,78,24);
+  const int lw=ui_button_width(text,"Load",.47f,70,24);
+  const int cw=ui_button_width(text,"Custom play",.47f,100,24);
+  f.layout_title_buttons(ow,lw,cw);
+
+  const auto* eps=Frontend::episodes_table();
+  for(unsigned i=0;i<6;++i){
+   const float cx=f.episode_center_x(i)-shift,feet=142.f,scale=1.20f;
+   if(cx<-56.f || cx>376.f)continue;
+   float edge_fade=1.f;
+   if(cx<32.f)edge_fade=std::max(0.15f,std::min(0.45f,(cx+30.f)/62.f));
+   else if(cx>288.f)edge_fade=std::max(0.15f,std::min(0.45f,(350.f-cx)/62.f));
+   const bool selected=f.title_focus==int(i) && f.dialog==Frontend::Dialog::none && edge_fade>0.75f;
+   unsigned w=0,h=0;
+   if(animation.size("disk",w,h))animation.draw("disk",6,frame,cx-(w*scale)*0.5f,feet-5.f,(selected?1.f:.72f)*edge_fade,scale,scale);
+   if(animation.size(eps[i].key,w,h))animation.draw(eps[i].key,i,frame,cx-(w*scale)*0.5f,feet-h*scale,(selected?1.f:.60f)*edge_fade,scale,scale);
+   if(selected && animation.size(eps[i].on_key,w,h))animation.draw(eps[i].on_key,7,frame,cx-(w*scale)*0.5f,feet-h*scale,1.f,scale,scale);
+   ui_text(text,eps[i].name,cx,160,.58f,alpha_color(selected?bright:green,edge_fade),true);
+   ui_text(text,eps[i].subtitle,cx,180,.43f,alpha_color(white,edge_fade),true);
   }
-  // A single frame holds both side controls and the centered lower control.
-  C2D_DrawRectSolid(8-shift,164,0,304,74,C2D_Color32(3,7,12,245));
-  art.draw("title_panel",8-shift,164);
-  const char* button_names[]={"Load","Play Custom","Options"};
-  for(unsigned i=0;i<3;++i){auto r=Frontend::campaign_button(i);r.x+=int(i==1?shift:-shift);
-   C2D_DrawRectSolid(r.x,r.y,0,r.w,r.h,C2D_Color32(2,5,5,255));art.draw("title_button",r.x,r.y);
-   art.draw(i==0?"title_leg_left":i==1?"title_leg_right":"title_leg_bottom",i==0?r.x-12:i==1?r.x+r.w:r.x+(r.w-26)/2,i==2?r.y+r.h:r.y+2);
-   const bool hovered=!f.leaving && f.transition==1 && f.dialog==Frontend::Dialog::none && Frontend::campaign_button(i).hit(int(f.x),int(f.y));
-   const auto color=hovered?bright:green;
-   ui_centered(text,button_names[i],r,.55f,color);
+  if(f.dialog==Frontend::Dialog::none && shift<8.f){
+   if(f.carousel_target>1.f)draw_scroll_chevron(11.f,108.f,false,anim_time);
+   if(f.carousel_target<Frontend::carousel_max_scroll-1.f)draw_scroll_chevron(309.f,108.f,true,anim_time);
   }
+
+  UiRect opt_r=f.btn_options;opt_r.x-=int(shift);
+  draw_pincer_bar(opt_r.y+opt_r.h/2,opt_r.x,opt_r.x+opt_r.w,true);
+  draw_scifi_button(text,opt_r,"Options",.47f,f.title_focus==10 && f.dialog==Frontend::Dialog::none,anim_time);
+
+  UiRect load_r=f.btn_load,custom_r=f.btn_custom;load_r.x-=int(shift);custom_r.x+=int(shift);
+  draw_pincer_bar(load_r.y+load_r.h/2,load_r.x,custom_r.x+custom_r.w,false);
+  draw_scifi_button(text,load_r,"Load",.47f,f.title_focus==11 && f.dialog==Frontend::Dialog::none,anim_time);
+  draw_scifi_button(text,custom_r,"Custom play",.47f,f.title_focus==12 && f.dialog==Frontend::Dialog::none,anim_time);
  }else{
   art.draw("custom_bottom",0,0);
   const float shift=340*f.slide();
@@ -179,24 +238,52 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
  }
  if(f.save_failed)ui_text(text,"Settings could not be saved",160,16,.32f,white,true);
  if(f.dialog!=Frontend::Dialog::none){
-  C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,150));
-  C2D_DrawRectSolid(14,30,0,292,188,C2D_Color32(5,9,8,255));ui_border({14,30,292,188},C2D_Color32(105,110,103,255));ui_border({17,33,286,182},C2D_Color32(170,35,23,255));
+  C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,175));
+  const UiRect dlg=f.dialog==Frontend::Dialog::options?UiRect{12,14,296,212}:UiRect{12,24,296,196};
+  draw_scifi_dialog(dlg,anim_time);
   if(f.dialog==Frontend::Dialog::load_slots){
-   ui_text(text,"Load Game",160,38,.58f,white,true);
-   for(unsigned i=0;i<5;++i){const UiRect r={24,60+int(i)*28,272,24};if(f.hover==int(120+i))ui_border(r,bright);ui_limited(text,(ui_fits(f.load_labels[i].c_str(),.43f,260)?f.load_labels[i]:f.load_short_labels[i]).c_str(),30,r.y+4,.43f,260,1,f.load_enabled[i]?(f.hover==int(120+i)?bright:green):dim);}
-   ui_text(text,"Y: Watch Replay      B: Cancel",160,204,.44f,green,true);
+   ui_text(text,"Load Game",160,34,.58f,white,true);
+   for(unsigned i=0;i<5;++i){const UiRect r={24,60+int(i)*28,272,24};if(f.hover==int(120+i)){C2D_DrawRectangle(r.x,r.y,0,r.w,r.h,C2D_Color32(36,10,10,170),C2D_Color32(36,10,10,170),C2D_Color32(102,20,20,195),C2D_Color32(102,20,20,195));ui_border(r,C2D_Color32(224,52,46,255));}ui_limited(text,(ui_fits(f.load_labels[i].c_str(),.43f,260)?f.load_labels[i]:f.load_short_labels[i]).c_str(),30,r.y+4,.43f,260,1,f.load_enabled[i]?(f.hover==int(120+i)?bright:green):dim);}
+   ui_text(text,"Y: Watch Replay      B: Cancel",160,202,.44f,green,true);
+  }
+  else if(f.dialog==Frontend::Dialog::options){
+   ui_text(text,"Options",160,22,.56f,white,true);
+   char v1[24],v2[24],v4[24],v5[24];
+   std::snprintf(v1,sizeof v1,"%u%%",f.music_volume);
+   std::snprintf(v2,sizeof v2,"%u%%",f.effects_volume);
+   const char* zoom_name=f.zoom_mode==0?"100%":f.zoom_mode==1?"80%":f.zoom_mode==2?"75%":"3D Slider";
+   std::snprintf(v4,sizeof v4,"%u%%",f.cursor_speed);
+   std::snprintf(v5,sizeof v5,"%u%%",f.scroll_speed);
+   const char* names[]={"Portraits","Music","Effects","Battle Zoom","Cursor Speed","Scroll Speed"};
+   const char* vals[]={f.show_portraits?"ON":"OFF",v1,v2,zoom_name,v4,v5};
+   for(unsigned row=0;row<6;++row){
+    const auto r=Frontend::options_item_rect(row);
+    const bool sel=f.options_row==row;
+    if(sel){
+     C2D_DrawRectangle(r.x,r.y,0,r.w,r.h,C2D_Color32(36,10,10,170),C2D_Color32(36,10,10,170),C2D_Color32(102,20,20,195),C2D_Color32(102,20,20,195));
+     C2D_DrawRectSolid(r.x,r.y,0,r.w,1.0f,C2D_Color32(224,52,46,255));
+     C2D_DrawRectSolid(r.x,r.y+r.h-1,0,r.w,1.0f,C2D_Color32(224,52,46,255));
+    }
+    ui_text(text,names[row],float(r.x+8),float(r.y+2),.46f,sel?bright:white);
+    if(sel)ui_text(text,"<",float(r.x+150),float(r.y+1),.48f,bright,true);
+    ui_text(text,vals[row],float(r.x+204),float(r.y+2),.46f,sel?bright:green,true);
+    if(sel)ui_text(text,">",float(r.x+258),float(r.y+1),.48f,bright,true);
+   }
+   const int bw=ui_button_width(text,"Back",.47f,88,24);
+   draw_scifi_button(text,{160-bw/2,188,bw,22},"Back",.47f,f.options_row==6,anim_time);
   }
   else if(f.dialog==Frontend::Dialog::campaign_missions){
    const auto& episode=campaign::missions[f.episode_opening];
    const char* races[]={"Zerg campaign","Terran campaign","Protoss campaign"};
-   ui_text(text,races[episode.race],160,38,.58f,white,true);
+   ui_text(text,races[episode.race],160,34,.58f,white,true);
+   if(f.hover==130){const auto mr=Frontend::mission_button(0);C2D_DrawRectangle(mr.x,mr.y,0,mr.w,mr.h,C2D_Color32(36,10,10,170),C2D_Color32(36,10,10,170),C2D_Color32(102,20,20,195),C2D_Color32(102,20,20,195));ui_border(mr,C2D_Color32(224,52,46,255));}
    ui_centered(text,f.episode_finished?"Replay opening":"Continue",Frontend::mission_button(0),.49f,f.hover==130?bright:green);
    const auto page=f.mission_page();
    for(unsigned i=0;i<5 && page+i<f.mission_choices.size();++i){
     const auto index=f.mission_choices[page+i];
     const auto row=Frontend::mission_button(i+1);
     const auto color=f.hover==int(131+i)?bright:green;
-    if(f.hover==int(131+i))ui_border(row,color);
+    if(f.hover==int(131+i)){C2D_DrawRectangle(row.x,row.y,0,row.w,row.h,C2D_Color32(36,10,10,170),C2D_Color32(36,10,10,170),C2D_Color32(102,20,20,195),C2D_Color32(102,20,20,195));ui_border(row,C2D_Color32(224,52,46,255));}
     ui_limited(text,campaign::missions[index].title,row.x+5,row.y+4,.44f,192,1,color);
     if(f.completed[index])ui_text(text,"Cleared",row.x+229,row.y+4,.36f,white,true);
    }
@@ -205,16 +292,10 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
    ui_text(text,"B: Back",160,202,.39f,white,true);
   }
   else if(f.dialog==Frontend::Dialog::episode_complete){
-   ui_text(text,f.starcraft_finished?"StarCraft ending":"Episode complete",160,63,.61f,white,true);
+   ui_text(text,f.campaign_finished?(f.brood?"Brood War ending":"StarCraft ending"):"Episode complete",160,63,.61f,white,true);
    ui_centered(text,campaign::missions[f.mission].title,{32,94,256,24},.49f,white);
-   label(f.starcraft_finished?"Campaign Menu":"Next Episode",140,160,150,.50f);
-   if(!f.starcraft_finished)label("Campaign Menu",141,160,185,.47f);
-  }
-  else if(f.dialog==Frontend::Dialog::ai_tests){
-   ui_text(text,"AI observer scenarios",160,43,.55f,white,true);
-   const char* names[]={"Terran island AI vs AI","Protoss island AI vs AI","Zerg island AI vs AI","Medium vs 2 Easy (all races)"};
-   for(unsigned i=0;i<4;++i)ui_centered(text,names[i],{34,70+int(i)*28,252,24},.46f,f.hover==int(100+i)?bright:green);
-   label("Cancel",32,160,194,.44f);
+   label(f.campaign_finished?"Campaign Menu":"Next Episode",140,160,150,.50f);
+   if(!f.campaign_finished)label("Campaign Menu",141,160,185,.47f);
   }
   else if(f.dialog==Frontend::Dialog::map_list){
    ui_text(text,"Select map",160,40,.58f,white,true);
@@ -225,11 +306,14 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
    }
    label("<",90,50,195,.52f);label("Cancel",32,160,195,.47f);label(">",91,270,195,.52f);
   }
-  else if(f.dialog==Frontend::Dialog::version){ui_text(text,"Select Game",160,43,.55f,white,true);art.draw("logo_sc",37,63);label("Original",30,160,108,.42f);art.draw("logo_bw",37,123);label("Expansion",31,160,173,.42f);label("Cancel",32,160,194);}
-  else if(f.dialog==Frontend::Dialog::error){ui_text(text,"Cannot start match",160,51,.50f,white,true);C2D_Text t;C2D_TextParse(&t,text,f.error);C2D_DrawText(&t,C2D_WithColor|C2D_WordWrap,29,85,0,.42f,.42f,white,260.f);label("OK",32,160,185,.45f);}
-  else if(f.dialog==Frontend::Dialog::unsupported){ui_text(text,f.saved_notice?"Load Saved":"Campaign",160,58,.55f,white,true);ui_text(text,"Available now: Original Terran 1",160,103,.44f,white,true);ui_text(text,"Choose Original in Options.",160,121,.44f,white,true);label("OK",32,160,185,.45f);}
-  else {ui_text(text,"Exit StarCraft?",160,78,.55f,white,true);label("Exit",33,95,176,.45f);label("Cancel",32,225,176,.45f);}
+  else if(f.dialog==Frontend::Dialog::error){ui_text(text,"Cannot start match",160,51,.50f,white,true);C2D_Text t;C2D_TextParse(&t,text,f.error);C2D_DrawText(&t,C2D_WithColor|C2D_WordWrap,29,85,0,.42f,.42f,white,260.f);draw_scifi_button(text,{116,182,88,22},"OK",.46f,true,anim_time);}
+  else if(f.dialog==Frontend::Dialog::unsupported){ui_text(text,f.saved_notice?"Load Saved":"Campaign",160,58,.55f,white,true);ui_text(text,"Available now: Original Terran 1",160,103,.44f,white,true);ui_text(text,"Choose Original in Options.",160,121,.44f,white,true);draw_scifi_button(text,{116,182,88,22},"OK",.46f,true,anim_time);}
+  else {
+   ui_text(text,"Exit StarCraft?",160,72,.56f,white,true);
+   draw_scifi_button(text,{46,170,96,24},"Exit",.46f,f.exit_focus==0,anim_time);
+   draw_scifi_button(text,{178,170,96,24},"Cancel",.46f,f.exit_focus==1,anim_time);
+  }
  }
- art.draw("cursor",f.x,f.y);
+ if(!f.cursorless_mode())art.draw("cursor",f.x,f.y);
 }
 }
