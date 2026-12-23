@@ -4,25 +4,25 @@ Tikslas – sklandesnis, „StarCraft II“ įkvėptas judėjimas. Išsaugoti es
 karių greitį, dydį, gyvybes, žalą, šaudymo nuotolį ir matomumo taisykles.
 
 Prieš pradedant
-[ ] Pasidaryti atsarginę kopiją, kad kiekvieną etapą būtų galima atšaukti.
-[ ] „Options → Game“ vietoje „Squad Movement“ jungiklio pasiūlyti tris režimus.
+[x] Pasidaryti atsarginę kopiją, kad kiekvieną etapą būtų galima atšaukti.
+[x] „Options → Game“ vietoje „Squad Movement“ jungiklio pasiūlyti tris režimus.
     Classic – klasikinis „Brood War“ judėjimas.
     Improved – dabartiniai mūsų patobulinimai.
     Modern – toliau aprašyta nauja judėjimo sistema.
-[ ] Papildomą kovos ir ekonomikos automatizaciją pagal nutylėjimą išjungti.
+[x] Papildomą kovos ir ekonomikos automatizaciją pagal nutylėjimą išjungti.
 [ ] 3DS versijai išsaugoti lengvesnį judėjimo variantą.
-[ ] Sukurti „Movement Test“ žemėlapį visiems trims režimams palyginti.
+[x] Sukurti „Movement Test“ žemėlapį visiems trims režimams palyginti.
 
 1. SUSIDŪRIMŲ PROGNOZAVIMAS IR PRASILENKIMAS
 Prioritetas – aukščiausias
 
-[ ] Pagal judėjimo kryptį ir greitį numatyti susidūrimus su kitais kariais.
-[ ] Iš anksto pasirinkti prasilenkimo pusę ir vengti blaškymosi.
-[ ] Draugiškiems kariams leisti trumpam pasitraukti ir sugrįžti į vietą.
+[x] Pagal judėjimo kryptį ir greitį numatyti susidūrimus su kitais kariais.
+[~] Iš anksto pasirinkti prasilenkimo pusę ir vengti blaškymosi.
+[x] Draugiškiems kariams leisti trumpam pasitraukti ir sugrįžti į vietą.
     Gerbti „Hold Position“ ir išsaugoti „Shift“ komandų eilę.
-[ ] Aptikti užstrigusius karius ir jiems rasti aplinkkelį.
+[~] Aptikti užstrigusius karius ir jiems rasti aplinkkelį.
 [ ] Artėjant prie pastato pasirinkti laisvesnę jo pusę.
-[ ] Prie užimto tikslo sustoti artimiausioje laisvoje vietoje.
+[x] Prie užimto tikslo sustoti artimiausioje laisvoje vietoje.
 
 Patikra – pasiųsti dvi grupes priešpriešiais tarp pastatų. Stebėti, ar
 jos prasilenkia ir ar pasiekę tikslą kariai nustoja stumdytis.
@@ -30,12 +30,12 @@ jos prasilenkia ir ar pasiekę tikslą kariai nustoja stumdytis.
 2. BENDRAS MARŠRUTAS IR DINAMINĖS FORMACIJOS
 Prioritetas – aukščiausias
 
-[ ] Planuoti bendrą grupės maršrutą ir kiekvienam kariui paskirti vietą.
+[~] Planuoti bendrą grupės maršrutą ir kiekvienam kariui paskirti vietą.
 [ ] Kelionės metu perskaičiuoti vietas pagal kryptį ir praėjimo plotį.
 [ ] Posūkiuose išlaikyti karių tarpusavio tvarką, mažinti kelių kirtimąsi.
 [ ] Prieš susiaurėjimą persirikiuoti į kolonas, už jo vėl išsiskleisti.
-[ ] Atsilikusiems kariams rasti trumpiausią kelią prisijungti prie grupės.
-[ ] Taikyti „Move“, „Attack Move“ ir per „Shift“ sudarytiems maršrutams.
+[~] Atsilikusiems kariams rasti trumpiausią kelią prisijungti prie grupės.
+[~] Taikyti „Move“, „Attack Move“ ir per „Shift“ sudarytiems maršrutams.
 
 Patikra – mišrią grupę nuvesti per kelis posūkius ir tiltą. Palyginti,
 kiek karių atsilieka ir kaip greitai grupė vėl išsiskleidžia.
@@ -43,9 +43,9 @@ kiek karių atsilieka ir kaip greitai grupė vėl išsiskleidžia.
 3. RAMPOS, TILTAI IR KAMŠČIAI
 Prioritetas – aukščiausias
 
-[ ] Pirmiesiems užlipusiems kariams atlaisvinti rampos išėjimą ir
+[~] Pirmiesiems užlipusiems kariams atlaisvinti rampos išėjimą ir
     išsiskleisti į abi puses, paliekant kelią likusiai grupei.
-[ ] Vykdant „Attack Move“ pradėti šaudyti, kai tik taikinys matomas ir
+[~] Vykdant „Attack Move“ pradėti šaudyti, kai tik taikinys matomas ir
     pasiekiamas. Paprastas „Move“ turi likti judėjimo komanda.
 [ ] Tolimojo nuotolio kariams palikti kelią artimos kovos kariams.
 [ ] Suderinti besitraukiančių karių ir ateinančio pastiprinimo srautus.
@@ -56,10 +56,10 @@ Stebėti, kiek karių įsitraukia į kovą ir ar rampos viršus lieka praeinamas
 4. ARTIMOS KOVOS APSUPIMAS („SURROUND“)
 Prioritetas – aukštas
 
-[ ] Rasti pasiekiamas atakos vietas aplink taikinį pagal karių dydį.
-[ ] Paskirstyti vietas, kad keli kariai nesiveržtų į tą patį tašką.
-[ ] Užėmus priekį, laisviems kariams bandyti apeiti iš šono arba už nugaros.
-[ ] Taikiniui pajudėjus ar žuvus atnaujinti užimamas vietas.
+[x] Rasti pasiekiamas atakos vietas aplink taikinį pagal karių dydį.
+[x] Paskirstyti vietas, kad keli kariai nesiveržtų į tą patį tašką.
+[~] Užėmus priekį, laisviems kariams bandyti apeiti iš šono arba už nugaros.
+[~] Taikiniui pajudėjus ar žuvus atnaujinti užimamas vietas.
 
 Patikra – Zerglingais ir Zealotais apsupti vieną priešą atviroje vietoje
 ir prie sienos. Palyginti, kiek karių vienu metu gali smogti.
@@ -67,11 +67,11 @@ ir prie sienos. Palyginti, kiek karių vienu metu gali smogti.
 5. ŠAUDYMO POZICIJOS IR TAIKINIŲ PASIRINKIMAS
 Prioritetas – aukštas
 
-[ ] Sustoti šaudyti pasiekus tinkamą nuotolį.
-[ ] Galinėms eilėms ieškoti laisvų šaudymo pozicijų.
+[~] Sustoti šaudyti pasiekus tinkamą nuotolį.
+[~] Galinėms eilėms ieškoti laisvų šaudymo pozicijų.
 [ ] Sumažinti bereikalingą taikinių kaitaliojimą.
-[ ] Priešui pasitraukus sklandžiai tęsti „Attack Move“ maršrutą.
-[ ] Atskirai įjungiama automatizacija – teikti pirmenybę pavojingiems
+[~] Priešui pasitraukus sklandžiai tęsti „Attack Move“ maršrutą.
+[~] Atskirai įjungiama automatizacija – teikti pirmenybę pavojingiems
     artimiems priešams ir mažinti perteklinę ugnį („Overkill“).
     Abi parinktis pagal nutylėjimą išjungti. Gerbti tiesioginį įsakymą
     pulti konkretų taikinį.
@@ -82,10 +82,10 @@ Palyginti elgesį įjungus ir išjungus abi papildomas parinktis.
 6. SKRAIDANTYS VIENETAI IR TRANSPORTAS
 Prioritetas – vidutinis
 
-[ ] Sušvelninti grupės posūkius ir sumažinti persidengimą sustojus.
-[ ] Užtikrinti stabilesnę Carrier ir kitų lėtų laivų grupės formaciją.
-[ ] Transportui rasti laisvą ir keleiviams tinkamą išlaipinimo vietą.
-[ ] Keliems transportams pasidalyti vietas aplink nurodytą tašką.
+[x] Sušvelninti grupės posūkius ir sumažinti persidengimą sustojus.
+[~] Užtikrinti stabilesnę Carrier ir kitų lėtų laivų grupės formaciją.
+[x] Transportui rasti laisvą ir keleiviams tinkamą išlaipinimo vietą.
+[x] Keliems transportams pasidalyti vietas aplink nurodytą tašką.
 
 Patikra – apsukti mišrią oro grupę ir keliais pilnais transportais vienu
 metu išlaipinti karius šalia kliūčių.
@@ -94,17 +94,41 @@ metu išlaipinti karius šalia kliūčių.
 Prioritetas – vidutinis
 
 [ ] Mažinti grūstis prie mineralų ir gerinti prasilenkimą grįžtant į bazę.
-[ ] Geriau išnaudoti laisvas kasimo vietas prie mineralų.
-[ ] Išsekus kristalui parinkti kitą pasiekiamą telkinį pagal atstumą ir
+[~] Geriau išnaudoti laisvas kasimo vietas prie mineralų.
+[~] Išsekus kristalui parinkti kitą pasiekiamą telkinį pagal atstumą ir
     užimtumą. Papildomą automatinį perskirstymą pagal nutylėjimą išjungti.
-[ ] Statyti siunčiamam darbininkui padėti prasibrauti pro kariuomenę.
+[x] Statyti siunčiamam darbininkui padėti prasibrauti pro kariuomenę.
 
 Patikra – išbandyti SCV, Probe ir Drone apkrautoje bazėje, išsekus vienam
 kristalui ir siunčiant darbininką statyti pro stovinčią kariuomenę.
 
 PO KIEKVIENO ETAPO
-[ ] „Movement Test“ žemėlapyje palyginti visus tris režimus vienodomis
+[x] „Movement Test“ žemėlapyje palyginti visus tris režimus vienodomis
     sąlygomis. Užrašyti kelionės laiką, užstrigusių karių skaičių ir spartą.
-[ ] Patikrinti dideles grupes, komandų eilę, išsaugojimą, įkėlimą ir replay.
-[ ] Atnaujinti tą pačią mac/build/OpenBW.app. Peržiūros vaizdus laikyti
+[x] Patikrinti dideles grupes, komandų eilę, išsaugojimą, įkėlimą ir replay.
+[x] Atnaujinti tą pačią mac/build/OpenBW.app. Peržiūros vaizdus laikyti
     mac/build/temp kataloge. Vaizdo įrašų nekurti.
+
+BŪSENA 2026-12-24 (tik Mac versija, 3DS netikrinta)
+[x] – padaryta ir patikrinta, [~] – įdiegta, bet nauda nedidelė arba
+neišmatuota, [ ] – nepadaryta. Vidurkiai iš 12 bandymų, kadrais:
+
+                              Classic  Improved  Modern
+Susitikimas, dauguma atvyko      570       568      524
+Susitikimas, strigimo kadrai    1903      1897     1014
+Tiltas, pusė grupės atvyko       777       772      701
+Tiltas, strigimo kadrai          200       217       48
+Rampa, pusė grupės viršuje       213       191      220
+Rampa, priešai sunaikinti        246       240      258
+Apsupimas atvirai, smūgiai       596       617      601
+Apsupimas prie sienos, smūgiai   144       146      149
+Laivai, persidengimai sustojus    27        27        0
+Išlaipinimas, dauguma            330       330      314
+SCV, mineralai per 150 s        5936      5936     5848
+Probe, mineralai per 150 s      5744      5744     5888
+Drone, mineralai per 150 s      5952      5952     5920
+Statybininkas pro kariuomenę      ne        ne     taip
+358 vienetų kadro kaina, µs      421       414      514
+
+Dar silpna: rampos, šaudymo pozicijos, SCV ir Drone kasimas, kolonos prieš
+susiaurėjimą. Kartoti: cd mac && make movement-test
