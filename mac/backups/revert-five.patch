@@ -1,0 +1,1675 @@
+diff --git a/ui/ui.h b/ui/ui.h
+--- a/ui/ui.h
++++ b/ui/ui.h
+@@ -1180,9 +1180,6 @@
+ 	}
+ 
+ 	bool show_all_health=false;
+-#ifdef OPENBW_MAC_LOBBY
+-	int desktop_bars=0;
+-#endif
+ 	a_vector<const unit_t*> health_units=a_vector<const unit_t*>(2500);
+ 	a_vector<const unit_t*> current_selection_sprites_set = a_vector<const unit_t*>(2500);
+ 	a_vector<const sprite_t*> current_selection_sprites;
+@@ -1437,14 +1434,6 @@
+ 			}
+ 			draw_image(image, data, data_pitch, st.players[sprite->owner].color, tint, concealed);
+ 		}
+-		#ifdef OPENBW_MAC_LOBBY
+-		if(desktop_bars==3)draw_health_bars_u=nullptr;
+-		if(desktop_bars==1 && draw_health_bars_u){
+-			auto* b=draw_health_bars_u;
+-			if(b->hp>=b->unit_type->hitpoints && (!b->unit_type->has_shield ||
+-				b->shield_points.integer_part()>=b->unit_type->shield_points))draw_health_bars_u=nullptr;
+-		}
+-#endif
+ 		if (!concealed && draw_health_bars_u && !u_invincible(draw_health_bars_u)) {
+ 			draw_health_bars(sprite, draw_health_bars_u, data, data_pitch);
+ 		}
+diff --git a/mac/README.md b/mac/README.md
+--- a/mac/README.md
++++ b/mac/README.md
+@@ -118,10 +118,7 @@
+ 
+ ### Options → Gameplay
+ 
+-The six sections scroll together. Use the wheel, scrollbar, Page Up/Down,
+-Home or End. **Optional automation**, **Extra controls**, Grid hotkeys and
+-Rapid fire start disabled, including when opening an old profile.
+-Use **OK** to keep changes or **Cancel** to
++The desktop features start enabled. Use **OK** to keep changes or **Cancel** to
+ restore the previous settings. Hiding a button leaves its keyboard shortcut available.
+ 
+ | Default input | Effect |
+@@ -134,40 +131,6 @@
+ | Click a numbered group / double-click | Recall / centre the camera |
+ | Shift + train button or train shortcut | Order up to five units, subject to supply, queue space and resources |
+ | Click the production counter / Shift + click | Select idle production buildings / select busy buildings. Hover for a summary |
+-| Shift + right-click with a producer selected | Append a rally waypoint, up to eight points. Target the producer to clear its route |
+-| G at a Zerg base, then click | Set the blue Drone route. A right-click on resources also sets this route. The white route directs combat units |
+-| Shift + place buildings | Queue sites for SCVs or Probes. For Zerg, select enough Drones for the planned sites |
+-| Space / Backspace | Visit recent events / cycle through bases |
+-| Ctrl + Shift + F1–F8 / Alt + F1–F8 | Save / recall one of eight camera positions |
+-| Hold Alt | Temporarily show health bars regardless of the selected display mode |
+-| Ctrl + Shift + click | Toggle a type on the battlefield or remove that type via its portrait |
+-| Click a passenger | Unload that passenger. During movement the game retries for up to 96 simulation frames |
+-
+-Click an alert to visit an attack, completed structure, research, upgrade,
+-low supply or a mineral field running low near a base. Space cycles through
+-the last eight events. The health control cycles through selected, damaged,
+-always and never. Spell previews show range and an estimated area of effect.
+-
+-Grid hotkeys map the command card by position to QWE / ASD / ZXC.
+-Rapid fire casts a targeted spell under the pointer with the shortcut.
+-Holding the key uses keyboard repeat.
+-
+-**Optional automation** has six switches. After enabling repair, automatic
+-abilities or repeated training, right-click the corresponding command to
+-toggle it for the selected units. A green bar marks an active command.
+-SCVs repair nearby mechanical targets when idle. Each caster can automate
+-one supported ability at a time (Defensive Matrix, Restoration, Lockdown,
+-Feedback, Parasite or Optical Flare). Normal energy and resource costs apply.
+-To repeat a Zerg unit, right-click its morph command on a Larva. Right-click
+-Select Larva at the parent base to stop. Manual queues take precedence.
+-
+-Worker replacement queues replacements after combat losses. Drones used
+-for construction do not count. The other switches let Medics favour the
+-lowest remaining health percentage and place tanks behind the front line
+-on long squad attack moves. Tank positioning requires squad movement.
+-
+-**Extra controls** adds an idle army button and lets you drag one waiting
+-production slot onto another to swap them. The active first slot stays fixed.
+ 
+ Double-click a building to select similar buildings in view. Shift-click to
+ toggle individual buildings. A box containing only buildings also works.
+diff --git a/bwgame.h b/bwgame.h
+--- a/bwgame.h
++++ b/bwgame.h
+@@ -364,10 +364,6 @@
+ };
+ 
+ struct state_functions {
+-#ifdef OPENBW_MAC_LOBBY
+-	virtual bool prioritize_wounded()const{return false;}
+-	virtual bool desktop_rally(unit_t*,const unit_t*) {return false;}
+-#endif
+ 
+ 	virtual void play_sound(int id, xy position, const unit_t* source_unit = nullptr, bool add_race_index = false) {}
+ 	virtual void on_unit_deselect(unit_t* u) {}
+@@ -3875,18 +3871,6 @@
+ 
+ 	unit_t* find_medic_target(const unit_t* u) const {
+ 		if (!unit_can_use_tech(u, get_tech_type(TechTypes::Healing))) return nullptr;
+-#ifdef OPENBW_MAC_LOBBY
+-		if (!u->owner && prioritize_wounded()){
+-			unit_t* best=nullptr;
+-			int score=1001;
+-			for(auto* t:find_units(square_at(u->position,160))){
+-				if(t->is_being_healed || unit_dead(t) || us_hidden(t) || !medic_can_heal_target(u,t))continue;
+-				int next=int(int64_t(t->hp.raw_value)*1000/std::max(1,int(t->unit_type->hitpoints.raw_value)));
+-				if(next<score){score=next;best=t;}
+-			}
+-			if(best)return best;
+-		}
+-#endif
+ 		return find_nearest_unit(u, square_at(u->sprite->position, 160), [&](unit_t* target) {
+ 			if (target->is_being_healed) return false;
+ 			return medic_can_heal_target(u, target);
+@@ -8408,9 +8392,6 @@
+ 
+ 	void rally_unit(unit_t* u, const unit_t* factory_unit) {
+ 		if (!unit_is_factory(factory_unit)) return;
+-		#ifdef OPENBW_MAC_LOBBY
+-		if (desktop_rally(u,factory_unit)) return;
+-#endif
+ 		auto target = factory_unit->building.rally;
+ 		if (target.unit == factory_unit) return;
+ #ifdef OPENBW_MAC_LOBBY
+@@ -8420,12 +8401,6 @@
+ 		}
+ #endif
+ 		if (target.pos.x) {
+-#ifdef OPENBW_MAC_LOBBY
+-			if (u->owner==0 && target.unit && target.unit->owner==0 && unit_provides_space(target.unit) && unit_can_load_target(target.unit,u)){
+-				set_unit_order(u,get_order_type(Orders::EnterTransport),target.unit);
+-				return;
+-			}
+-#endif
+ 			if (target.unit && target.unit->owner == u->owner) {
+ 				set_unit_order(u, get_order_type(Orders::Follow), target.unit);
+ 			} else {
+diff --git a/nintendo3ds/source/engine.cpp b/nintendo3ds/source/engine.cpp
+--- a/nintendo3ds/source/engine.cpp
++++ b/nintendo3ds/source/engine.cpp
+@@ -30,13 +30,6 @@
+ }
+ struct Engine::Impl {
+     struct SoundFunctions : state_functions {
+-#ifdef OPENBW_MAC_LOBBY
+-        detail::DesktopOrders* orders=nullptr;
+-        bool prioritize_wounded()const override{return orders && (orders->automation_flags&32);}
+-        bool desktop_rally(unit_t* u,const unit_t* source) override {
+-            return orders && orders->rally(*this,u,source);
+-        }
+-#endif
+         std::array<SoundEvent,256> events{};
+         unsigned last_rescue=~0u;
+         unsigned count=0, dropped=0;bool fog=false, mute=false;
+@@ -863,9 +856,6 @@
+         if(!impl_->sound->campaign.cinematic && !impl_->battle.enabled() && !impl_->ai.enabled(0))
+             impl_->desktop.step(*impl_->sound,impl_->sound->campaign.active);
+         lap(phases_.scripts_us);
+-#ifdef OPENBW_MAC_LOBBY
+-        impl_->sound->orders=&impl_->desktop;
+-#endif
+         impl_->sound->next_frame();
+         lap(phases_.native_us);
+         if(impl_->sound->campaign.game_paused)return true;
+@@ -1529,7 +1519,6 @@
+         };
+ #ifdef OPENBW_MAC_LOBBY
+         detail::DesktopOrders::Formation formation;
+-        formation.rear_tanks=(impl_->desktop.automation_flags&64)!=0;
+         if(!target && !queue && !reposition && impl_->desktop.squad_movement==2 &&
+            command==Command::context_engage)
+             formation.prepare(funcs,impl_->selected,{x,y});
+@@ -1858,11 +1847,7 @@
+             else ok=a.action_build(0,order,type,{size_t(tile.x),size_t(tile.y)});
+         } else {
+             const auto place=placement_unit(id,x,y);if(!place.valid)return fail("Invalid placement / occupied terrain");
+-            if(impl_->desktop.enabled && (f.unit_is(u,UnitTypes::Terran_SCV)
+-#ifdef OPENBW_MAC_LOBBY
+-                || f.unit_is(u,UnitTypes::Protoss_Probe)
+-#endif
+-                )){
++            if(impl_->desktop.enabled && f.unit_is(u,UnitTypes::Terran_SCV)){
+                 auto worker=f.get_unit_id_32(u).raw_value;
+                 if(queue && detail::DesktopOrders::building(u->order_type->id)){
+                     if(!impl_->desktop.enqueue(worker,id,xy(place.x,place.y)+type->placement_size/2))return fail("Duplicate site or queue full");
+@@ -1907,7 +1892,6 @@
+         // movement stays in the existing batches of twelve.
+ #ifdef OPENBW_MAC_LOBBY
+         detail::DesktopOrders::Formation formation;
+-        formation.rear_tanks=(impl_->desktop.automation_flags&64)!=0;
+         if(impl_->desktop.squad_movement==2 && !queue && kind==OptionKind::order && id==unsigned(Orders::AttackMove))
+             formation.prepare(f,impl_->selected,{x,y});
+         unsigned lane=0;
+@@ -2008,62 +1992,6 @@
+ #ifdef OPENBW_MAC_LOBBY
+ // Use generation-tagged IDs so overlapping sprites and recycled slots are safe.
+ // Only real orders and permanent selection changes belong in the replay journal.
+-const Engine::UnitPolicy* Engine::policy(unsigned id)const{
+-    if(!ready())return nullptr;
+-    auto* u=impl_->player->funcs().get_unit(unit_id_32(id));
+-    if(!u || u->index>=impl_->desktop.policies.size())return nullptr;
+-    auto& p=impl_->desktop.policies[u->index];
+-    return p.id==id?&p:nullptr;
+-}
+-unsigned Engine::tasks(unsigned id)const{
+-    unsigned n=0;
+-    for(auto& s:impl_->desktop.sites)if(s.worker==id)++n;
+-    return n;
+-}
+-bool Engine::control(unsigned op,unsigned id,int x,int y){
+-    if(!ready())return false;
+-    auto& f=impl_->player->funcs();
+-    auto& d=impl_->desktop;
+-    if(op==automation){
+-        if(d.automation_flags==id)return true;
+-        d.automation_flags=id;
+-        if(!(id&8))d.losses.fill(0);
+-    }else{
+-        auto* u=f.get_unit(unit_id_32(id));
+-        if(!u || u->owner || f.unit_dead(u) || u->index>=d.policies.size())return false;
+-        auto& p=d.policies[u->index];
+-        if(p.id!=id){p={};p.id=id;}
+-        if(op==rally_path || op==worker_path){
+-            bool append=x<0;
+-            int wx=append?~x:x;
+-            if(!f.unit_is_factory(u)||!f.u_grounded_building(u)||!f.is_in_map_bounds(xy(wx,y)))return false;
+-            auto* t=hit_unit(f,wx,y,false,impl_->fog);
+-            bool workers=f.unit_is_hatchery(u) && (d.automation_flags&1) &&
+-                (op==worker_path || (t && (f.unit_is_mineral_field(t)||f.unit_is_refinery(t))));
+-            auto& path=workers?p.workers:p.army;
+-            if(!append || t==u)path.count=0;
+-            if(t!=u){
+-                if(path.count>=8)return false;
+-                path.points[path.count++]={wx,y,f.get_unit_id_32(t).raw_value};
+-            }
+-            if(!workers){
+-                u->building.rally.unit=t;
+-                u->building.rally.pos=xy(wx,y);
+-            }
+-        }else if(op==drop_one){
+-            if(!f.u_loaded(u) || !u->connected_unit || u->connected_unit->owner)return false;
+-            p.unload_until=f.unit_unload(u)?0:frame()+96;
+-        }else if(op==toggle_spell)p.spell=unsigned(x);
+-        else if(op==repeat_train)p.repeat=unsigned(x);
+-        else if(op==swap_queue){
+-            if(x<1 || y<1 || unsigned(x)>=u->build_queue.size() || unsigned(y)>=u->build_queue.size())return false;
+-            std::swap(u->build_queue[x],u->build_queue[y]);
+-        }else return false;
+-    }
+-    ++view_revision_;
+-    savegame::Writer::Guard entry(impl_->journal,{frame(),savegame::desktop_control,int(op),int(id),x,y});
+-    return true;
+-}
+ unsigned Engine::group_size(unsigned slot) const {
+     if(!ready() || slot>=10)return 0;
+     auto& f=impl_->player->funcs();
+diff --git a/mac/source/game_hud.h b/mac/source/game_hud.h
+--- a/mac/source/game_hud.h
++++ b/mac/source/game_hud.h
+@@ -114,12 +114,12 @@
+ 	int filled=total>0 ? std::max(0,std::min(segments,(total-remaining)*segments/total)) : 0;
+ 	for(int i=0;i<filled;++i)hud_fill({x+3+i*3,y+3,2,3},0xff29ae25);
+ }
+-void draw_rally(xy from,xy to,bool marker,bool worker=false) {
++void draw_rally(xy from,xy to,bool marker) {
+ 	Canvas cv{rgba,screen_w,screen_h};
+ 	const float x=to.x-cam_x+.5f,y=to.y-cam_y+.5f;
+ 	const float dx=to.x-from.x,dy=to.y-from.y,len=std::hypot(dx,dy);
+ 	auto stroke=[&](float ax,float ay,float bx,float by,float width,float opacity){
+-		cv.line_if(ax,ay,bx,by,worker?0xff66e8fcu:0xffffffffu,width,opacity,false,
++		cv.line_if(ax,ay,bx,by,0xffffffffu,width,opacity,false,
+ 			[this](int i,int j){return map_pixel(i,j);});
+ 	};
+ 	if(len>10){
+@@ -156,22 +156,6 @@
+ 	std::vector<xy> markers;
+ 	for(auto* u:squad()){
+ 		if(!view->ut_building(u) || !view->unit_is_factory(u))continue;
+-		if(auto* policy=engine.policy(uid(u))){
+-			for(auto* route:{&policy->army,&policy->workers}){
+-				if(route==&policy->workers && !gameplay[Gameplay::Split])continue;
+-				auto from=u->sprite->position;
+-				for(unsigned i=0;i<route->count;++i){
+-					auto pt=route->points[i];
+-					auto* t=pt.target?view->get_unit(unit_id_32(pt.target)):nullptr;
+-					auto dest=t && !t->owner && !view->us_hidden(t)?t->sprite->position:xy(pt.x,pt.y);
+-					bool marker=std::find(markers.begin(),markers.end(),dest)==markers.end();
+-					if(marker)markers.push_back(dest);
+-					draw_rally(from,dest,marker,route==&policy->workers);
+-					from=dest;
+-				}
+-			}
+-			if(policy->army.count)continue;
+-		}
+ 		const auto& rally=u->building.rally;
+ 		if(rally.unit==u)continue;
+ 		auto dest=rally.unit && rally.unit->owner==0?rally.unit->sprite->position:rally.pos;
+@@ -221,11 +205,7 @@
+ 		if(info.own && !construction) {
+ 			for(int i=0;i<(training?5:1);++i) {
+ 				auto b=queue_box(i,training);
+-				if(training){
+-					hud_frame(b);
+-					if(queue_drag>=0 && i && unsigned(i)<info.queue_count && (i==queue_drag || b.contains(mouse_x,mouse_y)))
+-						hud_fill({b.x+2,b.y+2,b.w-4,b.h-4},i==queue_drag?0xff1a446f:0xff246642);
+-				}
++				if(training)hud_frame(b);
+ 				else b.y+=5;
+ 				if(!training || unsigned(i)<info.queue_count) {
+ 					hud_icon(training?info.queue[i]:info.work_icon,b);
+@@ -251,11 +231,9 @@
+ 		int n=0,used=0,cap=u->unit_type->space_provided;
+ 		for(auto* passenger:view->loaded_units(u)){
+ 			used+=passenger->unit_type->space_required;
+-			HudBox slot=cargo_slot(n,cap);
++			HudBox slot{cx-74+n%4*38,(cap<=4?424:415)+n/4*30,34,28};
+ 			hud_frame(slot);
+-			if(gameplay[Gameplay::Transport] && slot.contains(mouse_x,mouse_y))hud_fill({slot.x+1,slot.y+1,slot.w-2,slot.h-2},0xff22457a);
+ 			hud_icon(unsigned(passenger->unit_type->id),slot,true,24);
+-			if(auto* p=engine.policy(uid(passenger)))if(p->unload_until)hud_fill({slot.x+1,slot.y+25,32,2},0xffe6b23d);
+ 			++n;
+ 		}
+ 		text8_center(digits,"Passengers: "+std::to_string(n)+"   Space: "+fraction(used,cap),cx,401,text_normal);
+@@ -400,6 +378,3 @@
+ 		for(int j=0;j<site.height;++j){dot(x,y+j);dot(x+site.width-1,y+j);}
+ 	}
+ }
+-HudBox cargo_slot(int i,int capacity)const{
+-	return {317+inset()-74+i%4*38,(capacity<=4?424:415)+i/4*30,34,28};
+-}
+diff --git a/mac/source/game_screen.h b/mac/source/game_screen.h
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -18,17 +18,9 @@
+ using namespace bwgame;
+ 
+ struct Gameplay {
+- enum Key { Production, Batch, SmartCast, Subgroups, Workers, Idle, Army, Groups, Cooldowns, Range, Grid, Traffic, Labels, Overview,
+-    Split, Routes, Construction, Alerts, Progress, Aim, GridKeys, Rapid, Transport,
+-    Repair, Cast, Replace, Train, Heal, Siege, IdleArmy, Sort, Count };
+- static const char* label(int i){static const char* labels[]={"Multi-building production","Shift trains five","Smart casting","Tab cycles unit types","Worker counts","Idle worker button","Select army (F1)","Control group bar","Ability cooldowns","Defense range","Placement grid","Squad movement","Command hotkeys","Production overview",
+-    "Separate Drone rally","Rally waypoints","Distribute construction","Event notifications","Building progress",
+-    "Spell area and range","Grid hotkeys","Rapid fire","Transport unloading",
+-    "SCV auto repair","Ability auto-cast","Replace lost workers","Repeat training","Prioritize wounded","Tank positioning","Idle army button","Drag production queue"};return labels[i];}
+- unsigned flags=((1u<<Repair)-1) & ~((1u<<GridKeys)|(1u<<Rapid));
+- int health=0;
+- static constexpr unsigned legacy=(1u<<14)-1;
+- static const char* bars(int i){static const char* names[]={"Selected","Damaged only","Always","Never"};return names[i];}
++ enum Key { Production, Batch, SmartCast, Subgroups, Workers, Idle, Army, Groups, Cooldowns, Range, Grid, Traffic, Labels, Overview, Count };
++ static const char* label(int i){static const char* labels[]={"Multi-building production","Shift trains five","Smart casting","Tab cycles unit types","Worker counts","Idle worker button","Select army (F1)","Control group bar","Ability cooldowns","Defense range","Placement grid","Squad movement","Command hotkeys","Production overview"};return labels[i];}
++ unsigned flags=(1u<<Count)-1;
+  bool operator[](Key key)const{return flags & (1u<<key);}
+ };
+ constexpr int classic_w = 640, wide_w = 854, screen_h = 480;
+@@ -150,8 +142,6 @@
+ 	unsigned selection_offset=0;
+ 	unsigned mixed_worker=0, idle_index=0;
+ 	bool clock_visible=false, all_health=false;
+-	int queue_drag=-1;
+-	unsigned drag_producer=0,drag_type=0,drag_count=0;
+ 	unsigned signal_until=0;
+ 	xy signal_pos{};
+ 	std::vector<port3ds::UnitView> group_buffer=std::vector<port3ds::UnitView>(port3ds::Engine::unit_capacity);
+@@ -200,7 +190,7 @@
+ 	bool showcase() const { return st().game->scenario_name=="HD Effects" && map_w()==1024 && map_h()==1024; }
+ 	uint32_t anim_ms = 0;
+ 	struct Spot { int x = 0, y = 0; bool set = false; };
+-	std::array<Spot, 8> locations{};
++	std::array<Spot, 3> locations{};
+ 	std::vector<uint8_t> frame8 = std::vector<uint8_t>(screen_w * screen_h);
+ 
+ 	const MacHotkeys& keys=assets.hotkeys_mac;
+@@ -370,15 +360,6 @@
+ 			reset_focus();cancel_modes();sub_page=false;
+ 		}
+ 		if((watching || placing || !producer_card()) && !for_recipient(false,[&]{build_card();return true;}))build_card();
+-		if(gameplay[Gameplay::GridKeys]){
+-			// Map the actual three-by-three slots, even on sparse cards.
+-			for(unsigned i=0;i<card_count;++i){
+-				auto& b=card[i];int col=(b.x-extra_width()-503)/46,row=(b.y-360)/40;
+-				if(b.y>=360 && col>=0 && col<3 && row<3)b.hotkey="QWEASDZXC"[3*row+col];
+-				else b.hotkey=0;
+-			}
+-			return;
+-		}
+ 		// Overrides are local to the visible card. Keep displaced shortcuts usable.
+ 		for(unsigned i=0;i<card_count;++i) {
+ 			auto& b=card[i];
+@@ -532,7 +513,7 @@
+ 		card_revision = engine.view_revision();
+ 		refresh_card();
+ 	}
+-	void cancel_modes() { worker_route=false; targeting = placing = false; target_code = 0; }
++	void cancel_modes() { targeting = placing = false; target_code = 0; }
+ 	void use_button(const Button& b,bool shift=false) {
+ 		const auto o = b.option;
+ 		if(mixed_worker && (o.code==0xffff0001 || o.code==0xffff0002 ||
+@@ -614,11 +595,7 @@
+ 	void issue_target(int wx, int wy,bool shift=false) {
+ 		if (placing || targeting) {
+ 			const bool repeat=placing && port3ds::OptionKind(target_code>>16)==port3ds::OptionKind::build &&
+-				for_recipient(false,[&]{
+-					auto t=engine.selection_info().type;
+-					return t==unsigned(UnitTypes::Terran_SCV) || t==unsigned(UnitTypes::Protoss_Probe) ||
+-						(t==unsigned(UnitTypes::Zerg_Drone) && engine.selection_info().count>1 && gameplay[Gameplay::Construction]);
+-				});
++				for_recipient(false,[&]{return engine.selection_info().type==unsigned(UnitTypes::Terran_SCV);});
+ 			const bool queue=(!placing || repeat) && shift;
+ 			bool march=target_code==port3ds::option_code(port3ds::OptionKind::order,unsigned(Orders::Move)) ||
+ 				target_code==port3ds::option_code(port3ds::OptionKind::order,unsigned(Orders::AttackMove));
+@@ -639,8 +616,6 @@
+ 		bool repeat_portrait=portrait_ms && now_ms-portrait_ms<350 &&
+ 			std::abs(x-portrait_x)+std::abs(y-portrait_y)<8;
+ 		portrait_ms=0;
+-		if(button==SDL_BUTTON_RIGHT && !watching && !placing && !targeting)
+-			for(unsigned i=0;i<card_count;++i)if(action_box(card[i]).contains(x,y) && toggle_auto(card[i]))return;
+ 		if(button==SDL_BUTTON_LEFT && click_controls(x,y,now_ms,shift))return;
+ 		if(button==SDL_BUTTON_LEFT && terrain_box().contains(x,y)){alliances_open=false;view->minimap_terrain=!view->minimap_terrain;return;}
+ 		if(button==SDL_BUTTON_LEFT && !watching && menu_box().contains(x,y) && open_menu){alliances_open=false;open_menu();return;}
+@@ -660,11 +635,6 @@
+ 					bool training = info.work == port3ds::WorkKind::training;
+ 					for (unsigned i = 0; i < (training ? info.queue_count : 1); ++i) {
+ 						if (!queue_box(i, training).contains(x, y)) continue;
+-						if(training && i && gameplay[Gameplay::Sort]){
+-							auto list=squad();
+-							if(list.size()==1){queue_drag=i;drag_producer=uid(list.front());drag_type=info.queue[i];drag_count=info.queue_count;}
+-							return;
+-						}
+ 						if(!engine.cancel_selected_work(i)) report();
+ 						refresh_card();return;
+ 					}
+@@ -685,8 +655,7 @@
+ 						if(ctrl || shift || (repeat_portrait && portrait_id==unit.member_id)){
+ 							focused_id=0;
+ 							selection_offset=0;
+-							if(ctrl && shift)toggle_type(unit.type,true);
+-							else if(ctrl)engine.select_member(unit.member_id,false,true,false,true);
++							if(ctrl)engine.select_member(unit.member_id,false,true,false,true);
+ 							else if(shift)engine.desktop_edit(E::remove_id,unit.member_id);
+ 							else engine.select_member(unit.member_id,false,true);
+ 						}else{
+@@ -722,8 +691,8 @@
+ 			else if (in_console(x, y)) return;
+ 			else { wx = world_x(x); wy = world_y(y); }
+ 			auto group=squad();
+-			if(!group.empty() && view->unit_is_factory(group.front()) && view->u_grounded_building(group.front())){
+-				execute(port3ds::option_code(K::rally,0),wx,wy,shift);return;
++			if(gameplay[Gameplay::Production] && group.size()>1 && view->ut_building(group.front())){
++				execute(port3ds::option_code(K::rally,0),wx,wy,false);return;
+ 			}
+ 			if(!for_recipient(true,[&]{return engine.command(port3ds::Command::context_engage, wx, wy, shift);},!shift)) report();
+ 			else {
+@@ -738,18 +707,6 @@
+ 		mouse_x = x; mouse_y = y;
+ 		if (button != SDL_BUTTON_LEFT) return;
+ 		minimap_drag = false;
+-		if(queue_drag>=0){
+-			int from=queue_drag;queue_drag=-1;
+-			auto s=squad();
+-			if(s.size()!=1 || uid(s.front())!=drag_producer || s.front()->build_queue.size()!=drag_count ||
+-				unsigned(s.front()->build_queue[from]->id)!=drag_type)return;
+-			for(unsigned i=1;i<drag_count;++i)if(queue_box(i,true).contains(x,y)){
+-				if(i==unsigned(from))engine.cancel_selected_work(i);
+-				else engine.control(E::swap_queue,drag_producer,from,int(i));
+-				refresh_card();break;
+-			}
+-			return;
+-		}
+ 		if (!dragging) return;
+ 		dragging = false;
+ 		reset_focus();
+@@ -764,11 +721,6 @@
+ 		const bool dbl = now_ms - last_click_ms < 350 && std::abs(x - last_click_x) + std::abs(y - last_click_y) < 8;
+ 		const bool ctrl = keys.held(SDLK_LCTRL,SDL_GetModState());
+ 		selection_offset=0;
+-		if(drag_shift && ctrl){
+-			auto* u=view->select_get_unit_at({world_x(x),world_y(y)});
+-			if(u && !u->owner)toggle_type(unsigned(u->unit_type->id),false);
+-			return;
+-		}
+ 		if (drag_shift && !dbl && !ctrl) {
+ 			if(!building_pick(world_x(x),world_y(y),false,true))engine.toggle_select(world_x(x), world_y(y));
+ 			sub_page = false; refresh_card();
+@@ -784,23 +736,17 @@
+ 		const bool ctrl = keys.held(SDLK_LCTRL,mod);
+ 
+ 		if (watching) { if (key == SDLK_TAB) view->minimap_terrain = !view->minimap_terrain; return true; }
+-		if(key==SDLK_BACKSPACE){cycle_base();return true;}
+-		if(key>=SDLK_F1 && key<=SDLK_F8 && ((ctrl && keys.held(SDLK_LSHIFT,mod)) || keys.held(SDLK_LALT,mod))){
+-			auto& spot=locations[key-SDLK_F1];
+-			if(ctrl){spot={cam_x,cam_y,true};say("Camera saved");}
+-			else if(spot.set){cam_x=spot.x;cam_y=spot.y;clamp_camera();}
+-			else say("Camera location empty");
+-			return true;
+-		}
+-		if(!ctrl && key==SDLK_g && gameplay[Gameplay::Split]){
+-			auto s=squad();
+-			if(!s.empty() && view->unit_is_hatchery(s.front())){
+-				cancel_modes();target_code=port3ds::option_code(K::rally,0);
+-				targeting=worker_route=true;say("Drone rally point");return true;
+-			}
+-		}
+ 		if(key==SDLK_F1 && gameplay[Gameplay::Army]){
+-			auto army=army_units(false);
++			Squad army;
++			for(auto* u:ptr(st().player_units[0])){
++				if(view->unit_dead(u)||view->us_hidden(u)||!view->u_completed(u)||view->ut_turret(u)||view->ut_worker(u)||view->ut_building(u))continue;
++				switch(u->unit_type->id){
++				case UnitTypes::Zerg_Larva:case UnitTypes::Zerg_Egg:case UnitTypes::Zerg_Cocoon:case UnitTypes::Zerg_Lurker_Egg:
++				case UnitTypes::Zerg_Overlord:case UnitTypes::Protoss_Interceptor:case UnitTypes::Protoss_Scarab:
++				case UnitTypes::Terran_Vulture_Spider_Mine:case UnitTypes::Terran_Nuclear_Missile:continue;
++				default:if(view->ut_can_move(u)||view->unit_is_sieged_tank(u))army.push_back(u);
++				}
++			}
+ 			if(!army.empty())choose(army);else say("No army available");
+ 			return true;
+ 		}
+@@ -848,18 +794,13 @@
+ 			return true;
+ 		}
+ 		if (key == SDLK_SPACE) {
+-			if(!history.empty()){
+-				if(now_ms-notice_at>1600)notice_cursor=0;
+-				auto& n=history[notice_cursor++%history.size()];
+-				notice_at=now_ms;center_on(n.pos.x,n.pos.y);say(n.title,900);return true;
+-			}
+ 			const auto alert = engine.latest_alert();
+ 			if (alert.frame) center_on(alert.x, alert.y);
+ 			return true;
+ 		}
+ 		if (key == SDLK_TAB) { if(!ctrl && cycle_type(keys.held(SDLK_LSHIFT,mod)))return true;view->minimap_terrain = !view->minimap_terrain; return true; }
+ 		if (key >= SDLK_F2 && key <= SDLK_F4) {
+-			auto& spot = locations[size_t(key - SDLK_F1)];
++			auto& spot = locations[size_t(key - SDLK_F2)];
+ 			if (keys.held(SDLK_LSHIFT,mod)) { spot = {cam_x, cam_y, true}; say("Screen location saved"); }
+ 			else if (spot.set) { cam_x = spot.x; cam_y = spot.y; clamp_camera(); }
+ 			return true;
+@@ -867,15 +808,7 @@
+ 		if (ctrl) return false;
+ 		if (key >= SDLK_a && key <= SDLK_z) {
+ 			const char c = char('A' + (key - SDLK_a));
+-			for (unsigned i = 0; i < card_count; ++i) if (card[i].hotkey == c) {
+-				if(gameplay[Gameplay::Rapid] && card[i].option.target && card[i].option.enabled &&
+-					K(card[i].option.code>>16)==K::order && spell_order(card[i].option.code) && map_pixel(mouse_x,mouse_y)){
+-					unsigned code=card[i].option.code;
+-					if(execute(code,world_x(mouse_x),world_y(mouse_y),keys.held(SDLK_LSHIFT,mod)))acknowledge(world_x(mouse_x),world_y(mouse_y));
+-					refresh_card();return true;
+-				}
+-				use_button(card[i],keys.held(SDLK_LSHIFT,mod));return true;
+-			}
++			for (unsigned i = 0; i < card_count; ++i) if (card[i].hotkey == c) { use_button(card[i],keys.held(SDLK_LSHIFT,mod)); return true; }
+ 		}
+ 		return false;
+ 	}
+@@ -927,8 +860,7 @@
+ 	void draw_world(bool animate) {
+ 		auto& v = *view;
+ 		v.screen_pos = xy(cam_x, cam_y);
+-		v.desktop_bars=(all_health || keys.held(SDLK_LALT,SDL_GetModState()))?2:gameplay.health;
+-		v.show_all_health=v.desktop_bars==1 || v.desktop_bars==2;
++		v.show_all_health=all_health;
+ 		v.current_selection.clear();
+ 		unsigned ids[port3ds::Engine::unit_capacity];
+ 		const auto n = engine.selected_indices(ids, port3ds::Engine::unit_capacity);
+@@ -1108,7 +1040,7 @@
+ 			text8(hud, buf, extra_width() + 560, 300, text_white);
+ 		}
+ 		draw_console_controls(snap);
+-		notifications(false,mouse_x,mouse_y);draw_management(snap);
++		draw_management(snap);
+ 		if (!typing && (targeting || placing)) text8_center(hud, placing ? "Select Location" : "Select Target", screen_w/2, 341, text_normal);
+ 	}
+ 	// RGBA overlays (portrait, icons, wireframes, cursor) after palette conversion.
+@@ -1269,14 +1201,6 @@
+ 					TipLines description;
+ 					describe_option(b.option,description);
+ 					tooltip.insert(tooltip.begin()+1,description.begin(),description.end());
+-					auto kind=K(b.option.code>>16);
+-					if(automatic_order(b))tooltip.push_back("Right-click to toggle automatic use");
+-					else if(gameplay[Gameplay::Train]){
+-						const auto recipients=squad();
+-						if(kind==K::train || (kind==K::morph && !recipients.empty() && view->unit_is(recipients.front(),UnitTypes::Zerg_Larva)))
+-							tooltip.push_back("Right-click to toggle repeat training");
+-						else if(kind==K::larvae)tooltip.push_back("Right-click to stop repeat training");
+-					}
+ 				}
+ 				draw_tip(tooltip,&tooltip_cost);
+ 				break;
+@@ -1341,7 +1265,7 @@
+ 				for(auto* order:ptr(u->order_queue))if(!order->target.unit)point(order->target.position);
+ 			}
+ 		}
+-		draw_rallies();draw_ranges();draw_aim();worker_labels();progress_bars();
++		draw_rallies();draw_ranges();worker_labels();
+ 		draw_placement(pal);
+ 		draw_texts();
+ 		draw_overlays(out, show_cursor);
+diff --git a/mac/source/gameplay.h b/mac/source/gameplay.h
+--- a/mac/source/gameplay.h
++++ b/mac/source/gameplay.h
+@@ -2,14 +2,11 @@
+ // Concrete selections and individual issued orders go through the engine journal.
+ using E=port3ds::Engine;
+ using K=port3ds::OptionKind;
+-bool worker_route=false;
+ int active_type=-1;
+ void reset_focus(){active_type=-1;focused_id=0;selection_offset=0;}
+ void apply_gameplay(Gameplay next){
+ 	if(!watching)engine.desktop_edit(E::movement_mode,next[Gameplay::Traffic]?2:0);
+-	if(!watching)engine.control(E::automation,(next[Gameplay::Split]?1u:0u)|(next[Gameplay::Repair]?2u:0u)|(next[Gameplay::Cast]?4u:0u)|
+-		(next[Gameplay::Replace]?8u:0u)|(next[Gameplay::Train]?16u:0u)|(next[Gameplay::Heal]?32u:0u)|(next[Gameplay::Siege]?64u:0u));
+-	if(gameplay.flags==next.flags && gameplay.health==next.health)return;
++	if(gameplay.flags==next.flags)return;
+ 	gameplay=next;
+ 	if(!watching)limit_building_selection();
+ 	if(!gameplay[Gameplay::Subgroups])active_type=-1;
+@@ -140,29 +137,9 @@
+ 		if(larvae.empty()){say("No larvae available");return true;}
+ 		choose(larvae);return true;
+ 	}
+-	if(kind==K::build && gameplay[Gameplay::Construction] && list.size()>1){
+-		auto load=[&](unit_t* u){
+-			auto o=u->order_type->id;
+-			return engine.tasks(uid(u))+unsigned(o==Orders::PlaceBuilding || o==Orders::ConstructingBuilding ||
+-				o==Orders::PlaceProtossBuilding || o==Orders::DroneStartBuild || o==Orders::DroneLand);
+-		};
+-		std::stable_sort(list.begin(),list.end(),[&](unit_t* a,unit_t* b){
+-			if(load(a)!=load(b))return load(a)<load(b);
+-			return view->xy_length(a->position-xy(x,y))<view->xy_length(b->position-xy(x,y));
+-		});
+-		for(auto* u:list){
+-			if(!view->ut_worker(u) || !view->unit_can_build(u,view->get_unit_type(UnitTypes(code&65535)),nullptr,true))continue;
+-			if(load(u) && view->unit_is(u,UnitTypes::Zerg_Drone))continue;
+-			if(single(u,code|((shift || load(u))?E::queued_option:0u)))return true;
+-		}
+-		return false;
+-	}
+-	if(kind==K::rally){
++	if(buildings && kind==K::rally){
+ 		bool ok=false;
+-		for(auto* u:list)if(view->unit_is_factory(u))
+-			ok=engine.control(worker_route?E::worker_path:E::rally_path,uid(u),shift && gameplay[Gameplay::Routes]?~x:x,y)||ok;
+-		if(!ok)say("No available rally route");
+-		worker_route=false;
++		for(auto* u:list)if(view->unit_is_factory(u))ok=single(u,code)||ok;
+ 		return ok;
+ 	}
+ 	if(kind==K::train || buildings){
+@@ -203,39 +180,3 @@
+ 	}
+ 	return for_recipient(true,[&]{return engine.perform(code|(shift?E::queued_option:0u),x,y);},march && !shift);
+ }
+-
+-void toggle_type(unsigned type,bool remove){
+-	auto list=squad(false);
+-	if(!remove)remove=std::any_of(list.begin(),list.end(),[&](auto* u){return unsigned(u->unit_type->id)==type;});
+-	if(remove){
+-		for(auto* u:list)if(unsigned(u->unit_type->id)==type)engine.desktop_edit(E::remove_id,uid(u));
+-	}else{
+-		bool building=view->ut_building(view->get_unit_type(UnitTypes(type)));
+-		if(building && !gameplay[Gameplay::Production])return;
+-		if(list.empty() || building!=view->ut_building(list.front()))engine.clear_selection();
+-		for(auto* u:ptr(st().player_units[0])){
+-			if(unsigned(u->unit_type->id)!=type || view->us_hidden(u) || view->unit_dead(u))continue;
+-			auto pos=u->sprite->position-xy(cam_x,cam_y);
+-			if(map_pixel(pos.x,pos.y))engine.desktop_edit(E::append_id,uid(u));
+-		}
+-	}
+-	reset_focus();cancel_modes();sub_page=false;refresh_card();
+-}
+-
+-Squad army_units(bool only_idle){
+-			Squad army;
+-			for(auto* u:ptr(st().player_units[0])){
+-				if(view->unit_dead(u)||view->us_hidden(u)||!view->u_completed(u)||view->ut_turret(u)||view->ut_worker(u)||view->ut_building(u))continue;
+-				switch(u->unit_type->id){
+-				case UnitTypes::Zerg_Larva:case UnitTypes::Zerg_Egg:case UnitTypes::Zerg_Cocoon:case UnitTypes::Zerg_Lurker_Egg:
+-				case UnitTypes::Zerg_Overlord:case UnitTypes::Protoss_Interceptor:case UnitTypes::Protoss_Scarab:
+-				case UnitTypes::Terran_Vulture_Spider_Mine:case UnitTypes::Terran_Nuclear_Missile:continue;
+-				default:if(view->ut_can_move(u)||view->unit_is_sieged_tank(u)){
+-					auto o=u->order_type->id;
+-					if(!only_idle || (u->order_queue.empty() && (o==Orders::Guard || o==Orders::PlayerGuard || o==Orders::MedicIdle ||
+-						o==Orders::Nothing || o==Orders::PickupIdle)))army.push_back(u);
+-				}
+-				}
+-			}
+-	return army;
+-}
+diff --git a/mac/source/gameplay_hud.h b/mac/source/gameplay_hud.h
+--- a/mac/source/gameplay_hud.h
++++ b/mac/source/gameplay_hud.h
+@@ -1,6 +1,5 @@
+ // Desktop-only presentation and hit boxes. Counters always use player-owned units.
+ HudBox group_slot(int i)const{return {screen_w/2-145+29*i,349,27,19};}
+-HudBox idle_army_box()const{return {135,270,67,24};}
+ HudBox idle_box()const{return {7,270,54,24};}
+ HudBox production_box()const{return {67,270,62,24};}
+ Squad idle_workers(){
+@@ -33,22 +32,6 @@
+ }
+ bool click_controls(int x,int y,uint64_t now,bool shift){
+ 	if(placing || targeting || watching)return false;
+-	if(gameplay[Gameplay::Transport] && y>=415 && engine.selection_summary().count==1){
+-		auto list=squad();
+-		if(list.size()==1 && view->unit_provides_space(list.front())){
+-			int n=0;
+-			for(auto* passenger:view->loaded_units(list.front())){
+-				if(!cargo_slot(n++,list.front()->unit_type->space_provided).contains(x,y))continue;
+-				if(!engine.control(E::drop_one,uid(passenger)))say("Cannot unload here");
+-				return true;
+-			}
+-		}
+-	}
+-	if(gameplay[Gameplay::IdleArmy] && idle_army_box().contains(x,y)){
+-		auto army=army_units(true);
+-		if(!army.empty()){choose(army);return true;}
+-	}
+-	if(notifications(true,x,y))return true;
+ 	auto mod=SDL_GetModState();
+ 	if(gameplay[Gameplay::Idle] && idle_box().contains(x,y) && !idle_workers().empty())
+ 		return key_down(SDLK_F5,mod,now);
+@@ -88,14 +71,6 @@
+ 		text8(digits,s,b.x+b.w-digits.width(s)-2,b.y+5,text_normal);
+ 		if(hovered(b))hint={"Group "+std::to_string(slot)+"   "+std::to_string(count)+" selected units",
+ 			"Double-click to center","Shift adds   Alt transfers"};
+-	}
+-	if(gameplay[Gameplay::IdleArmy]){
+-		auto army=army_units(true);
+-		if(!army.empty()){
+-			auto b=idle_army_box();panel(b);
+-			text8_center(digits,"Army "+std::to_string(army.size()),b.x+33,b.y+6,text_yellow);
+-			if(hovered(b))hint={"Select idle army"};
+-		}
+ 	}
+ 	if(gameplay[Gameplay::Idle]){
+ 		auto free=idle_workers();
+@@ -224,22 +199,6 @@
+ 			text8_center(digits,key,x+5,y-1,b.option.enabled?text_yellow:text_normal);
+ 		}
+ 	}
+-	if(gameplay[Gameplay::Train]){
+-		auto k=K(b.option.code>>16);
+-		for(auto* u:selected){
+-			if(k==K::morph && view->unit_is(u,UnitTypes::Zerg_Larva))u=u->connected_unit;
+-			if(!u)continue;
+-			auto* p=engine.policy(uid(u));
+-			if(p && p->repeat && (k==K::larvae || ((k==K::train || k==K::morph) && p->repeat==(b.option.code&65535)+1))){
+-				hud_fill({box.x+2,box.y+box.h-4,box.w-4,2},0xff74ef4a);break;
+-			}
+-		}
+-	}
+-	if(automatic_order(b)){
+-		for(auto* u:selected)if(auto* p=engine.policy(uid(u)))if(p->spell==(b.option.code&65535)){
+-			hud_fill({box.x+2,box.y+box.h-4,box.w-4,2},0xff74ef4a);break;
+-		}
+-	}
+ 	if(!gameplay[Gameplay::Cooldowns] || K(b.option.code>>16)!=K::order || (b.option.code&65535)>=unsigned(Orders::None))return;
+ 	auto tech=view->get_order_type(Orders(b.option.code&65535))->tech_type;
+ 	if(tech==TechTypes::None)return;
+@@ -274,201 +233,3 @@
+ 		++i;
+ 	}
+ }
+-
+-struct Notice {std::string title; xy pos; unsigned until;};
+-std::deque<Notice> history;
+-unsigned notice_cursor=0,notice_at=0,attack_seen=0,base_cursor=0;
+-bool supply_warned=false;
+-struct Record {unsigned id=0; int work=0,level=0,ore=0;};
+-std::array<Record,E::unit_capacity> tracked{};
+-void notify_at(std::string label,xy pos){
+-	history.push_front({label,pos,anim_ms+5200});
+-	if(history.size()>8)history.pop_back();
+-	notice_at=notice_cursor=0;
+-}
+-void cycle_base(){
+-	Squad bases;
+-	for(auto* u:ptr(st().player_units[0]))if(view->ut_resource_depot(u) && !view->unit_dead(u) && !view->us_hidden(u))bases.push_back(u);
+-	if(bases.empty()){say("No bases available");return;}
+-	auto p=bases[base_cursor++%bases.size()]->position;
+-	center_on(p.x,p.y);
+-}
+-void event_tick(){
+-	if(watching || !engine.ready())return;
+-	auto alert=engine.latest_alert();
+-	if(alert.frame && alert.frame!=attack_seen){
+-		attack_seen=alert.frame;notify_at("Under attack",{alert.x,alert.y});
+-	}
+-	if(engine.frame()%6)return;
+-	unit_t* base=nullptr;
+-	for(auto* u:ptr(st().player_units[0])){
+-		if(!view->ut_building(u)||view->unit_dead(u)||u->index>=tracked.size())continue;
+-		if(view->ut_resource_depot(u))base=u;
+-		auto& old=tracked[u->index];
+-		int work=0,level=0;
+-		if(!view->u_completed(u))work=-1;
+-		else if(view->unit_is_researching(u))work=1+int(u->building.researching_type->id);
+-		else if(view->unit_is_upgrading(u)){
+-			auto id=u->building.upgrading_type->id;
+-			work=100+int(id);level=view->player_upgrade_level(0,id);
+-		}
+-		if(old.id==uid(u) && old.work!=work){
+-			if(old.work==-1)notify_at(structure_name(u->unit_type->id)+" complete",u->position);
+-			else if(old.work>0 && old.work<100 && engine.researched(old.work-1))notify_at("Research complete",u->position);
+-			else if(old.work>=100 && int(view->player_upgrade_level(0,UpgradeTypes(old.work-100)))>old.level)
+-				notify_at("Upgrade complete",u->position);
+-		}
+-		old={uid(u),work,level,0};
+-	}
+-	if(!base)return;
+-	auto snap=engine.snapshot(false,false);
+-	int free=snap.supply_max-snap.supply;
+-	if(free>3)supply_warned=false;
+-	if(!supply_warned && snap.supply_max>0 && free<=2 && snap.supply_max<200){
+-		notify_at("Supply low",base->position);supply_warned=true;
+-	}
+-	if(engine.frame()%48)return;
+-	for(auto* u:ptr(st().visible_units)){
+-		if(!view->unit_is_mineral_field(u)||u->index>=tracked.size()||!(u->sprite->visibility_flags&1))continue;
+-		auto& old=tracked[u->index];int ore=u->building.resource.resource_count;
+-		if(old.id==uid(u) && old.ore>200 && ore<=200)
+-			for(auto* depot:ptr(st().player_units[0]))if(view->ut_resource_depot(depot) && view->xy_length(depot->position-u->position)<384){
+-				notify_at("Mineral patch running low",u->position);break;
+-			}
+-		old={uid(u),0,0,ore};
+-	}
+-}
+-bool notifications(bool click,int x,int y){
+-	if(!gameplay[Gameplay::Alerts] || watching || placing || targeting)return false;
+-	for(unsigned i=0;i<history.size() && i<3;++i){
+-		auto& n=history[i];if(anim_ms>=n.until)break;
+-		HudBox b{8,221-int(i)*20,std::min(236,digits.width(n.title)+16),18};
+-		bool hot=b.contains(x,y);
+-		if(click){
+-			if(hot){center_on(n.pos.x,n.pos.y);return true;}
+-		}else{
+-			hud_fill(b,hot?0xff243459:0xff060b17);
+-			hud_fill({b.x,b.y,2,b.h},i?0xff5978ae:0xffedb842);
+-			text8(digits,n.title,b.x+7,b.y+2,hot?text_white:text_normal);
+-		}
+-	}
+-	return false;
+-}
+-void progress_bars(){
+-	if(!gameplay[Gameplay::Progress] || watching)return;
+-	for(auto* u:ptr(st().player_units[0])){
+-		if(!view->ut_building(u)||view->unit_dead(u)||view->us_hidden(u))continue;
+-		int total=0,left=0;
+-		if(view->unit_is_researching(u)){total=u->building.researching_type->research_time;left=u->building.upgrade_research_time;}
+-		else if(view->unit_is_upgrading(u)){total=view->upgrade_time_cost(0,u->building.upgrading_type);left=u->building.upgrade_research_time;}
+-		else{
+-			auto* w=view->u_completed(u)?u->current_build_unit:u;
+-			if(!w || view->unit_dead(w))continue;
+-			total=w->unit_type->build_time;left=w->remaining_build_time;
+-		}
+-		if(total<=0 || left<=0)continue;
+-		int x=u->position.x-cam_x-24,y=u->position.y-cam_y-u->unit_type->placement_size.y/2-7;
+-		if(!map_pixel(x,y)||!map_pixel(x+48,y+4))continue;
+-		hud_fill({x,y,48,4},0xff081129);
+-		hud_fill({x+1,y+1,std::max(1,46*(total-left)/total),2},0xff64bfff);
+-	}
+-}
+-
+-const order_type_t* spell_order(unsigned code){
+-	if(K(code>>16)!=K::order || (code&65535)>=unsigned(Orders::None))return nullptr;
+-	auto* order=view->get_order_type(Orders(code&65535));
+-	return order->tech_type!=TechTypes::None?order:nullptr;
+-}
+-bool automatic_order(const Button& b){
+-	if(K(b.option.code>>16)!=K::order)return false;
+-	switch(Orders(b.option.code&65535)){
+-	case Orders::Repair:return gameplay[Gameplay::Repair];
+-	case Orders::CastDefensiveMatrix:case Orders::CastRestoration:case Orders::CastFeedback:
+-	case Orders::CastLockdown:case Orders::CastOpticalFlare:case Orders::CastParasite:return gameplay[Gameplay::Cast];
+-	default:return false;
+-	}
+-}
+-bool toggle_auto(const Button& b){
+-	if(gameplay[Gameplay::Train] && repeat_button(b))return true;
+-	if(!automatic_order(b))return false;
+-	unsigned order=b.option.code&65535;
+-	auto* o=view->get_order_type(Orders(order));
+-	bool enabled=false,changed=false;
+-	for(auto* u:squad()){
+-		if(o->id==Orders::Repair?!view->unit_is(u,UnitTypes::Terran_SCV):
+-			(o->tech_type==TechTypes::None || !view->unit_can_use_tech(u,view->get_tech_type(o->tech_type))))continue;
+-		auto* p=engine.policy(uid(u));
+-		if(!changed)enabled=!p || p->spell!=order;
+-		changed=engine.control(E::toggle_spell,uid(u),enabled?int(order):0)||changed;
+-	}
+-	say(!changed?"Ability unavailable":enabled?"Automatic use on":"Automatic use off");return true;
+-}
+-void draw_aim(){
+-	if(!gameplay[Gameplay::Aim] || !targeting || !map_pixel(mouse_x,mouse_y))return;
+-	auto* o=spell_order(target_code);
+-	if(!o && target_code!=port3ds::option_code(K::order,unsigned(Orders::AttackMove)))return;
+-	auto ring=[&](xy center,int radius,unsigned color,bool fill){
+-		if(radius<3 || radius>1000)return;
+-		if(fill)for(int y=-radius;y<=radius;++y){
+-			int dx=int(std::sqrt(radius*radius-y*y));
+-			for(int x=-dx;x<=dx;++x)if(map_pixel(center.x+x,center.y+y))blend(rgba[(center.y+y)*screen_w+center.x+x],color,39);
+-		}
+-		for(int i=0;i<radius*7;++i)if(fill || i%11<7){
+-			double a=i*3.14159265/(radius*3.5);
+-			int x=center.x+int(std::lround(std::cos(a)*radius)),y=center.y+int(std::lround(std::sin(a)*radius));
+-			if(map_pixel(x,y))blend(rgba[y*screen_w+x],color,191);
+-		}
+-	};
+-	xy mouse(mouse_x,mouse_y),world(world_x(mouse_x),world_y(mouse_y));
+-	auto* t=view->select_get_unit_at(world);
+-	if(t && visible_target(t))ring(t->sprite->position-xy(cam_x,cam_y),std::max(12,t->unit_type->dimensions.to.x+5),t->owner?0xffff6340:0xff59ed81,false);
+-	if(!o)return;
+-	auto* tech=view->get_tech_type(o->tech_type);
+-	auto* weapon=o->weapon==WeaponTypes::None?nullptr:view->get_weapon_type(o->weapon);
+-	unit_t* best=nullptr;int cost=INT_MAX;
+-	for(auto* u:squad())if(view->unit_can_use_tech(u,tech) && !view->unit_is_disabled(u) && u->energy.integer_part()>=int(tech->energy_cost)){
+-		int score=view->xy_length(u->position-world)+(u->spell_cooldown?100000:0)+(u->order_type->tech_type!=TechTypes::None?50000:0);
+-		if(score<cost){best=u;cost=score;}
+-	}
+-	if(!best)return;
+-	int range=weapon?view->weapon_max_range(best,weapon):view->unit_sight_range(best,true);
+-	unsigned color=view->xy_length(world-best->position)<=range?0xff65e7f8:0xffffb843;
+-	if(o->id!=Orders::CastScannerSweep)ring(best->position-xy(cam_x,cam_y),range,color,false);
+-	int radius=weapon?std::max(weapon->outer_splash_radius,weapon->inner_splash_radius):0;
+-	switch(o->id){
+-	case Orders::CastScannerSweep:radius=320;color=0xff65e7f8;break;
+-	case Orders::CastDarkSwarm:radius=96;break;
+-	case Orders::CastRecall:radius=64;break;
+-	case Orders::CastDisruptionWeb:radius=64;break;
+-	default:break;
+-	}
+-	ring(mouse,radius?radius:9,color,true);
+-}
+-
+-bool repeat_button(const Button& b){
+-	auto k=K(b.option.code>>16);
+-	unsigned type=b.option.code&65535;
+-	if(k!=K::train && k!=K::morph && k!=K::larvae)return false;
+-	Squad producers;
+-	for(auto* u:squad()){
+-		if(k==K::larvae){
+-			if(!view->unit_is_hatchery(u))continue;
+-		}else if(k==K::morph){
+-			if(!view->unit_is(u,UnitTypes::Zerg_Larva) || !u->connected_unit)continue;
+-			u=u->connected_unit;
+-		}else{
+-			bool matches=false;
+-			port3ds::catalogue::units([&](auto& recipe){
+-				if(unsigned(recipe.type)==type && recipe.parent==u->unit_type->id)matches=true;
+-			});
+-			if(!matches)continue;
+-		}
+-		if(std::find(producers.begin(),producers.end(),u)==producers.end())producers.push_back(u);
+-	}
+-	if(producers.empty())return false;
+-	auto* p=engine.policy(uid(producers.front()));
+-	unsigned value=k==K::larvae || (p && p->repeat==type+1)?0:type+1;
+-	for(auto* u:producers)engine.control(E::repeat_train,uid(u),int(value));
+-	say(value?"Repeat training on":"Repeat training off");
+-	return true;
+-}
+diff --git a/mac/source/hotkey_menu.h b/mac/source/hotkey_menu.h
+--- a/mac/source/hotkey_menu.h
++++ b/mac/source/hotkey_menu.h
+@@ -112,76 +112,3 @@
+ 	else if(pending_keys.rows[id].label.find("Command key ")==0)hint="Commands depend on selection. Hover an action to see its key.";
+ 	plain_center(cv,field_font,hint,cx,336,pale);
+ }
+-
+-using G=Gameplay;
+-struct GameRow {const char* title; int left=-1,right=-1;};
+-const std::vector<GameRow> game_rows={
+- {"Economy and production"},{nullptr,G::Production,G::Batch},{nullptr,G::Workers,G::Idle},
+- {nullptr,G::Overview,G::Construction},{nullptr,G::Split,G::Routes},
+- {"Combat"},{nullptr,G::SmartCast,G::Aim},{nullptr,G::Traffic,G::Range},{nullptr,G::Cooldowns,G::Transport},
+- {"Controls"},{nullptr,G::Army,G::Subgroups},{nullptr,G::GridKeys,G::Rapid},
+- {"Interface"},{nullptr,G::Labels,G::Groups},{nullptr,G::Grid,G::Progress},{nullptr,G::Alerts,G::Count},
+- {"Optional automation"},{nullptr,G::Repair,G::Cast},{nullptr,G::Replace,G::Train},{nullptr,G::Heal,G::Siege},
+- {"Extra controls"},{nullptr,G::IdleArmy,G::Sort}
+-};
+-int game_top=0;
+-std::vector<int> game_ids;
+-static constexpr int page_rows=10;
+-auto game_bar()const{return ScrollBar{screen_w-76,84,352,page_rows,int(game_rows.size())-page_rows};}
+-void game_items(std::vector<MenuItem>& list){
+-	game_ids.clear();
+-	int pitch=(screen_w-143)/2;
+-	for(int i=0;i<page_rows;++i){
+-		auto row=game_rows[game_top+i];
+-		if(row.title)continue;
+-		int x=59,y=81+27*i;
+-		for(int id:{row.left,row.right}){
+-			game_ids.push_back(id);
+-			list.push_back({id==G::Count?std::string("Health   ")+G::bars(gameplay.health):G::label(id),true,"",x,y,x+pitch-4,y+25});
+-			x+=pitch;
+-		}
+-	}
+-}
+-bool game_scroll(const SDL_Event& e){
+-	int old=game_top;
+-	auto bar=game_bar();
+-	if(!scroll_event(e,bar,game_top)){
+-		if(e.type==SDL_MOUSEWHEEL)game_top-=e.wheel.y;
+-		else if(e.type==SDL_KEYDOWN){
+-			switch(e.key.keysym.sym){
+-			case SDLK_HOME:game_top=0;break;
+-			case SDLK_END:game_top=bar.limit;break;
+-			case SDLK_PAGEUP:game_top-=page_rows-1;break;
+-			case SDLK_PAGEDOWN:game_top+=page_rows-1;break;
+-			case SDLK_UP:if(selected || !old)return false;--game_top;break;
+-			case SDLK_DOWN:if(selected!=int(game_ids.size())-1 || old==bar.limit)return false;++game_top;break;
+-			default:return false;
+-			}
+-		}else return false;
+-	}
+-	game_top=std::max(0,std::min(bar.limit,game_top));
+-	if(old!=game_top){
+-		show_options(back_to);
+-		selected=game_top>old?int(game_ids.size())-1:0;
+-		hover=e.type==SDL_KEYDOWN?-1:hit_item(mouse_x,mouse_y);
+-	}
+-	return true;
+-}
+-void draw_game_items(Canvas& cv){
+-	for(int i=0;i<page_rows;++i)if(auto title=game_rows[game_top+i].title){
+-		int y=84+i*27;
+-		plain_text(cv,classic,title,59,y,0xffbbec80);
+-		cv.fill_rect(69+classic.width(title),y+9,screen_w-94,y+10,0xff51232b);
+-	}
+-	for(int i=0;i<int(game_ids.size());++i){
+-		auto& b=items[i]; int id=game_ids[i],x=b.x0,y=b.y0;
+-		bool hot=hover==i || (hover<0 && selected==i);
+-		if(id==G::Count)card_edge(cv,x,y,b.x1-6,y+24,false,hot);
+-		else{
+-			cv.polyline(chamfer_rect(x,y+4,x+16,y+20,2),hot?0xffff4824:0xff9f1408,2,1,true);
+-			if(gameplay[G::Key(id)])cv.fill_rect(x+4,y+8,x+12,y+16,0xffffed4a);
+-		}
+-		plain_text(cv,field_font,b.label,x+(id==G::Count?10:25),y+4,hot?0xffffffff:0xffc7d4fa);
+-	}
+-	draw_scroll(cv,game_bar(),game_top);
+-}
+diff --git a/mac/source/main.cpp b/mac/source/main.cpp
+--- a/mac/source/main.cpp
++++ b/mac/source/main.cpp
+@@ -253,10 +253,6 @@
+ 					app.event(e,t);
+ 				}
+ 			}
+-			else if(op=="csclick" && g && std::sscanf(line.c_str(),"%*s %d %d",&a,&b)==2){
+-				auto prev=SDL_GetModState();SDL_SetModState(SDL_Keymod(KMOD_LCTRL|KMOD_LSHIFT));
+-				g->mouse_move(a,b);g->mouse_down(SDL_BUTTON_LEFT,a,b,t,true);g->mouse_up(SDL_BUTTON_LEFT,a,b,t);SDL_SetModState(prev);
+-			}
+ 			else if (op == "sclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_up(SDL_BUTTON_LEFT, a, b, t + 1000); }
+ 			else if (op == "sdrag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
+ 			else if (op == "srclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, true); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
+@@ -414,16 +410,6 @@
+ 				for(int i=0;i<g->tooltip_cost.count;++i)if(g->tooltip_cost.shown(i))std::printf(" cost%d=%s",i,g->tooltip_cost.value(i).c_str());
+ 				std::printf("\n");
+ 			}
+-			else if(op=="details" && g){
+-				for(auto* unit:g->squad(false)){
+-					unsigned passengers=0;
+-					for(auto* v:g->view->loaded_units(unit)){(void)v;++passengers;}
+-					auto* p=g->engine.policy(g->uid(unit));
+-					std::printf("details type=%u passengers=%u timer=%d rally=%u drones=%u repeat=%u spell=%u queue=",unsigned(unit->unit_type->id),passengers,unit->main_order_timer,p?p->army.count:0,p?p->workers.count:0,p?p->repeat:0,p?p->spell:0);
+-					for(auto* type:unit->build_queue)std::printf("%u,",unsigned(type->id));
+-					std::printf("\n");
+-				}
+-			}
+ 			else if (op == "hud" && g) {
+ 				const auto info = app.engine->selection_info();
+ 				std::printf("hud queue=%u hp=%d shields=%d terrain=%d placing=%d\n",
+diff --git a/mac/source/menus.h b/mac/source/menus.h
+--- a/mac/source/menus.h
++++ b/mac/source/menus.h
+@@ -205,9 +205,7 @@
+ 			if (!(f >> v)) break;
+ 			if (k=="keys") key_scroll=std::max(0,std::min(6,v));
+ 			if (k=="mouse") mouse_scroll=std::max(0,std::min(6,v));
+-			if (k=="gameplay") gameplay.flags=(gameplay.flags&~Gameplay::legacy)|(unsigned(v)&Gameplay::legacy);
+-			if(k=="gameplay_extra")gameplay.flags=(gameplay.flags&Gameplay::legacy)|((unsigned(v)&131071u)<<14);
+-			if(k=="health_bars")gameplay.health=std::max(0,std::min(3,v));
++			if (k=="gameplay") gameplay.flags=unsigned(v)&((1u<<Gameplay::Count)-1);
+ 			if (k == "weather_effects") weather_effects=v!=0;
+ 			if (k == "hd_effects") hd_effects=v!=0;
+ 			if (k == "auto_replay") auto_replay=v!=0;
+@@ -222,7 +220,7 @@
+ 	}
+ 	void save_settings() {
+ 		std::ofstream f(user_dir + "settings.txt");
+-		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\ngameplay " << (gameplay.flags&Gameplay::legacy) << "\ngameplay_extra " << (gameplay.flags>>14) << "\nhealth_bars " << gameplay.health << "\nweather_effects " << weather_effects << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
++		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\ngameplay " << gameplay.flags << "\nweather_effects " << weather_effects << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
+ 	}
+ 	void apply_volume() { audio.music_volume = muted ? 0.f : music_level / 10.f * 0.7f; audio.effects_volume = muted ? 0.f : sound_level / 10.f; }
+ 	void load_progress() {
+@@ -634,7 +632,7 @@
+ 	int option_tab=0, slider_drag=-1;
+ 	int key_scroll=3, mouse_scroll=3;
+ 	void show_options(Screen back) {
+-		if(screen!=Screen::options){pending_keys=assets.hotkeys_mac;game_top=0;key_top=0;binding=-1;}
++		if(screen!=Screen::options){pending_keys=assets.hotkeys_mac;key_top=0;binding=-1;}
+ 		if (screen!=Screen::options) original={speed_index,key_scroll,mouse_scroll,music_level,sound_level,language,scale_mode,screen_w==wide_w,fullscreen_now(),auto_replay,hd_effects,weather_effects,username,gameplay};
+ 		const int keep=screen==Screen::options?selected:0;
+ 		if (screen!=Screen::options && screen!=Screen::replays) option_tab=0;
+@@ -655,7 +653,9 @@
+ 		} else if (option_tab==2) {
+ 			field("Fullscreen"); field("Widescreen","16:9"); field("Scaling",scale_name(scale_mode)); field("HD Effects"); field("Weather Effects");
+ 		} else if(option_tab==gameplay_tab){
+-			game_items(list);
++			const int pitch=(screen_w-108)/2;
++			for(int i=0;i<Gameplay::Count;++i)
++				add(Gameplay::label(i),"",58-inset()+pitch*(i%2),89+36*(i/2),pitch-10,35);
+ 		} else if(option_tab==hotkey_tab)key_items(list);
+ 		else {
+ 			field("Language",language?"Lietuvių":"English");
+@@ -699,11 +699,7 @@
+ 		} else if(option_tab==hotkey_tab && index<tabs-3) {
+ 			binding=key_ids[index];
+ 			return;
+-		} else if(option_tab==gameplay_tab && index<tabs-3) {
+-			int id=game_ids[index];
+-			if(id==Gameplay::Count)gameplay.health=(gameplay.health+1)%4;
+-			else gameplay.flags^=1u<<id;
+-		}
++		} else if(option_tab==gameplay_tab && index<tabs-3) gameplay.flags^=1u<<index;
+ 		else if (is_slider(index)) slider(index)=(slider(index)+1)%(slider_max()+1);
+ 		else if (label=="Weather Effects") weather_effects=!weather_effects;
+ 		else if (label=="HD Effects") hd_effects=!hd_effects;
+@@ -1283,7 +1279,6 @@
+ 		}
+ 		if (e.type == SDL_MOUSEMOTION) { mouse_x = e.motion.x; mouse_y = e.motion.y; }
+ 		if (e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP) { mouse_x = e.button.x; mouse_y = e.button.y; }
+-		if(screen==Screen::options && option_tab==gameplay_tab && game_scroll(e))return;
+ 		if(screen==Screen::options && option_tab==hotkey_tab && key_editor(e))return;
+ 		if (e.type == SDL_KEYDOWN && (e.key.keysym.sym == SDLK_RETURN || e.key.keysym.sym == SDLK_KP_ENTER) && (screen==Screen::game ? assets.hotkeys_mac.held(SDLK_LALT,e.key.keysym.mod) : (e.key.keysym.mod & (KMOD_ALT | KMOD_GUI)))) {
+ 			if (auto* w = SDL_GetKeyboardFocus()) SDL_SetWindowFullscreen(w, (SDL_GetWindowFlags(w) & SDL_WINDOW_FULLSCREEN_DESKTOP) ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+@@ -1525,13 +1520,7 @@
+ 		int ticks = 0;
+ 		if (replay_paused || (game->watching && engine->replay_finished())) tick_debt = 0;
+ 		while (tick_debt >= 1 && ticks < 8) {
+-			if(!engine->tick() || !engine->ready()){
+-				std::string error=engine->error() && *engine->error()?engine->error():"Session ended unexpectedly";
+-				leave_game();message=error;
+-				std::fprintf(stderr,"Session stopped: %s\n",error.c_str());
+-				return;
+-			}
+-			game->event_tick();
++			engine->tick();
+ 			tick_debt -= 1; ++ticks;
+ 		}
+ 		if (tick_debt > 4) tick_debt = 4;
+@@ -1792,8 +1781,7 @@
+ 		};
+ 		draw_settings_panel(out,cv,false);
+ 		const int tabs=int(items.size())-option_tabs;
+-		if(option_tab==gameplay_tab)draw_game_items(cv);
+-		else if(option_tab==hotkey_tab)draw_key_editor(cv,tabs-3);
++		if(option_tab==hotkey_tab)draw_key_editor(cv,tabs-3);
+ 		else for (int i=0;i<tabs-3;++i) {
+ 			auto& b=items[i];
+ 			const int x=b.x0,y=b.y0,r=b.x1;
+@@ -1808,13 +1796,13 @@
+ 				plain_text(cv,field_font,option_tab?"off":"slow",x,y+52,light);
+ 				plain_text(cv,field_font,option_tab?"max":"fast",r-26,y+52,light);
+ 			} else {
+-				bool check=b.label=="Weather Effects" || b.label=="HD Effects" || b.label=="Auto-save replays" || b.label=="Fullscreen" || b.label=="Widescreen";
++				bool check=option_tab==gameplay_tab || b.label=="Weather Effects" || b.label=="HD Effects" || b.label=="Auto-save replays" || b.label=="Fullscreen" || b.label=="Widescreen";
+ 				if (check) {
+-					bool on=b.label=="Weather Effects"?weather_effects:b.label=="HD Effects"?hd_effects:b.label=="Auto-save replays"?auto_replay:b.label=="Fullscreen"?window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN):screen_w==wide_w;
++					bool on=option_tab==gameplay_tab?gameplay[Gameplay::Key(i)]:b.label=="Weather Effects"?weather_effects:b.label=="HD Effects"?hd_effects:b.label=="Auto-save replays"?auto_replay:b.label=="Fullscreen"?window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN):screen_w==wide_w;
+ 					cv.polyline(chamfer_rect(x,y+9,x+18,y+27,2),hot?bright:red,2,1,true);
+ 					if (on) cv.fill_rect(x+4,y+13,x+14,y+23,0xfffff34cu);
+ 				} else panel(x,y,r,b.y1,hot);
+-				plain_text(cv,title_episode,b.label,x+(check?30:14),y+7,0xffe6edffu);
++				plain_text(cv,option_tab==gameplay_tab?field_font:title_episode,b.label,x+(check?30:14),y+7,0xffe6edffu);
+ 				plain_text(cv,title_episode,b.value,r-title_episode.width(b.value)-14,y+7,check?light:0xff9adb57u);
+ 			}
+ 		}
+diff --git a/mac/tests/run_tests.py b/mac/tests/run_tests.py
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -271,10 +271,9 @@
+         env = {"OPENBW_TEST_PROFILE": tmp}
+         menu = ["key space", "wait 40", "menu 8", "wait 48", "click 80 59", "wait 12"]
+         for close in ["click 327 420", "click 501 420"]:
+-            run(menu + ["click 67 119", "click 322 119", close, "wait 30"], args=[], env=env)
++            run(menu + ["click 67 107", "click 333 107", close, "wait 30"], args=[], env=env)
+             with open(os.path.join(tmp, "settings.txt")) as settings:
+                 data = settings.read()
+-            assert "gameplay_extra 319\n" in data, data
+             assert "gameplay 16380\n" in data, data
+ 
+ 
+@@ -300,7 +299,7 @@
+     assert entire.count(":14 ") == 6, out
+ 
+ 
+-def gameplay_scenario(units, actions, storm=False, env=None, ambush=False):
++def gameplay_scenario(units, actions, storm=False):
+     """Replace starting Marines in an isolated copy of the test mission."""
+     from pathlib import Path
+     root = Path(os.environ.get("OPENBW_DATA", os.path.join(MAC, "../nintendo3ds/local-data/3ds/openbw"))).resolve()
+@@ -324,18 +323,6 @@
+                     data[j+19] = 100
+                     data[j+14] |= 8
+         assert not units
+-        if ambush:
+-            # Isolate combat from scripted alliances, reinforcements and defeat.
+-            data[data.index(b"OWNR") + 9] = 5
+-            data[data.index(b"FORC") + 9] = 1
+-            loc = data.index(b"TRIG") + 8
+-            size, = struct.unpack_from("<I", data, loc - 4)
+-            data[loc:loc+size] = bytes(size)
+-            for j in range(start, start + length, 36):
+-                if data[j+16] == 3 and struct.unpack_from("<H", data, j+8)[0] == 8:
+-                    data[j+16] = 1
+-                    struct.pack_into("<3H", data, j+4, 410, 180, 39)
+-                    break
+         if storm:
+             # Player 0, tech 19, original 24-tech availability and research tables.
+             offset = data.index(b"PTEC") + 8 + 19
+@@ -344,76 +331,7 @@
+         (campaign / "terran05.chk").write_bytes(data)
+         return run(["wait 8", "key space", "key space", "key Return", "wait 20",
+                     "chat show me the money", "chat food for thought", "camera 320 280"] + actions,
+-                   args=["--data", tmp, "--campaign", "15"], env=env)
+-
+-
+-def gameplay_profile(path, flags):
+-    with open(os.path.join(path, "settings.txt"), "w") as profile:
+-        profile.write(f"gameplay_extra {flags}\n")
+-    return {"OPENBW_TEST_PROFILE": path}
+-
+-
+-@test
+-def gameplay_split_routes():
+-    out = run(["wait 5", CAMERA, "click 320 157", "rclick 105 205", "srclick 320 300",
+-               "key g", "click 252 192", "details", "save 1", "load 1", "wait 12",
+-               "details", "replay 1", "wait 70", "replaystate"], args=["--map", MAP, "--race", "z"])
+-    assert out.count("rally=2 drones=1") == 2 and "ready=1 finished=1" in out, out
+-
+-
+-@test
+-def gameplay_repeat_training():
+-    base = ["wait 5", CAMERA, "chat show me the money", "chat food for thought",
+-            "click 320 157", "chat operation cwal", "rclick 515 370", "wait 65", "details", "hp 7"]
+-    args = ["--map", MAP, "--race", "t"]
+-    off = run(base, args=args)
+-    assert "repeat=0" in off and len(lines(off, "hp type=7 ")) == 4, off
+-    with tempfile.TemporaryDirectory() as tmp:
+-        out = run(base + ["save 2", "load 2", "wait 15", "details", "rclick 515 370", "details",
+-                          "save 3", "replay 3", "wait 135", "replaystate"],
+-                  args=args, env=gameplay_profile(tmp, 4096))
+-    assert len(lines(out, "hp type=7 ")) > 4 and out.count("repeat=8") == 2, out
+-    assert "repeat=0" in out and "ready=1 finished=1" in out, out
+-
+-
+-@test
+-def gameplay_replace_worker():
+-    for mask in (0, 2048):
+-        with tempfile.TemporaryDirectory() as tmp:
+-            out = gameplay_scenario([(360,180,7), (240,352,106), (560,390,7), (620,390,0)],
+-                                    ["click 240 230", "hp 7", "details", "wait 85", "hp 7", "details"],
+-                                    env=gameplay_profile(tmp, mask), ambush=True)
+-        before, after = lines(out, "details")
+-        assert len(lines(out, "hp type=7 ")) == 3 and before.endswith("queue="), out
+-        assert after.endswith("queue=7," if mask else "queue="), out
+-
+-
+-@test
+-def gameplay_drag_queue():
+-    with tempfile.TemporaryDirectory() as tmp:
+-        out = gameplay_scenario([(128,336,111), (288,336,112), (448,336,111), (240,480,106)],
+-                                ["click 128 210", "key m", "key m", "key f", "details",
+-                                 "drag 254 456 294 456", "details"], env=gameplay_profile(tmp, 65536))
+-    before, after = lines(out, "details")
+-    assert "queue=0,0,32," in before and "queue=0,32,0," in after, out
+-
+-
+-@test
+-def gameplay_unload_moving():
+-    out = gameplay_scenario([(360,180,11), (420,180,0), (480,180,0)],
+-                            ["drag 395 35 500 85", "rclick 360 60", "wait 90", "click 426 65",
+-                             "details", "rclick 230 193", "click 256 425", "wait 60", "details"])
+-    before, after = lines(out, "details")
+-    assert "passengers=2" in before and "passengers=1" in after, out
+-
+-
+-@test
+-def gameplay_grid_rapid():
+-    with tempfile.TemporaryDirectory() as tmp:
+-        out = gameplay_scenario([(360,180,79), (420,180,79), (480,180,79)],
+-                                ["drag 336 28 520 100", "move 326 207", "key z", "move 357 201",
+-                                 "key z", "orders"], storm=True, env=gameplay_profile(tmp, 224))
+-    assert out.count("79:142 ") == 2 and out.count("79:3 ") == 1, out
++                   args=["--data", tmp, "--campaign", "15"])
+ 
+ 
+ @test
+diff --git a/nintendo3ds/include/desktop_orders.h b/nintendo3ds/include/desktop_orders.h
+--- a/nintendo3ds/include/desktop_orders.h
++++ b/nintendo3ds/include/desktop_orders.h
+@@ -6,38 +6,11 @@
+     bool enabled=false;
+ #ifdef OPENBW_MAC_LOBBY
+     // Mode 1 preserves old journals. The desktop client records 0 or 2.
+-    unsigned squad_movement=1, automation_flags=0;
+-    std::array<Engine::UnitPolicy,1700> policies{};
+-    bool rally(bwgame::state_functions& f,bwgame::unit_t* u,const bwgame::unit_t* producer){
+-        using namespace bwgame;
+-        if(u->owner || producer->owner || producer->index>=policies.size())return false;
+-        const auto& policy=policies[producer->index];
+-        if(policy.id!=f.get_unit_id_32(producer).raw_value)return false;
+-        bool split=f.unit_is_hatchery(producer) && f.ut_worker(u) && (automation_flags&1);
+-        auto& path=split?policy.workers:policy.army;
+-        if(!path.count)return split;
+-        for(unsigned i=0;i<path.count;++i){
+-            auto& p=path.points[i];
+-            auto* t=p.target?f.get_unit(unit_id_32(p.target)):nullptr;
+-            if(t && (f.unit_dead(t)||f.us_hidden(t)))t=nullptr;
+-            auto* o=f.get_order_type(Orders::Move);
+-            if(t && f.ut_worker(u) && (f.unit_is_mineral_field(t)||f.unit_can_gather_gas(u,t)))o=f.get_default_gather_order(u,t);
+-            else if(t && !t->owner && f.unit_provides_space(t) && f.unit_can_load_target(t,u))o=f.get_order_type(Orders::EnterTransport);
+-            else if(t && !t->owner)o=f.get_order_type(Orders::Follow);
+-            else t=nullptr;
+-            if(i)f.queue_order_back(u,o,{xy(p.x,p.y),t});
+-            else if(t)f.set_unit_order(u,o,t);
+-            else f.set_unit_order(u,o,xy(p.x,p.y));
+-        }
+-        return true;
+-    }
+-    #include "desktop_assists.h"
++    unsigned squad_movement=1;
+     struct Formation {
+         bwgame::xy direction{};
+         int distance=0;
+         unsigned columns=0;
+-        std::array<unsigned,1700> lanes{};
+-        bool rear_tanks=false;
+         template<class Selection> void prepare(bwgame::state_functions& f,const Selection& selection,bwgame::xy goal){
+             if(selection.size()<3)return;
+             bwgame::xy center{};
+@@ -52,20 +25,6 @@
+             if(distance<192)return;
+             columns=3;
+             while(columns<10 && int(columns*columns)<count)++columns;
+-            // Keep each rank in its lateral order instead of crossing paths on approach.
+-            std::vector<bwgame::unit_t*> units;
+-            for(auto id:selection)if(auto* u=f.get_unit(id)){
+-                if(!u->owner && !f.unit_dead(u) && !f.us_hidden(u) && !f.ut_worker(u) && !f.ut_building(u)
+-                    && !f.u_flying(u) && f.ut_can_move(u))units.push_back(u);
+-            }
+-            auto forward=[&](auto* a){return a->position.x*direction.x+a->position.y*direction.y;};
+-            auto side=[&](auto* a){return a->position.y*direction.x-a->position.x*direction.y;};
+-            std::stable_sort(units.begin(),units.end(),[&](auto* a,auto* b){return forward(a)>forward(b);});
+-            for(size_t i=0;i<units.size();i+=columns){
+-                size_t end=std::min(units.size(),i+columns);
+-                std::stable_sort(units.begin()+i,units.begin()+end,[&](auto* a,auto* b){return side(a)<side(b);});
+-                for(size_t j=i;j<end;++j)lanes[units[j]->index]=unsigned(j+(columns-(end-i))/2);
+-            }
+         }
+         bwgame::xy destination(bwgame::state_functions& f,bwgame::unit_t* u,bwgame::xy goal,unsigned index)const{
+             using namespace bwgame;
+@@ -73,25 +32,19 @@
+             // Keep melee in front and healers a short distance behind.
+             const auto* weapon=f.unit_ground_weapon(u);
+             int depth=f.unit_is(u,UnitTypes::Terran_Medic)?72:weapon && weapon->max_range>64?32:0;
+-            if(rear_tanks && f.unit_is_tank(u))depth=std::min(112,distance/2);
+-            index=lanes[u->index];
+             int side=(int(index%columns)*2+1-int(columns))*15;
+             // Stagger subsequent ranks, limiting their distance from the order.
+             unsigned rank=index/columns;
+             side+=int(rank%2)*14;
+             depth+=std::min(int(rank)*24,std::min(144,distance/3));
+             xy shift(-direction.x*depth-direction.y*side,-direction.y*depth+direction.x*side);
+-            if(!f.is_in_map_bounds(goal))return goal;
+-            // Compress ranks at chokes. Sample a full unit footprint at walk-tile intervals.
+-            for(int scale:{1,2,4}){
+-                xy dest=goal+shift/(distance*scale);
+-                if(!f.unit_type_can_fit_at(u->unit_type,dest) || f.get_ground_height_at(dest)!=f.get_ground_height_at(goal))continue;
+-                int steps=f.xy_length(dest-goal)/8+1;
+-                bool clear=true;
+-                for(int i=1;i<steps;++i)if(!f.unit_type_can_fit_at(u->unit_type,goal+(dest-goal)*i/steps)){clear=false;break;}
+-                if(clear)return dest;
+-            }
+-            return goal;
++            xy dest=goal+shift/distance;
++            if(!f.is_in_map_bounds(dest) || !f.is_in_map_bounds(goal) ||
++               f.get_ground_height_at(dest)!=f.get_ground_height_at(goal) ||
++               !f.unit_type_can_fit_at(u->unit_type,dest))return goal;
++            // Never spread a formation through walls or across a narrow bridge.
++            for(int i=1;i<8;++i)if(!f.is_walkable(goal+(dest-goal)*i/8))return goal;
++            return dest;
+         }
+     };
+ #endif
+@@ -101,23 +54,6 @@
+     template<class Archive> void transfer(Archive& ar){
+         ar.fields(enabled);
+         if(!enabled)return;
+-#ifdef OPENBW_MAC_LOBBY
+-        if(ar.version()>=4){
+-            ar.fields(squad_movement,automation_flags,losses);
+-            for(auto& p:policies){
+-                ar.fields(p.id);
+-                if(!p.id)continue;
+-                ar.fields(p.repeat,p.spell,p.unload_until);
+-                for(auto* path:{&p.army,&p.workers}){
+-                    ar.fields(path->count);
+-                    if(path->count>8)throw std::runtime_error("Invalid route");
+-                    for(unsigned i=0;i<path->count;++i){
+-                        auto& pt=path->points[i];ar.fields(pt.x,pt.y,pt.target);
+-                    }
+-                }
+-            }
+-        }
+-#endif
+         ar.fields(workers,squad_ids,peak,retreat_until);
+         for(auto& site:sites)ar.fields(site.worker,site.type,site.pos);
+     }
+@@ -131,9 +67,6 @@
+     }
+     static bool building(bwgame::Orders order){
+         using namespace bwgame;
+-        #ifdef OPENBW_MAC_LOBBY
+-        if(order==Orders::PlaceProtossBuilding)return true;
+-#endif
+         return order==Orders::ConstructingBuilding || order==Orders::PlaceBuilding;
+     }
+     // Let a column clear the crest before acquiring a target. Never change a
+@@ -194,16 +127,6 @@
+         for(int distance:{32,48,64})for(int sign:{side,-side}){
+             xy step=along(distance*sign);
+             xy dest=v->position+xy(-step.y,step.x);
+-            #ifdef OPENBW_MAC_LOBBY
+-            if(squad_movement==2){
+-                bool clear=true;
+-                for(int i=1;i<=distance/8;++i){
+-                    auto p=v->position+(dest-v->position)*i/(distance/8);
+-                    if(!f.unit_type_can_fit_at(v->unit_type,p) || f.get_ground_height_at(p)!=f.get_ground_height_at(v->position)){clear=false;break;}
+-                }
+-                if(!clear)continue;
+-            }
+-#endif
+             if(!f.unit_type_can_fit_at(v->unit_type,dest) || !f.unit_type_can_fit_at(v->unit_type,v->position+xy(-step.y/2,step.x/2)))continue;
+             bool free=true;
+             for(auto* other:f.find_units(f.unit_type_inner_bounding_box(v->unit_type,dest)))
+@@ -219,21 +142,7 @@
+         using namespace bwgame;
+         const unsigned frame=f.st.current_frame;
+         if(!enabled)return;
+-#ifdef OPENBW_MAC_LOBBY
+-        production(f);
+-#endif
+         for(auto* u:ptr(f.st.player_units[0])){
+-#ifdef OPENBW_MAC_LOBBY
+-            auto& cargo=policies[u->index];
+-            if(cargo.unload_until && cargo.id==f.get_unit_id_32(u).raw_value){
+-                if(frame>=cargo.unload_until || !f.u_loaded(u) || !u->connected_unit || u->connected_unit->owner || f.unit_unload(u))
+-                    cargo.unload_until=0;
+-            }
+-            if((automation_flags&6) && (frame+u->index)%12==0 && !f.unit_dead(u) && !f.us_hidden(u) && f.u_completed(u) && !f.unit_is_disabled(u)){
+-                auto& p=policies[u->index];
+-                if(p.id==f.get_unit_id_32(u).raw_value)assist(f,u,p);
+-            }
+-#endif
+             if(frame%4==0){
+ #ifdef OPENBW_MAC_LOBBY
+                 if(squad_movement)
+@@ -265,11 +174,7 @@
+         for(auto& site:sites){
+             if(!site.worker)continue;
+             auto* u=f.get_unit(unit_id_32(site.worker));
+-            if(!u || u->owner || (!f.unit_is(u,UnitTypes::Terran_SCV)
+-#ifdef OPENBW_MAC_LOBBY
+-                && !f.unit_is(u,UnitTypes::Protoss_Probe)
+-#endif
+-                ) || site.type>=228){site={};continue;}
++            if(!u || u->owner || !f.unit_is(u,UnitTypes::Terran_SCV) || site.type>=228){site={};continue;}
+             if(building(u->order_type->id) || u->order_type->id==Orders::ResetCollision)continue;
+             if(u->order_type->id!=Orders::PlayerGuard && u->order_type->id!=Orders::Guard && u->order_type->id!=Orders::Stop){
+                 cancel(site.worker);continue;
+@@ -277,7 +182,7 @@
+             auto* type=f.get_unit_type(UnitTypes(site.type));
+             if(f.ut_building(type) && f.unit_can_build(u,type) && f.has_available_resources_for(0,type) &&
+                f.can_place_building(u,0,type,site.pos,false,false))
+-                f.place_building(u,f.get_order_type(f.unit_is(u,UnitTypes::Protoss_Probe)?Orders::PlaceProtossBuilding:Orders::PlaceBuilding),type,site.pos);
++                f.place_building(u,f.get_order_type(Orders::PlaceBuilding),type,site.pos);
+             site={};
+         }
+         // Compact after draining so newly issued sites cannot jump the queue.
+diff --git a/nintendo3ds/include/desktop_assists.h b/nintendo3ds/include/desktop_assists.h
+deleted file mode 100644
+--- a/nintendo3ds/include/desktop_assists.h
++++ /dev/null
+@@ -1,108 +0,0 @@
+-// DesktopOrders members. Run only on simulation ticks so replays and saves agree.
+-static bool idle(const bwgame::unit_t* u){
+-    using namespace bwgame;
+-    auto o=u->order_type->id;
+-    return u->order_queue.empty() && (o==Orders::Guard || o==Orders::PlayerGuard || o==Orders::Nothing || o==Orders::MedicIdle);
+-}
+-void assist(bwgame::state_functions& f,bwgame::unit_t* u,const Engine::UnitPolicy& policy){
+-    using namespace bwgame;
+-    if(!policy.spell || !idle(u) || policy.spell>=unsigned(Orders::None) || f.u_burrowed(u))return;
+-    Orders spell=Orders(policy.spell);
+-    bool repair=spell==Orders::Repair;
+-    bool shield=spell==Orders::CastDefensiveMatrix;
+-    bool restore=spell==Orders::CastRestoration;
+-    bool friendly=repair || shield || restore;
+-    if(!(automation_flags & (repair?2:4)))return;
+-    auto* o=f.get_order_type(spell);
+-    int radius=192;
+-    const tech_type_t* tech=nullptr;
+-    if(repair){
+-        if(!f.unit_is(u,UnitTypes::Terran_SCV))return;
+-    }else{
+-        if(o->tech_type==TechTypes::None || u->spell_cooldown)return;
+-        tech=f.get_tech_type(o->tech_type);
+-        if(!f.unit_can_use_tech(u,tech) || u->energy<fp8::integer(tech->energy_cost))return;
+-        radius=o->weapon==WeaponTypes::None?f.unit_sight_range(u,true):f.weapon_max_range(u,f.get_weapon_type(o->weapon));
+-    }
+-    unit_t* best=nullptr;
+-    int score=0;
+-    for(auto* t:f.find_units(f.square_at(u->position,radius))){
+-        if(t==u || f.unit_dead(t) || f.us_hidden(t) || f.ut_turret(t) || f.u_invincible(t) || f.xy_length(t->position-u->position)>radius)continue;
+-        if(friendly ? t->owner!=0 : t->owner>=8 || !f.unit_target_is_enemy(u,t) || !(t->sprite->visibility_flags&1) || f.unit_is_undetected(t,0))continue;
+-        int missing=(t->unit_type->hitpoints-t->hp).integer_part();
+-        int weight=t->hp.integer_part()+1;
+-        switch(spell){
+-        case Orders::Repair:
+-            if(!f.ut_mechanical(t)||f.unit_race(t)!=race_t::terran||!f.u_completed(t)||missing<=0)continue;
+-            weight=missing;break;
+-        case Orders::CastDefensiveMatrix:
+-            if(f.ut_building(t)||t->defensive_matrix_timer || !missing || !f.unit_tech_target_valid(u,tech,t))continue;
+-            weight=missing;break;
+-        case Orders::CastRestoration:
+-            if(!(t->lockdown_timer||t->irradiate_timer||t->plague_timer||t->ensnare_timer||t->blinded_by) || !f.unit_tech_target_valid(u,tech,t))continue;
+-            break;
+-        case Orders::CastFeedback:
+-            if(!f.ut_has_energy(t)||t->energy.integer_part()<50 || !f.unit_tech_target_valid(u,tech,t))continue;
+-            weight=t->energy.integer_part();break;
+-        case Orders::CastLockdown:
+-            if(t->lockdown_timer || !f.ut_mechanical(t) || f.ut_building(t))continue;
+-            break;
+-        case Orders::CastParasite:if(t->parasite_flags&1 || f.ut_building(t))continue;break;
+-        case Orders::CastOpticalFlare:if(t->blinded_by || f.ut_building(t))continue;break;
+-        default:return;
+-        }
+-        if(!friendly && o->weapon!=WeaponTypes::None && !f.weapon_can_target_unit(f.get_weapon_type(o->weapon),t,u))continue;
+-        if(weight>score){best=t;score=weight;}
+-    }
+-    if(!best)return;
+-    action_state state;action_functions actions(f.st,state);
+-    actions.action_select(0,u);
+-    actions.action_order(0,o,best->position,best,nullptr,false);
+-}
+-
+-// Only credit actual combat losses. Consumed Drones and scripted removals are excluded.
+-std::array<unsigned,3> losses{};
+-static int worker_slot(bwgame::UnitTypes t){
+-    using namespace bwgame;
+-    return t==UnitTypes::Terran_SCV?0:t==UnitTypes::Protoss_Probe?1:t==UnitTypes::Zerg_Drone?2:-1;
+-}
+-void combat_loss(const bwgame::unit_t* u){
+-    if(!(automation_flags&8) || u->owner)return;
+-    int slot=worker_slot(u->unit_type->id);
+-    if(slot>=0 && losses[slot]<200)++losses[slot];
+-}
+-void production(bwgame::state_functions& f){
+-    using namespace bwgame;
+-    if(!(automation_flags&24) || f.st.current_frame%12)return;
+-    action_state state;
+-    action_functions actions(f.st,state);
+-    bool used_larva=false;
+-    for(auto* u:ptr(f.st.player_units[0])){
+-        if(f.unit_dead(u)||f.us_hidden(u)||!f.u_completed(u)||f.unit_is_disabled(u)||!u->build_queue.empty())continue;
+-        bool larva=f.unit_is(u,UnitTypes::Zerg_Larva);
+-        auto* parent=larva?u->connected_unit:u;
+-        if(!parent || parent->owner || (larva && (used_larva || u->order_type->id==Orders::ZergUnitMorph)))continue;
+-        if(!larva && !f.unit_is_factory(u) && !f.unit_is_reaver(u) && !f.unit_is_carrier(u))continue;
+-        if(f.unit_is_hatchery(u))continue;
+-        UnitTypes type=UnitTypes::None;
+-        if((automation_flags&8) && losses[0] && f.unit_is(u,UnitTypes::Terran_Command_Center))type=UnitTypes::Terran_SCV;
+-        else if((automation_flags&8) && losses[1] && f.unit_is(u,UnitTypes::Protoss_Nexus))type=UnitTypes::Protoss_Probe;
+-        else if((automation_flags&8) && losses[2] && larva)type=UnitTypes::Zerg_Drone;
+-        else{
+-            const auto& policy=policies[parent->index];
+-            if(!(automation_flags&16) || policy.id!=f.get_unit_id_32(parent).raw_value || !policy.repeat || policy.repeat>106)continue;
+-            type=UnitTypes(policy.repeat-1);
+-        }
+-        auto* t=f.get_unit_type(type);
+-        if(!f.unit_can_build(u,t) || !f.has_available_resources_for(0,t) || !f.has_available_supply_for(0,t))continue;
+-        if(!actions.action_select(0,u))continue;
+-        if(larva){
+-            if(!actions.action_morph(0,t))continue;
+-            used_larva=true;
+-        }else if(f.unit_is_reaver(u) || f.unit_is_carrier(u)){
+-            if(!actions.action_train_fighter(0))continue;
+-        }else if(!actions.action_train(0,t))continue;
+-        int slot=worker_slot(type);
+-        if(slot>=0 && losses[slot])--losses[slot];
+-    }
+-}
+diff --git a/nintendo3ds/include/campaign_triggers.h b/nintendo3ds/include/campaign_triggers.h
+--- a/nintendo3ds/include/campaign_triggers.h
++++ b/nintendo3ds/include/campaign_triggers.h
+@@ -21,9 +21,6 @@
+  return state_functions::test_trigger_condition(c,owner);
+ }
+ void on_combat_kill(unit_t* victim,int killer_owner)override{
+-#ifdef OPENBW_MAC_LOBBY
+- if(orders)orders->combat_loss(victim);
+-#endif
+ #ifndef OPENBW_MAC_LOBBY
+  if(!campaign.active)return;
+ #endif
+diff --git a/nintendo3ds/include/engine.h b/nintendo3ds/include/engine.h
+--- a/nintendo3ds/include/engine.h
++++ b/nintendo3ds/include/engine.h
+@@ -254,16 +254,6 @@
+     enum DesktopEdit : unsigned { append_id, remove_id, add_group, steal_group, movement_mode };
+     bool desktop_edit(unsigned op,unsigned value);
+     unsigned group_size(unsigned slot) const;
+-    struct Waypoint { int x=0,y=0; unsigned target=0; };
+-    struct Route { unsigned count=0; Waypoint points[8]{}; };
+-    struct UnitPolicy {
+-        unsigned id=0,repeat=0,spell=0,unload_until=0;
+-        Route army,workers;
+-    };
+-    enum Control { rally_path, worker_path, toggle_spell, repeat_train, swap_queue, automation, drop_one };
+-    bool control(unsigned op,unsigned id,int x=0,int y=0);
+-    const UnitPolicy* policy(unsigned id)const;
+-    unsigned tasks(unsigned id)const;
+ #endif
+     const void* native_state() const;
+     std::size_t selected_indices(unsigned* output,std::size_t capacity) const;
+diff --git a/nintendo3ds/include/save_engine.h b/nintendo3ds/include/save_engine.h
+--- a/nintendo3ds/include/save_engine.h
++++ b/nintendo3ds/include/save_engine.h
+@@ -162,7 +162,6 @@
+   case savegame::signal:request_help(r.a,r.b);break;
+ #ifdef OPENBW_MAC_LOBBY
+   case savegame::member:if(!select_member(unsigned(r.a),r.b!=0,false,r.c!=0,r.d!=0))return false;break;
+-  case savegame::desktop_control:if(!control(unsigned(r.a),unsigned(r.b),r.c,r.d))return false;break;
+   case savegame::desktop_edit:if(!desktop_edit(unsigned(r.a),unsigned(r.b)))return false;break;
+ #endif
+   case savegame::focus_type:focus_type(r.a);break;
+diff --git a/nintendo3ds/include/save_format.h b/nintendo3ds/include/save_format.h
+--- a/nintendo3ds/include/save_format.h
++++ b/nintendo3ds/include/save_format.h
+@@ -26,11 +26,7 @@
+ constexpr unsigned rules_field = 40;
+ constexpr unsigned snapshot_size_field = 41;
+ constexpr unsigned snapshot_version_field = 42;
+-#ifdef OPENBW_MAC_LOBBY
+-constexpr unsigned snapshot_version = 4;
+-#else
+ constexpr unsigned snapshot_version = 3;
+-#endif
+ constexpr unsigned max_snapshot_size = 12 * 1024 * 1024;
+ constexpr unsigned early_bw_zerg_scenario = 21;
+ enum class Rules : unsigned { current, early_bw_zerg, authored_hangars, preplaced_hangars, dark_origin_pause, hostile_campaign, hostile_dark_origin, staggered_campaign, staggered_dark_origin, melee_contacts };
+@@ -57,7 +53,7 @@
+ 
+ enum Op:unsigned {select=1,clear,activate,army,workers,store,recall,command,perform,move,cancel,fog,surrender,elapsed,rectangle,similar,deselect_passengers,rectangle_all,similar_all,army_all,workers_all,similar_view,army_view,workers_view,toggle,add_rectangle,cheat,activate_engage,alliance,focus_type,signal,desktop_orders,
+ #ifdef OPENBW_MAC_LOBBY
+-member,desktop_edit,desktop_control,last=desktop_control
++member,desktop_edit,last=desktop_edit
+ #else
+ last=desktop_orders
+ #endif

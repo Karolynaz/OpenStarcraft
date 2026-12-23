@@ -11,7 +11,7 @@ namespace port3ds {
 class MenuAnimation {
  struct Entry{char name[40];unsigned w,h,count,offset;};
  struct Slot{C3D_Tex tex[2]{};unsigned buffer=0,entry=~0u,frame=~0u;};
- FILE* file_=nullptr;std::vector<Entry> entries_;std::array<Slot,7> slots_{};
+ FILE* file_=nullptr;std::vector<Entry> entries_;std::array<Slot,8> slots_{};
  std::array<unsigned short,128*128> pixels_{};
 public:
  ~MenuAnimation(){clear();}

@@ -1,0 +1,842 @@
+--- a/ui/ui.h
++++ b/ui/ui.h
+@@ -1048,7 +1048,7 @@
+ 
+ 	a_vector<uint8_t> temporary_warp_texture_buffer;
+ 
+-	void draw_image(const image_t* image, uint8_t* data, size_t data_pitch, size_t color_index, const uint8_t* tint = nullptr) {
++	void draw_image(const image_t* image, uint8_t* data, size_t data_pitch, size_t color_index) {
+ 
+ 		if (is_new_image(image)) {
+ 			image_draw_queue.push_back(image);
+@@ -1098,8 +1098,7 @@
+ 
+ 		if (image->modifier == 0 || image->modifier == 1) {
+ 			uint8_t* ptr = img.player_unit_colors.at(color_index).data();
+-			auto player_color = [ptr, tint](uint8_t new_value, uint8_t) {
+-				if (tint) return tint[new_value];
++			auto player_color = [ptr](uint8_t new_value, uint8_t) {
+ 				if (new_value >= 8 && new_value < 16) return ptr[new_value - 8];
+ 				return new_value;
+ 			};
+@@ -1396,10 +1395,7 @@
+ 
+ 	}
+ 
+-	virtual const uint8_t* sprite_tint(const sprite_t*) const { return nullptr; }
+-
+ 	virtual void draw_sprite(const sprite_t* sprite, uint8_t* data, size_t data_pitch) {
+-		const auto* tint = sprite_tint(sprite);
+ 		const unit_t* draw_selection_u = current_selection_sprites_set.at(sprite->index);
+ 		const unit_t* draw_health_bars_u = draw_selection_u ? draw_selection_u : health_units.at(sprite->index);
+ 		for (auto* image : ptr(reverse(sprite->images))) {
+@@ -1408,7 +1404,7 @@
+ 				draw_selection_circle(sprite, draw_selection_u, data, data_pitch);
+ 				draw_selection_u = nullptr;
+ 			}
+-			draw_image(image, data, data_pitch, st.players[sprite->owner].color, tint);
++			draw_image(image, data, data_pitch, st.players[sprite->owner].color);
+ 		}
+ 		if (draw_health_bars_u && !u_invincible(draw_health_bars_u)) {
+ 			draw_health_bars(sprite, draw_health_bars_u, data, data_pitch);
+--- a/mac/Makefile
++++ b/mac/Makefile
+@@ -31,7 +31,7 @@
+ 	build/mission_cards
+ 	touch $@
+ 
+-LOAD_ART := art/HD-Effects.chk $(foreach mode,classic wide,$(foreach part,base buttons rim,art/load-$(mode)-$(part).png))
++LOAD_ART := $(foreach mode,classic wide,$(foreach part,base buttons rim,art/load-$(mode)-$(part).png))
+ LOAD_ART += $(foreach mode,classic wide,$(foreach part,radio dialog options lobby browser missions title profile game-pause game-controls game-save game-end game-objectives game-footer game-loading brief-t brief-p brief-z,art/menu-$(mode)-$(part).png))
+ LOAD_ART += $(foreach id,tv td zv zd pv pd,art/result-$(id).png)
+ build/face-variants: tools/face_variants.cpp $(PORT)/tools/original_archive.h ../data_loading.h | build
+--- a/mac/source/main.cpp
++++ b/mac/source/main.cpp
+@@ -265,25 +265,6 @@
+ 			}
+ 			else if (op == "wait" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) wait_frames = unsigned(a);
+ 			else if (op == "menu" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) app.activate(a);
+-			else if (op == "terrainbench" && g) {
+-				// Same camera and game state, no simulation, frame limiter or presentation.
+-				const auto saved_ms=g->anim_ms;
+-				const bool saved_hd=g->hd_effects;
+-				for(int mode=0;mode<3;++mode){
+-					g->hd_effects=mode==2;
+-					std::array<double,121> samples{};
+-					for(unsigned i=0;i<samples.size();++i){
+-						g->anim_ms=i*17;
+-						auto start=std::chrono::steady_clock::now();
+-						g->render(frame.data(),false,mode!=0);
+-						samples[i]=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
+-					}
+-					std::sort(samples.begin(),samples.end());
+-					std::printf("terrainbench mode=%d width=%d median_us=%.1f p95_us=%.1f\n",mode,pc::screen_w,samples[60],samples[114]);
+-				}
+-				g->anim_ms=saved_ms;
+-				g->hd_effects=saved_hd;
+-			}
+ 			else if (op == "camera" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->center_on(a, b);
+ 			else if (op == "shot" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+ 				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
+--- a/mac/effects-audit.md
++++ /dev/null
+@@ -1,43 +0,0 @@
+-# Vaizdo efektų patikra · Mac ir 3DS
+-
+-## Kas įjungta
+-
+-„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami tik papildomi vandens ir lavos efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
+-
+-[StarEdit techninė apžvalga](https://wiki.staredit.net/wiki/Modding_Files_Overview) aprašo originalų spalvų ciklą. Spalvų grupes parinkau pagal vietinius WPE ir VR4 duomenis. Pasirinktas 100–120 ms žingsnis yra apytikslis. Ciklo kryptis, tempas ir visos grupių ribos nepatvirtintos lyginant kadrus su originaliu klientu.
+-
+-| Reljefas | Klasikinės paletės grupės | Papildomi HD efektai |
+-|---|---|---|
+-| Badlands, Jungle | 1–5, 7–13 | Bangelės, pakrančių putos |
+-| Ashworld | 1–5, 6–10, 11–15 | Žarijos ir pašvaistė |
+-| Desert | 1–13 | Dervos telkiniams paliktas spalvų ciklas |
+-| Twilight, Ice | 1–13, 248–254 | Atviro vandens bangos, pakrantės |
+-| Space Platform, Installation | Netaikoma | Netaikoma |
+-
+-„HD Effects“ bandymų žemėlapyje rytinis telkinys abiem režimais rodo „Ashworld“ tekstūrą. Išjungus HD, šis specialus žemėlapis vis tiek turi papildomų piešimo sąnaudų.
+-
+-## Klasikiniai efektai abiem režimais
+-
+-- „Space Platform“ fone piešiami penki [SPK](https://wiki.staredit.net/wiki/Modding_Files_Overview) sluoksniai iš žaidimo archyvo. „space_parallax“ testas tikrina dviejų sluoksnių poslinkius paslinkus kamerą 64 pikseliais. Greičiai parinkti apytiksliai.
+-- [Savų haliucinacijų](https://classic.battle.net/scc/protoss/units/templar.shtml) įprastiems vaizdams taikomas mėlynas atspalvis pagal reljefo paletę. Patikrinta su bandomajame žemėlapyje pažymėtu kariu. Atspalvis apytikslis. Kitų žaidėjų perspektyvos ir visi maskuotės perėjimai atskirai netikrinti.
+-- „ui/ui.h“ jau įkelia atskiras ugnies ir sprogimų PCX lenteles pagal reljefą ir naudoja „color_shift“. Visų animacijų kadrai su originaliu klientu nelyginti.
+-- Pašalinti papildomi HD dūmai, ventiliatoriai, lemputės, liekanos, degimas, kristalų ir pastatų švytėjimas bei „creep“ judėjimas. Išliko žaidimo duomenyse numatytos animacijos.
+-
+-Šešėlių, maskuotės perėjimų, iškraipymo, švytėjimo ir Protoss materializacijos piešimas yra „ui/ui.h“. Minimapui įdiegtas perspėjimų mirksėjimas ir puolimo vietos žymėjimas. Šie efektai nėra laikomi trūkstamais vien dėl to, kad jų nėra HD faile.
+-
+-## Piešimo laikas „Mac“ kompiuteryje
+-
+-640 × 480, milisekundės vienam kadrui. „terrainbench“ komanda per „--script“ piešia tą pačią sceną 121 kartą kiekvienu režimu. Pateiktos medianos. „Twilight“ naudota trijų matavimų medianų mediana. Neįtrauktas simuliacijos, ekrano atnaujinimo ir laukimo laikas.
+-
+-| Scena ir kameros centras | Statinis | Klasikinis | HD |
+-|---|---:|---:|---:|
+-| Twilight · expprotoss03 · 1952,832 | 0,53 | 0,62 | 10,96 |
+-| Ice · expzerg02 · 3776,3328 | 0,71 | 0,65 | 7,47 |
+-| Ashrigo · 1400,800 | 0,57 | 0,65 | 4,49 |
+-| HD Effects · 512,512 | 1,63 | 1,70 | 3,39 |
+-
+-HD stulpelyje įskaičiuoti visi įjungti efektai. Skirtumai iki kelių šimtųjų milisekundės gali būti matavimo paklaida. Statinis režimas čia naudojamas tik matavimui.
+-
+-## 3DS
+-
+-„nintendo3ds/source/graphics.cpp“ funkcija „upload_terrain_tiles“ saugo jau nuspalvintas tekstūras. Vien paletės pakeitimas jų neatnaujins. Paliktas statinis reljefas. Jei vėliau bus bandomas spalvų ciklas, verta atnaujinti tik matomas tekstūras, kurios naudoja kintamus indeksus, ir palyginti kadrų laiką bei įkeltų tekstūrų kiekį. Šie „Mac“ skaičiai nėra 3DS matavimai.
+--- a/mac/source/menus.h
++++ b/mac/source/menus.h
+@@ -192,7 +192,7 @@
+ 
+ 	// ---- Persistence --------------------------------------------------------
+ 	std::string username = "Player", draft;
+-	bool editing_name = false, auto_replay=false, hd_effects=true;
++	bool editing_name = false, auto_replay=false;
+ 	void load_settings() {
+ 		std::ifstream f(user_dir + "settings.txt");
+ 		std::string k; int v;
+@@ -201,7 +201,6 @@
+ 			if (!(f >> v)) break;
+ 			if (k=="keys") key_scroll=std::max(0,std::min(6,v));
+ 			if (k=="mouse") mouse_scroll=std::max(0,std::min(6,v));
+-			if (k == "hd_effects") hd_effects=v!=0;
+ 			if (k == "auto_replay") auto_replay=v!=0;
+ 			if (k == "wide") screen_w = v ? wide_w : classic_w;
+ 			if (k == "speed") speed_index = std::max(0, std::min(6, v));
+@@ -214,7 +213,7 @@
+ 	}
+ 	void save_settings() {
+ 		std::ofstream f(user_dir + "settings.txt");
+-		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
++		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nname " << username << "\n";
+ 	}
+ 	void apply_volume() { audio.music_volume = muted ? 0.f : music_level / 10.f * 0.7f; audio.effects_volume = muted ? 0.f : sound_level / 10.f; }
+ 	void load_progress() {
+@@ -228,12 +227,6 @@
+ 		completed.push_back(port3ds::campaign::missions[i].key);
+ 		std::ofstream f(user_dir + "campaign.txt");
+ 		for (auto& k : completed) f << k << "\n";
+-	}
+-	std::string showcase_path;
+-	static bool showcase(const std::string& map){return map=="HD Effects.chk";}
+-	std::string map_file(const std::string& map) const {
+-		if(showcase(map))return showcase_path;
+-		return map.empty() || map[0]=='/' ? map : root+"/maps/"+map;
+ 	}
+ 	void scan_maps() {
+ 		maps.clear();
+@@ -254,10 +247,6 @@
+ 			closedir(d);
+ 		};
+ 		visit("", 0);
+-		char* base=SDL_GetBasePath();
+-		showcase_path=std::string(base?base:"")+"menu-art/HD-Effects.chk";
+-		SDL_free(base);
+-		if(std::ifstream(showcase_path))maps.push_back("HD Effects.chk");
+ 		std::sort(maps.begin(), maps.end());
+ 		for (size_t i = 0; i < maps.size(); ++i) if (maps[i].find("(2)") != std::string::npos || maps[i].find("Lost Temple") != std::string::npos) { skirmish_map = int(i); break; }
+ 	}
+@@ -616,7 +605,7 @@
+ 	}
+ 	struct Preferences {
+ 		int speed,keys,mouse,music,sound,lang,scale;
+-		bool wide,full,auto_replay,hd_effects;
++		bool wide,full,auto_replay;
+ 		std::string name;
+ 	} original;
+ 	bool fullscreen_now() { return window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN); }
+@@ -626,7 +615,7 @@
+ 	int key_scroll=3, mouse_scroll=3;
+ 	void show_options(Screen back) {
+ 		if(screen!=Screen::options){pending_keys=assets.hotkeys_mac;key_top=0;binding=-1;}
+-		if (screen!=Screen::options) original={speed_index,key_scroll,mouse_scroll,music_level,sound_level,language,scale_mode,screen_w==wide_w,fullscreen_now(),auto_replay,hd_effects,username};
++		if (screen!=Screen::options) original={speed_index,key_scroll,mouse_scroll,music_level,sound_level,language,scale_mode,screen_w==wide_w,fullscreen_now(),auto_replay,username};
+ 		const int keep=screen==Screen::options?selected:0;
+ 		if (screen!=Screen::options && screen!=Screen::replays) option_tab=0;
+ 		slider_drag=-1;
+@@ -644,7 +633,7 @@
+ 		} else if (option_tab==1) {
+ 			field("Music"); field("Sound Effects");
+ 		} else if (option_tab==2) {
+-			field("Fullscreen"); field("Widescreen","16:9"); field("Scaling",scale_name(scale_mode)); field("HD Effects");
++			field("Fullscreen"); field("Widescreen","16:9"); field("Scaling",scale_name(scale_mode));
+ 		} else if(option_tab==hotkey_tab)key_items(list);
+ 		else {
+ 			field("Language",language?"Lietuvių":"English");
+@@ -654,7 +643,7 @@
+ 		const auto footer=list.size();
+ 		list.resize(footer+3);
+ 		int t=0;
+-		for (auto label:{"Speed","Sound","Graphics","Hotkeys","Profile"}) {
++		for (auto label:{"Speed","Sound","Video","Hotkeys","Profile"}) {
+ 			list.push_back(top_tab(label,t,option_tabs,148,74,32));
+ 			++t;
+ 		}
+@@ -688,7 +677,6 @@
+ 			binding=key_ids[index];
+ 			return;
+ 		} else if (is_slider(index)) slider(index)=(slider(index)+1)%(slider_max()+1);
+-		else if (label=="HD Effects") hd_effects=!hd_effects;
+ 		else if (label=="Fullscreen") toggle_fullscreen();
+ 		else if (label=="Scaling") scale_mode=(scale_mode+1)%3;
+ 		else if (label=="Language") language=1-language;
+@@ -702,7 +690,7 @@
+ 		} else if (label=="Cancel") {
+ 			speed_index=original.speed; key_scroll=original.keys; mouse_scroll=original.mouse;
+ 			music_level=original.music; sound_level=original.sound; language=original.lang;
+-			hd_effects=original.hd_effects; scale_mode=original.scale; auto_replay=original.auto_replay; username=original.name; set_wide(original.wide);
++			scale_mode=original.scale; auto_replay=original.auto_replay; username=original.name; set_wide(original.wide);
+ 			if (fullscreen_now()!=original.full) toggle_fullscreen();
+ 			apply_volume(); back(); return;
+ 		}
+@@ -714,7 +702,7 @@
+ 		else if (label=="Set default") {
+ 			if(option_tab==hotkey_tab){pending_keys=MacHotkeys{};show_options(back_to);return;}
+ 			speed_index=6; key_scroll=mouse_scroll=3;
+-			hd_effects=true; auto_replay=false; music_level=6; sound_level=8; language=0; scale_mode=1;
++			auto_replay=false; music_level=6; sound_level=8; language=0; scale_mode=1;
+ 			set_wide(false);
+ 			if (window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN)) toggle_fullscreen();
+ 		} else { back(); return; }
+@@ -952,8 +940,8 @@
+ 			port3ds::MatchSetup setup;
+ 			setup.enabled = true;
+ 			setup.difficulty = r.difficulty;
+-			setup.game_type = showcase(r.map)?2:r.game_type;
+-			if(setup.game_type!=2){
++			setup.game_type = r.game_type;
++			if(r.game_type!=2){
+ 				static const unsigned amounts[]={50,200,500,1000};
+ 				setup.minerals=amounts[r.funds];setup.start_slot=r.start;setup.pace=r.pace;
+ 			}
+@@ -967,7 +955,7 @@
+ 				setup.races[i + 1] = r.opponents[i] == 3 ? int((seed >> 16) % 3) : r.opponents[i];
+ 			}
+ 			const auto scenario = r.race == 0 ? port3ds::Scenario::zerg_versus_ai : r.race == 2 ? port3ds::Scenario::protoss_versus_ai : port3ds::Scenario::versus_ai;
+-			const std::string map = map_file(r.map);
++			const std::string map = r.map.empty() || r.map[0] == '/' ? r.map : root + "/maps/" + r.map;
+ 			ok = engine->load(root.c_str(), map.c_str(), scenario, &setup);
+ 		} else if (r.kind == LaunchRequest::load) {
+ 			port3ds::SaveInfo info{};
+@@ -1012,7 +1000,6 @@
+ 		game->watching = r.kind == LaunchRequest::replay;
+ 		replay_paused = false;
+ 		game->attach();
+-		if(game->showcase())game->center_on(512,512);
+ 		if(r.kind==LaunchRequest::load || r.kind==LaunchRequest::replay) {
+ 			port3ds::SaveInfo info{}; char err[128]{}; SavePreview data;
+ 			if(port3ds::Engine::inspect_save_header(r.map.c_str(),info,err,sizeof err) && read_preview(r.map,info,data))
+@@ -1492,7 +1479,6 @@
+ 			if (elapsed_ms - brief.page_start > ms) next_brief_page();
+ 		}
+ 				if (!game || !engine) return;
+-		game->hd_effects=hd_effects;
+ 		game->anim_ms = elapsed_ms;
+ 		if (screen != Screen::game) return;
+ 		const uint8_t* keys = SDL_GetKeyboardState(nullptr);
+@@ -1779,9 +1765,9 @@
+ 				plain_text(cv,field_font,option_tab?"off":"slow",x,y+52,light);
+ 				plain_text(cv,field_font,option_tab?"max":"fast",r-26,y+52,light);
+ 			} else {
+-				bool check=b.label=="HD Effects" || b.label=="Auto-save replays" || b.label=="Fullscreen" || b.label=="Widescreen";
++				bool check=b.label=="Auto-save replays" || b.label=="Fullscreen" || b.label=="Widescreen";
+ 				if (check) {
+-					bool on=b.label=="HD Effects"?hd_effects:b.label=="Auto-save replays"?auto_replay:b.label=="Fullscreen"?window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN):screen_w==wide_w;
++					bool on=b.label=="Auto-save replays"?auto_replay:b.label=="Fullscreen"?window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN):screen_w==wide_w;
+ 					cv.polyline(chamfer_rect(x,y+9,x+18,y+27,2),hot?bright:red,2,1,true);
+ 					if (on) cv.fill_rect(x+4,y+13,x+14,y+23,0xfffff34cu);
+ 				} else panel(x,y,r,b.y1,hot);
+--- a/mac/source/custom_menu.h
++++ b/mac/source/custom_menu.h
+@@ -65,7 +65,7 @@
+ 		auto cached=player_counts.find(file);
+ 		if(cached!=player_counts.end()) return cached->second;
+ 		port3ds::MapPreview meta{};
+-		port3ds::Engine::preview_map(root.c_str(),map_file(maps[file]).c_str(),meta,true);
++		port3ds::Engine::preview_map(root.c_str(),(root+"/maps/"+maps[file]).c_str(),meta,true);
+ 		return player_counts[file]=meta.players;
+ 	}
+ 	ScrollBar map_bar() const { return {318+inset(),map_top,map_end,map_rows,std::max(0,int(browser.size())-map_rows)}; }
+@@ -76,7 +76,7 @@
+ 		skirmish_map=browser[map_row].file;
+ 		preview={};
+ 		if(skirmish_map>=0) {
+-			port3ds::Engine::preview_map(root.c_str(),map_file(maps[skirmish_map]).c_str(),preview);
++			port3ds::Engine::preview_map(root.c_str(),(root+"/maps/"+maps[skirmish_map]).c_str(),preview);
+ 			player_counts[skirmish_map]=preview.players;
+ 		}
+ 	}
+@@ -130,11 +130,6 @@
+ 			if(path=="..") path=folder.substr(0,folder.substr(0,folder.size()-1).rfind('/')+1);
+ 			browse(path);
+ 			entry=1;
+-		} else if(preview.valid && showcase(maps[skirmish_map])) {
+-			LaunchRequest demo;
+-			demo.kind=LaunchRequest::skirmish;
+-			demo.map=maps[skirmish_map];demo.game_type=2;demo.race=1;
+-			launch(demo);
+ 		} else if(preview.valid) {
+ 			// Keep Off selections when going Back and reopening the same map.
+ 			if(configured_map!=skirmish_map) {
+@@ -171,7 +166,7 @@
+ 		if(!lobby) {
+ 			add(Filter,0,157,101,178+inset(),capacity_filter?capacity_filter-1:0,
+ 				{"1-8 Players","2 Players","3 Players","4 Players","5 Players","6 Players","7 Players","8 Players"});
+-			if(skirmish_map<0 || !showcase(maps[skirmish_map]))add(Mode,0,157,136,178+inset(),s.game_type,{"Melee","Free For All","Use Map Settings"});
++			add(Mode,0,157,136,178+inset(),s.game_type,{"Melee","Free For All","Use Map Settings"});
+ 		} else if(s.game_type!=2 && lobby_tab==1){
+ 			std::vector<std::string> starts;
+ 			for(int i=1;i<=slot_count();++i)starts.push_back("Position "+std::to_string(i));
+@@ -298,7 +293,6 @@
+ 		plain_center(cv,title_race,fit_text(title_race,heading,290+inset()),(40+355+inset())/2,77,0xffecefffu);
+ 		plain_text(cv,title_episode,"Map size",60,105,light);
+ 		plain_text(cv,title_episode,"Game Type",60,140,light);
+-		if(skirmish_map>=0 && showcase(maps[skirmish_map]))plain_text(cv,classic,"Use Map Settings",161,140,light);
+ 		for(int i=map_list_top;i<std::min(int(browser.size()),map_list_top+map_rows);++i) {
+ 			auto& b=browser[i];
+ 			int y=map_top+(i-map_list_top)*map_step;
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -90,20 +90,6 @@
+ 
+ struct MapView : ui_functions {
+ 	explicit MapView(state& s) : ui_functions(s) {}
+-	std::array<uint8_t,256> blue{};
+-	std::vector<uint8_t> illusions;
+-	void mark_illusions(int viewer) {
+-		illusions.assign(health_units.size(),0);
+-		if(viewer<0)return;
+-		for(auto* u:ptr(st.player_units[viewer])){
+-			if(!u_hallucination(u))continue;
+-			if(u->sprite)illusions.at(u->sprite->index)=1;
+-			if(u->subunit && u->subunit->sprite)illusions.at(u->subunit->sprite->index)=1;
+-		}
+-	}
+-	const uint8_t* sprite_tint(const sprite_t* s) const override {
+-		return s->index<illusions.size() && illusions[s->index] ? blue.data() : nullptr;
+-	}
+ };
+ 
+ struct Button { port3ds::MenuOption option; int x = 0, y = 0; char hotkey = 0; };
+@@ -155,8 +141,6 @@
+ 	uint64_t last_click_ms = 0;
+ 	int last_click_x = 0, last_click_y = 0;
+ 	std::array<uint64_t, 10> group_tap{};
+-	bool hd_effects=true;
+-	bool showcase() const { return st().game->scenario_name=="HD Effects" && map_w()==1024 && map_h()==1024; }
+ 	uint32_t anim_ms = 0;
+ 	struct Spot { int x = 0, y = 0; bool set = false; };
+ 	std::array<Spot, 3> locations{};
+@@ -187,7 +171,6 @@
+ 		view->img = assets.img;
+ 		view->all_tileset_img = assets.tilesets;
+ 		view->tileset_img = assets.tilesets.at(st().game->tileset_index);
+-		view->tileset_img.minimap_flat_color = 0; // Black backdrop when terrain is hidden.
+ 		uint32_t seed = 0x1234567;
+ 		for (auto& v : view->creep_random_tile_indices) {
+ 			seed = seed * 22695477 + 1;
+@@ -211,10 +194,6 @@
+ 				return uint8_t(best);
+ 			};
+ 			view->local_player = 0;
+-			for(int i=0;i<256;++i){
+-				int l=(3*wpe[i*4]+6*wpe[i*4+1]+wpe[i*4+2])/10;
+-				view->blue[i]=nearest(l/4,l*2/3,48+l*4/5);
+-			}
+ 			view->ring_own = nearest(16, 252, 24);
+ 			view->ring_neutral = nearest(252, 252, 56);
+ 			view->ring_enemy = nearest(244, 4, 4);
+@@ -706,23 +685,7 @@
+ 	}
+ 	void text8_center(const Font& f, const std::string& s, int cx, int y, TextColor color) { text8(f, s, cx - f.width(s) / 2, y, color); }
+ 
+-	// Animate only terrain indices, before sprites, fog and the HUD. Timing is
+-	// approximate. Keep each WPE ramp separate, especially the gap at index 6.
+-	static void cycle_palette(uint8_t* indices,int set,uint32_t ms){
+-		auto cycle=[&](int first,int count,int period){
+-			int shift=(ms/period)%count;
+-			for(int i=0;i<count;++i)indices[first+i]=first+(i+shift)%count;
+-		};
+-		switch(set){
+-		case 0: case 4: cycle(1,5,120);cycle(7,7,120);break;
+-		case 3: // Three independent five-shade ember ramps in Ashworld.
+-				for(int start:{1,6,11})cycle(start,5,100);
+-				break;
+-		case 5: cycle(1,13,100);break;
+-			case 6: case 7: cycle(1,13,100);cycle(248,7,120);break;
+-		}
+-	}
+-	void draw_world(bool animate) {
++	void draw_world() {
+ 		auto& v = *view;
+ 		v.screen_pos = xy(cam_x, cam_y);
+ 		v.show_all_health=all_health;
+@@ -733,16 +696,6 @@
+ 			if (auto* u = st().units_container.try_get(ids[i])) v.current_selection.push_back(v.get_unit_id(u));
+ 		uint8_t* d = frame8.data();
+ 		v.draw_tiles(d, screen_w);
+-		int set=st().game->tileset_index;
+-		if(set==1)draw_stars();
+-		if(animate && set!=1 && set!=2){
+-			uint8_t indices[256];
+-			for(int i=0;i<256;++i)indices[i]=i;
+-			cycle_palette(indices,set,anim_ms);
+-			for(auto& k:frame8)k=indices[k];
+-		}
+-		if(liquid_pass())hd_ground=frame8;
+-		v.mark_illusions(watching ? -1 : v.local_player);
+ 		v.draw_sprites(d, screen_w);
+ 		if (v.fog_player >= 0) v.draw_fog(d, screen_w);
+ 		if (dragging && std::abs(mouse_x - drag_x) + std::abs(mouse_y - drag_y) > 6) {
+@@ -784,52 +737,6 @@
+ 		if ((age / 6) % 2 == 0) for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) put(px + x, py + y);
+ 	}
+ 	#include "game_hud.h"
+-	bool liquid_pass() const {
+-		int set=st().game->tileset_index;
+-		return showcase() || (hd_effects && (set==0 || set==3 || set==4 || set==6 || set==7));
+-	}
+-	#include "hd_effects.h"
+-
+-	// SPK stores five lists of positions with absolute offsets to shared indexed bitmaps.
+-	struct Star { int layer,x,y,w,h; size_t pixels; };
+-	a_vector<uint8_t> spk;
+-	std::vector<Star> stars;
+-	bool stars_loaded=false;
+-	void load_stars(){
+-		stars_loaded=true;
+-		try { assets.load(spk,"parallax/star.spk"); }
+-		catch(const std::exception&){return;}
+-		auto word=[&](size_t p){return int(spk[p])+256*spk[p+1];};
+-		if(spk.size()<12 || word(0)!=5)return;
+-		size_t p=12;
+-		for(int layer=0;layer<5;++layer){
+-			int n=word(2+layer*2);
+-			for(int i=0;i<n;++i,p+=8){
+-				if(p+8>spk.size())return;
+-				size_t at=word(p+4)+65536ull*word(p+6);
+-				if(at+4>spk.size())return;
+-				int w=word(at),h=word(at+2);
+-				if(w>648 || h>488 || at+4+w*h>spk.size())return;
+-				stars.push_back({layer,word(p),word(p+2),w,h,at+4});
+-			}
+-		}
+-	}
+-	void draw_stars(){
+-		if(!stars_loaded)load_stars();
+-		// Near layers move faster. Repeat across widescreen and clip at both edges.
+-		for(const auto& s:stars){
+-			int dx=cam_x*(5-s.layer)/10,dy=cam_y*(5-s.layer)/10;
+-			int left=((s.x-dx+s.w)%648+648)%648-s.w;
+-			int top=((s.y-dy+s.h)%488+488)%488-s.h;
+-			for(int y=top;y<screen_h;y+=488)for(int x=left;x<screen_w;x+=648){
+-				for(int j=std::max(0,-y);j<s.h && y+j<screen_h;++j)
+-					for(int i=std::max(0,-x);i<s.w && x+i<screen_w;++i){
+-						auto& dst=frame8[(y+j)*screen_w+x+i];
+-						if(!dst)dst=spk[s.pixels+j*s.w+i];
+-					}
+-			}
+-		}
+-	}
+ 	#include "tooltips.h"
+ 	void draw_texts() {
+ 		const auto snap = engine.snapshot(false, true);
+@@ -1057,19 +964,14 @@
+ 		const auto cursor = engine.cursor_image(kind, uint64_t(anim_ms) * 1000);
+ 		blit_sprite(out, cursor, mouse_x + cursor.x, mouse_y + cursor.y);
+ 	}
+-	void render(uint32_t* out, bool show_cursor = true,bool animate = true) {
+-		draw_world(animate);
++	void render(uint32_t* out, bool show_cursor = true) {
++		draw_world();
+ 		draw_console();
+ 		const auto& wpe = view->tileset_img.wpe;
+ 		uint32_t pal[256];
+ 		for (int i = 0; i < 256; ++i) pal[i] = 0xff000000u | uint32_t(wpe[i * 4]) << 16 | uint32_t(wpe[i * 4 + 1]) << 8 | wpe[i * 4 + 2];
+ 		for (int i = 0; i < screen_w * screen_h; ++i) out[i] = pal[frame8[i]];
+ 		rgba = out;
+-		if(showcase()){
+-			for(int i=0;i<16;++i)ash_indices[i]=i;
+-			if(animate)cycle_palette(ash_indices,3,anim_ms);
+-		}
+-		if(liquid_pass())hd_terrain(pal,hd_effects ? int(anim_ms/15) : 0);
+ 		if(keys.held(SDLK_LSHIFT,SDL_GetModState())){
+ 			unsigned id;
+ 			if(engine.selected_indices(&id,1))if(auto* u=st().units_container.try_get(id))if(!u->owner && !view->ut_building(u)){
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -88,7 +88,7 @@
+         assert "titlepage 1 pos=1.00" in out and "titlepage 0 pos=0.00" in out, out
+         assert [line.split()[1] for line in lines(out, "screen")] == ["2", "1", "8"], out
+         with open(os.path.join(tmp, "settings.txt")) as settings:
+-            assert "wide 1\nauto_replay 0\nhd_effects 1\nname Vėjas\n" in settings.read()
++            assert "wide 1\nauto_replay 0\nname Vėjas\n" in settings.read()
+         # The extra width belongs to the metal arm, outside the Options hitbox.
+         out = run(["key space", "wait 40", "click 808 376", "screen",
+                    "click 650 396", "wait 20", "screen", "key Escape", "wait 40",
+@@ -294,78 +294,6 @@
+ 
+ 
+ @test
+-def classic_terrain_animation():
+-    # The demo's empty shoreline is visible from the start. With HD disabled
+-    # both inlets must animate, and the lava must not revert to blue water.
+-    with tempfile.TemporaryDirectory() as tmp:
+-        with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-            settings.write("hd_effects 0\n")
+-        script = ["wait 15"]
+-        paths = [os.path.join(tmp, f"shore{i}.bmp") for i in range(5)]
+-        for path in paths:
+-            script += ["wait 9", "shot " + path]
+-        run(script, args=["--map", "HD Effects.chk", "--race", "t"],
+-            env={"OPENBW_TEST_PROFILE": tmp})
+-
+-        def region(path, x, y):
+-            with open(path, "rb") as f:
+-                bmp = f.read()
+-            offset, = struct.unpack_from("<I", bmp, 10)
+-            w, h = struct.unpack_from("<ii", bmp, 18)
+-            assert (w, h) == (640, 480)
+-            return [bmp[i:i+3] for row in range(y, y+28)
+-                    for i in [offset+4*((h-row-1)*w+col) for col in range(x, x+75)]]
+-
+-        for x in (20, 550):
+-            frames = [region(path, x, 280) for path in paths]
+-            assert any(f != frames[0] for f in frames[1:]), x
+-            if x == 550:
+-                assert any(red > blue + 60 for blue, green, red in frames[0])
+-
+-
+-@test
+-def space_parallax():
+-    # Clear area of Space Platform. A 64 px pan must shift different layers
+-    # by different amounts, without moving them as fast as the terrain.
+-    root = os.environ.get("OPENBW_DATA", os.path.join(MAC, "../nintendo3ds/local-data/3ds/openbw"))
+-    path = os.path.abspath(os.path.join(root, "campaign/expterran02.chk"))
+-    with tempfile.TemporaryDirectory() as tmp:
+-        a, b = [os.path.join(tmp, name + ".bmp") for name in ("left", "right")]
+-        run(["wait 16", "chat black sheep wall", "wait 10", "camera 5632 688",
+-             "wait 3", "shot " + a, "camera 5696 688", "wait 3", "shot " + b],
+-            args=["--map", path, "--race", "p"])
+-
+-        def stars(filename):
+-            with open(filename, "rb") as f:
+-                bmp = f.read()
+-            offset, = struct.unpack_from("<I", bmp, 10)
+-            assert struct.unpack_from("<ii", bmp, 18) == (640, 480)
+-            return {(x, y) for y in range(35, 230) for x in range(35, 600)
+-                    for i in [offset + 4*((479-y)*640+x)] if bmp[i:i+3] != bytes(3)}
+-
+-        left, right = stars(a), stars(b)
+-        assert 100 < len(left) < 800
+-        for distance in (6, 32):
+-            assert sum((x-distance, y) in right for x, y in left) > 25
+-
+-
+-@test
+-def hd_effects_showcase():
+-    with tempfile.TemporaryDirectory() as tmp:
+-        env = {"OPENBW_TEST_PROFILE": tmp}
+-        out = run(["key space", "wait 40", "menu 7", "wait 48", "key h", "key d",
+-                   "wait 8", "key Return", "wait 45", "hp 109", "hp 131", "hp 156",
+-                   "key F10", "click 320 210", "wait 32", "click 360 59", "wait 30",
+-                   "click 320 278", "click 330 420", "wait 25", "key Escape", "wait 25",
+-                   "screen"], args=[], env=env)
+-        for unit in (109, 131, 156):
+-            assert lines(out, "hp type=%d " % unit), out
+-        assert "screen 9 " in out, out
+-        with open(os.path.join(tmp, "settings.txt")) as settings:
+-            assert "hd_effects 0" in settings.read()
+-
+-
+-@test
+ def map_search_favorites():
+     out = run(["key space", "wait 40", "menu 7", "wait 48"] +
+               ["key " + c for c in "temple"] +
+--- a/mac/source/hd_effects.h
++++ /dev/null
+@@ -1,167 +0,0 @@
+-// Desktop-only presentation pass. Never touch simulation state or its RNG.
+-std::vector<uint8_t> hd_ground, hd_surface;
+-// Local coverage separates pools from isolated cliff pixels. Both liquids
+-// fade into their original banks using the same two sampling radii.
+-std::vector<int> surface_sum;
+-float surface_fraction(int x,int y,int radius) const {
+-	int l=std::max(0,x-radius),r=std::min(screen_w,x+radius+1);
+-	int top=std::max(0,y-radius),bottom=std::min(screen_h,y+radius+1);
+-	const auto* a=surface_sum.data()+top*(screen_w+1);
+-	const auto* b=surface_sum.data()+bottom*(screen_w+1);
+-	return float(b[r]-b[l]-a[r]+a[l])/((r-l)*(bottom-top));
+-}
+-static float surface_fade(float f){
+-	f=std::min(1.f,std::max(0.f,f));
+-	return f*f*(3-2*f);
+-}
+-static float swell(int phase) {
+-	static const auto table=[] {
+-		std::array<float,256> v{};
+-		for(int i=0;i<256;++i)v[i]=std::sin(i*.0245436926f);
+-		return v;
+-	}();
+-	return table[phase&255];
+-}
+-bool hd_visible(int x,int y) const {
+-	if(!map_pixel(x,y))return false;
+-	int wx=x+cam_x,wy=y+cam_y;
+-	if(wx<0 || wy<0 || wx>=map_w() || wy>=map_h())return false;
+-	return view->fog_player<0 || !(st().tiles[wy/32*st().game->map_tile_width+wx/32].visible & (1<<view->fog_player));
+-}
+-// The demo has only Badlands terrain. Sample paired Ashworld tiles for its
+-// second inlet so the same embers and dark crust appear in both maps.
+-std::vector<uint8_t> ash_tiles;
+-uint8_t ash_indices[16]{};
+-void prepare_ash(){
+-	a_vector<uint8_t> cv5;
+-	assets.load(cv5,"Tileset/AshWorld.cv5");
+-	for(int variant=0;variant<16;++variant){
+-		unsigned pair[2];
+-		for(int side=0;side<2;++side){
+-			size_t at=(14+side)*52+20+2*variant;
+-			pair[side]=cv5.at(at)+256u*cv5.at(at+1);
+-		}
+-		if(!pair[0] || !pair[1])continue;
+-		size_t start=ash_tiles.size();
+-		ash_tiles.resize(start+64*32);
+-		for(int side=0;side<2;++side)
+-			draw_tile(assets.tilesets[3],pair[side],ash_tiles.data()+start+side*32,64,0,0,32,32);
+-	}
+-}
+-uint32_t ash_pixel(int u,int v) const {
+-	unsigned tile=(unsigned(u/64)*374761393u+unsigned(v/32)*668265263u);
+-	tile=(tile^(tile>>13))*1274126177u;
+-	size_t pos=(tile%(ash_tiles.size()/2048))*2048+(v%32)*64+u%64;
+-	int k=ash_tiles[pos];
+-	auto* p=&assets.tilesets[3].wpe[(k<16?ash_indices[k]:k)*4];
+-	return rgb(p[0],p[1],p[2]);
+-}
+-static bool water_color(int set,size_t group,int k,int red,int blue){
+-	// Use the same palette on open water and on mixed shore tiles. Some
+-	// Twilight shades differ by only eight levels between red and blue.
+-	if(set==7)return (k>=1 && k<=13) || k==192 || k==200 || k==201 || k==216 || k==217 || k==220;
+-	// Ice has both frozen flats (6/7) and two levels of open water.
+-	if(set==6){
+-		bool lake=group==12 || group==13 || group==22 || group==23 || (group>=360 && group<416);
+-		return lake && ((k>=1 && k<=13) || k==66 || k==119 || k==223 || k==227);
+-	}
+-	// Preserve the existing Badlands and Jungle mask.
+-	return group==6 || group==7 || (blue>red+10 && ((k>=1 && k<=5) || k==119 ||
+-	       (k>=203 && k<=205) || k==232 || (set==4 && (k==231 || k==233))));
+-}
+-void hd_terrain(const uint32_t* pal,int t) {
+-	enum { dry, water, magma, crust };
+-	auto& game=*st().game;
+-	int set=game.tileset_index;
+-	bool demo=showcase(),has_liquid=false;
+-	if(demo && ash_tiles.empty())prepare_ash();
+-	hd_surface.assign(frame8.size(),dry);
+-	// Classify the original terrain before sprites, fog and the console.
+-	for(int y=0;y<screen_h && y+cam_y<map_h();++y){
+-		int wy=y+cam_y;
+-		for(int x=0;x<screen_w && x+cam_x<map_w();){
+-			int wx=x+cam_x, end=std::min(screen_w,x+32-wx%32);
+-			int tile=wy/32*game.map_tile_width+wx/32;
+-			bool creep=st().tiles[tile].flags & tile_t::flag_has_creep;
+-			bool coast=set==0 || set==4 || set==6 || set==7;
+-			auto group=game.gfx_tiles[tile].group_index();
+-			if(creep || (!coast && set!=3)){x=end;continue;}
+-			for(;x<end;++x){
+-				int i=y*screen_w+x,k=hd_ground[i];
+-				bool liquid=coast && water_color(set,group,k,pal[k]>>16&255,pal[k]&255);
+-				bool inlet=demo && x+cam_x>=512 && liquid && !ash_tiles.empty();
+-				if(!hd_effects){
+-					// Keep the showcase lava visible for a like-for-like comparison.
+-					if(inlet && frame8[i]==k && hd_visible(x,y))rgba[i]=ash_pixel(x+cam_x,wy);
+-					continue;
+-				}
+-				auto c=inlet?ash_pixel(x+cam_x,wy):pal[k];
+-				int r=c>>16&255,g=c>>8&255,b=c&255;
+-				if(set==3 || inlet){
+-					if(r>60 && r>g*2 && r>b*2)hd_surface[i]=magma;
+-					else if(inlet || (r<65 && g<41 && b<41))hd_surface[i]=crust;
+-					has_liquid=true;
+-				}else if(liquid){
+-					hd_surface[i]=water;
+-					has_liquid=true;
+-				}
+-			}
+-		}
+-	}
+-	if(!hd_effects || !has_liquid)return;
+-	{
+-		int stride=screen_w+1;
+-		surface_sum.resize(stride*(screen_h+1));
+-		std::fill_n(surface_sum.begin(),stride,0);
+-		for(int y=0;y<screen_h;++y){
+-			int* row=surface_sum.data()+(y+1)*stride;
+-			row[0]=0;
+-			int count=0;
+-			for(int x=0;x<screen_w;++x){
+-				auto kind=hd_surface[y*screen_w+x];
+-				count+=kind==water || kind==magma;
+-				row[x+1]=row[x+1-stride]+count;
+-			}
+-		}
+-	}
+-	for(int y=0;y<screen_h;++y)for(int x=0;x<screen_w;++x){
+-		int i=y*screen_w+x,kind=hd_surface[i];
+-		if(!kind || frame8[i]!=hd_ground[i] || !hd_visible(x,y))continue;
+-		auto& c=rgba[i];
+-		int u=x+cam_x,v=y+cam_y;
+-		if(kind==magma || kind==crust){
+-			if(demo)c=ash_pixel(u,v);
+-			float density=surface_fraction(x,y,3);
+-			if(!density)continue;
+-			float area=surface_fade((surface_fraction(x,y,11)-.012f)*15);
+-			float core=surface_fade((density-.025f)*4.5f);
+-			float ember=.5f+.5f*swell(3*u+5*v+t/2+int(35*swell(7*u-2*v+t)));
+-			if(kind==magma)c=mix(c,0xffff8426,area*core*(.14f+.26f*ember));
+-			else c=mix(c,0xffbb3408,area*core*(.09f+.12f*ember));
+-		}else{
+-			float edge=surface_fade((surface_fraction(x,y,3)-.45f)*2);
+-			if(edge==0)continue;
+-			float depth=surface_fade((surface_fraction(x,y,11)-.42f)*1.75f);
+-			float weight=edge*surface_fade(depth*3);
+-			// Fractional offsets keep individual texels from jumping as waves turn.
+-			float drift=swell(2*u+5*v+t/2);
+-			float ripple=swell(u+13*v+t+int(21*drift));
+-			float cross=swell(3*u-8*v-t/2+int(17*drift));
+-			float dx=(.54f*ripple+.32f*cross)*weight*depth;
+-			float dy=(.26f*drift-.17f*ripple)*weight*depth;
+-			int sx=dx<0?-1:1,sy=dy<0?-1:1;
+-			auto sample=[&](int ox,int oy){
+-				int q=i+oy*screen_w+ox;
+-				return x+ox>=0 && x+ox<screen_w && y+oy>=0 && y+oy<screen_h &&
+-					hd_surface[q]==water ? pal[hd_ground[q]] : c;
+-			};
+-			c=mix(mix(c,sample(sx,0),std::abs(dx)),
+-			      mix(sample(0,sy),sample(sx,sy),std::abs(dx)),std::abs(dy));
+-			c=scale_rgb(c,1+weight*(.045f*ripple+.035f*cross));
+-			float crest=surface_fade((ripple+.55f*cross-1.09f)*2.2f);
+-			float wash=swell(int(102*depth)-t+int(27*drift));
+-			float foam=(1-depth)*(.095f+.085f*wash+.03f*ripple);
+-			c=mix(c,0xffa4cfe5,weight*(foam+.085f*depth*crest));
+-		}
+-	}
+-}
+--- a/mac/tools/effects_map.py
++++ /dev/null
+@@ -1,45 +0,0 @@
+-"""Generate the desktop HD Effects showcase as a standalone UMS scenario."""
+-from pathlib import Path
+-from struct import pack
+-from random import Random
+-
+-def chunk(tag, data=b''):
+-    return tag.encode('ascii') + pack('<I', len(data)) + data
+-
+-def scenario():
+-    title = b'HD Effects\0'
+-    description = b'Visual sandbox. Watch the depot burn down. Toggle HD Effects in Graphics to compare.\0'
+-    data = chunk('VER ',pack('<H',205)) + chunk('DIM ',pack('<HH',32,32))
+-    data += chunk('ERA ',bytes(2)) + chunk('OWNR',bytes([6]+[0]*10+[7]))
+-    data += chunk('SIDE',bytes([1]*12)) + chunk('STR ',pack('<3H',2,6,6+len(title))+title+description)
+-    data += chunk('SPRP',pack('<HH',1,2)) + chunk('FORC',bytes(20)) + chunk('VCOD')
+-    rng = Random(82)
+-    tiles = bytearray()
+-    for y in range(32):
+-        for x in range(0,32,2):
+-            # Two inlets with mirrored rocky banks. The eastern one is volcanic.
+-            bank = 18 + min(abs(x-14),abs(x-16))//-2 + 3
+-            group = (126 if x<16 else 132) if y==bank else (6 if y>bank else 2)
+-            v = rng.randrange(3)
+-            tiles.extend(pack('<HH',group*16+v,(group+1)*16+v))
+-    data += chunk('MTXM',tiles) + chunk('THG2') + chunk('MASK',bytes(1024))
+-    units = bytearray()
+-    def unit(kind,x,y,hp=100,owner=0):
+-        units.extend(pack('<I6H4BI2H2I',len(units)//36+1,x,y,kind,0,0,18,owner,hp,100,100,1500,0,0,0,0))
+-    unit(214,512,512)
+-    unit(113,320,432)  # Factory
+-    unit(156,448,448)  # Pylon
+-    unit(160,544,432)  # Gateway
+-    unit(131,736,432)  # Hatchery
+-    unit(109,512,592,3)  # Low HP for a real destruction event
+-    for i in range(3):
+-        unit(176+i,320+i*64,528,owner=11)
+-    unit(0,512,512)
+-    data += chunk('UNIT',units)
+-    for name,n,k in [('UNIx',4168,228),('UPGx',794,61),('TECx',396,44)]:
+-        data += chunk(name,bytes([1])*k+bytes(n-k))
+-    data += chunk('PUNI',bytes([1])*5700)+chunk('PUPx',bytes(2318))+chunk('PTEx',bytes(1672))
+-    return data+chunk('UPRP',bytes(1280))+chunk('MRGN',bytes(5100))+chunk('TRIG')+chunk('COLR',bytes(range(8)))
+-
+-if __name__=='__main__':
+-    (Path(__file__).resolve().parents[1]/'art'/'HD-Effects.chk').write_bytes(scenario())
+diff --git a/mac/art/HD-Effects.chk b/mac/art/HD-Effects.chk
+deleted file mode 100644
+index f6b08d81fd7937d689749a4c622d8cfd4ab44f90..0000000000000000000000000000000000000000
+GIT binary patch
+literal 0
+HcmV?d00001
+
+literal 25210
+zcmeI4&rTCj6vpoi;M6}c{)-D&S08{VPXM;H5G{;DL6;U<{v<*XYV6X)jSC;ag^z$f
+z0WaXzl?!z3LVW`7H}b{fSeg)GAn=VD&%Nh-=R0?PY?wwnU(I~%ocri1Q*}QaRzCcx
+zW)peVxtT}P*@cij6Yjk$nVqUsk&DbV+sOP<$i+c<*-ch_b!n-+*xhpTt6R^TPyJSN
+zy|vKkjrvE;?&6B?uC#rtz0v9Vh3A{=zSViLKI$8t<>jYs|EJlnuKU_%b7N(7am#l*
+zezCK*(cEm0y4f^Kan>lzyEl`Suk9VJ80O0}73AuT$8}f2v)y(#-5qz!jpY%0+{HaK
+z)KSxKZ+qE;9M<gP-p=3}k!$vIj*ax7FM60O&cU8_>rZ{Z9A~lD_M^tRtW$3z{jG+*
+zjMkUuV5Elq)Y7*&i+Si+V=uk-^RPOsc~g&QeT#mqq0iR1?&pUb`=H|t=CNlV>R3}p
+z-{PJc_A#>G?&)tM*7T+pk^P(p9s8`FIrLD&Xm#}7O};1eL}Z@P_SiZ+CrS@XP4~=w
+zNq!`pfyiD&_8_u`_1#jI_danO4jw#*)pN~0`f=`p+jO|$fg2t?2eq8bJm+F2`xuMo
+zuye6SFXlmK=c1o}$b$#xBH|t|rTO!+x9Gz?z2HHP_Ic6Io99L^`&mQ$n*2;K7dqCt
+z=HBY9AM#eqS}{)_MBK$5=2@f9pgd<FLdVEn#QikLTRnBfdDIm>c}}ahYpdtl_8@2X
+zSle0j;u&q7Ie4&#dg|zpx?LCRtT9?2<~W0UdQi*raMpf0=KJ|sPw42yd}FdUmj6C5
+zF?-+P7YJP<AOfeBz})myV<p0SM7UxXf67T*ajw;BeIEH63*M5(qwVO~0L@US?L<4#
+z+X0&V9V_0B-VM-T^ls3+8lcJF$l^3!qh{#eGbf=o9$kvJ_cZ7GJXd%vaxa7C{Q%9`
+zP}>Qb4+AvkPzwxmiR;fW@a|1s`uok%yhNU;<!=u9TLeTv1VlgtL_h>YKm<fU1Vlgt
+zMBuOl=F(d4M)=U>P#+u|_7Lh9fn!UcQ7!l0;1kXRT*vldPRPO1@G)rR`oVrC2l(+x
+zDgq)P0wN#+A|L`HAOa#F0wN#+A|L`HAOa#F0wQn%2&8jq?;`$rt}YP}0TB=Z5fA|p
+zIMoEwMz#0ad}YO{hM|WS0TB=Z5jZjebK(1nT;cx{AK76vSOi2s1df0}J*!QByLtqJ
+zHBtmbKm<fU1VlgtL_h>YKm<fU1VlgtL_h>Y;J*-PWK%U5muDVi_^weG#Y4j*XOdrX
+CS(@Jf
+

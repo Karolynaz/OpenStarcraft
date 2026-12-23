@@ -1048,7 +1048,7 @@ struct ui_functions: ui_util_functions {
 
 	a_vector<uint8_t> temporary_warp_texture_buffer;
 
-	void draw_image(const image_t* image, uint8_t* data, size_t data_pitch, size_t color_index) {
+	void draw_image(const image_t* image, uint8_t* data, size_t data_pitch, size_t color_index, const uint8_t* tint = nullptr, bool concealed = false) {
 
 		if (is_new_image(image)) {
 			image_draw_queue.push_back(image);
@@ -1096,9 +1096,26 @@ struct ui_functions: ui_util_functions {
 			draw_frame(frame, i_flag(image, image_t::flag_horizontally_flipped), dst, data_pitch, offset_x, offset_y, width, height, glow);
 		};
 
-		if (image->modifier == 0 || image->modifier == 1) {
+		// An undetected enemy has no visible team colours or shadow. Sample
+		// only the current scanline so clipped silhouettes cannot wrap at the edge.
+		if (concealed || image->modifier == 5 || image->modifier == 6 || image->modifier == 7) {
+			if (image->modifier == 10) return;
+			auto shimmer = [&](uint8_t pixel, uint8_t& background) -> uint8_t {
+				if (!concealed && image->modifier != 6 &&
+				    tileset_img.cloak_fade_selector[pixel] > image->modifier_data1)
+					return pixel >= 8 && pixel < 16 ? img.player_unit_colors.at(color_index)[pixel-8] : pixel;
+				size_t x = (&background - data) % data_pitch;
+				size_t shift = 1 + (pixel & 1);
+				return x + shift < screen_width ? *(&background + shift) : background;
+			};
+			draw_frame(frame, i_flag(image, image_t::flag_horizontally_flipped), dst, data_pitch, offset_x, offset_y, width, height, shimmer);
+		} else if (image->modifier == 0 || image->modifier == 1 || image->modifier == 14) {
+			// A carried flag retains the colour recorded when the image was created.
+			if (image->modifier == 14 && size_t(image->modifier_data1) < st.players.size())
+				color_index = st.players[image->modifier_data1].color;
 			uint8_t* ptr = img.player_unit_colors.at(color_index).data();
-			auto player_color = [ptr](uint8_t new_value, uint8_t) {
+			auto player_color = [ptr, tint](uint8_t new_value, uint8_t) {
+				if (tint) return tint[new_value];
 				if (new_value >= 8 && new_value < 16) return ptr[new_value - 8];
 				return new_value;
 			};
@@ -1123,6 +1140,11 @@ struct ui_functions: ui_util_functions {
 				if (new_value >= 8 && new_value < 16) return color_ptr[new_value - 8];
 				return new_value;
 			});
+		} else if (image->modifier == 11 || image->modifier == 15) {
+			draw_frame(frame, false, dst, data_pitch, offset_x, offset_y, width, height);
+		} else if (image->modifier == 13) {
+			draw_frame(frame, false, dst, data_pitch, offset_x, offset_y, width, height,
+				[this](uint8_t pixel, uint8_t) { return pixel < 8 ? ring_own : pixel; });
 		} else if (image->modifier == 8) {
 			size_t data_size = data_pitch * screen_height;
 			auto distortion = [data_size, dst](uint8_t new_value, uint8_t& old_value) {
@@ -1157,9 +1179,15 @@ struct ui_functions: ui_util_functions {
 
 	}
 
+	bool show_all_health=false;
+#ifdef OPENBW_MAC_LOBBY
+	int desktop_bars=0;
+#endif
+	a_vector<const unit_t*> health_units=a_vector<const unit_t*>(2500);
 	a_vector<const unit_t*> current_selection_sprites_set = a_vector<const unit_t*>(2500);
 	a_vector<const sprite_t*> current_selection_sprites;
-	a_vector<uint8_t> fog_hidden_sprite = a_vector<uint8_t>(2500);   // sprite index -> fog-hidden
+	enum class SpriteVisibility : uint8_t { visible, hidden, shimmer };
+	a_vector<SpriteVisibility> fog_hidden_sprite = a_vector<SpriteVisibility>(2500);
 	a_vector<uint8_t> fog_frozen_sprite = a_vector<uint8_t>(2500);   // sprite index -> draw frozen
 	struct fog_snapshot_t {
 		bool valid = false;
@@ -1167,8 +1195,9 @@ struct ui_functions: ui_util_functions {
 	};
 	a_vector<fog_snapshot_t> fog_snapshots = a_vector<fog_snapshot_t>(2500);
 
-	void draw_selection_circle(const sprite_t* sprite, const unit_t* u, uint8_t* data, size_t data_pitch) {
-		auto* image_type = get_image_type((ImageTypes)((int)ImageTypes::IMAGEID_Selection_Circle_22pixels + sprite->sprite_type->selection_circle));
+	void draw_selection_circle(const sprite_t* sprite, const unit_t* u, uint8_t* data, size_t data_pitch, bool dashed = false) {
+		auto base = dashed ? ImageTypes::IMAGEID_Selection_Circle_Dashed_22pixels : ImageTypes::IMAGEID_Selection_Circle_22pixels;
+		auto* image_type = get_image_type((ImageTypes)((int)base + sprite->sprite_type->selection_circle));
 
 		xy map_pos = sprite->position + xy(0, sprite->sprite_type->selection_circle_vpos);
 
@@ -1207,9 +1236,9 @@ struct ui_functions: ui_util_functions {
 		size_t color_index = st.players[u->owner].color;
 		uint8_t color = img.player_unit_colors.at(color_index)[0];
 		// Desktop play: rings by relation to the local player, as in the original.
-		if (local_player >= 0) color = u->owner == local_player ? ring_own : u->owner == 11 ? ring_neutral : ring_enemy;
+		if (local_player >= 0) color = u->owner == local_player ? ring_own : (u->owner == 11 || st.alliances[local_player][u->owner]) ? ring_neutral : ring_enemy;
 		if (unit_is_mineral_field(u) || unit_is(u, UnitTypes::Resource_Vespene_Geyser)) {
-			color = tileset_img.resource_minimap_color;
+			color = local_player>=0 ? (dashed ? ring_neutral : ring_own) : tileset_img.resource_minimap_color;
 		}
 		auto player_color = [color](uint8_t new_value, uint8_t) {
 			if (new_value >= 0 && new_value < 8) return color;
@@ -1393,18 +1422,30 @@ struct ui_functions: ui_util_functions {
 
 	}
 
+	virtual const uint8_t* sprite_tint(const sprite_t*) const { return nullptr; }
+
 	virtual void draw_sprite(const sprite_t* sprite, uint8_t* data, size_t data_pitch) {
-		const unit_t* draw_selection_u = current_selection_sprites_set.at(sprite->index);
-		const unit_t* draw_health_bars_u = draw_selection_u;
+		const auto* tint = sprite_tint(sprite);
+		bool concealed = fog_hidden_sprite.at(sprite->index) == SpriteVisibility::shimmer;
+		const unit_t* draw_selection_u = concealed ? nullptr : current_selection_sprites_set.at(sprite->index);
+		const unit_t* draw_health_bars_u = draw_selection_u ? draw_selection_u : health_units.at(sprite->index);
 		for (auto* image : ptr(reverse(sprite->images))) {
 			if (i_flag(image, image_t::flag_hidden)) continue;
 			if (draw_selection_u && image->modifier != 10) {
 				draw_selection_circle(sprite, draw_selection_u, data, data_pitch);
 				draw_selection_u = nullptr;
 			}
-			draw_image(image, data, data_pitch, st.players[sprite->owner].color);
+			draw_image(image, data, data_pitch, st.players[sprite->owner].color, tint, concealed);
 		}
-		if (draw_health_bars_u && !u_invincible(draw_health_bars_u)) {
+		#ifdef OPENBW_MAC_LOBBY
+		if(desktop_bars==3)draw_health_bars_u=nullptr;
+		if(desktop_bars==1 && draw_health_bars_u){
+			auto* b=draw_health_bars_u;
+			if(b->hp>=b->unit_type->hitpoints && (!b->unit_type->has_shield ||
+				b->shield_points.integer_part()>=b->unit_type->shield_points))draw_health_bars_u=nullptr;
+		}
+#endif
+		if (!concealed && draw_health_bars_u && !u_invincible(draw_health_bars_u)) {
 			draw_health_bars(sprite, draw_health_bars_u, data, data_pitch);
 		}
 	}
@@ -1460,6 +1501,11 @@ struct ui_functions: ui_util_functions {
 
 		std::sort(sorted_sprites.begin(), sorted_sprites.end());
 
+		if(show_all_health)for(auto* u:ptr(st.visible_units)){
+			if(u->owner>=8 || !u->sprite || ut_turret(u) || unit_dying(u))continue;
+			if(fog_player>=0 && (unit_hidden_by_fog(u) || unit_is_undetected(u,fog_player) || !(u->sprite->visibility_flags&(1u<<fog_player))))continue;
+			health_units.at(u->sprite->index)=u;
+		}
 		for (auto uid : current_selection) {
 			auto* u = get_unit(uid);
 			if (!u) continue;
@@ -1470,14 +1516,17 @@ struct ui_functions: ui_util_functions {
 		if (fog_player >= 0)
 			for (size_t i = 0; i != 12; ++i)
 				for (unit_t* u : ptr(st.player_units[i])) {
-					if (unit_hidden_by_fog(u)) fog_hidden_sprite.at(u->sprite->index) = 1;
+					if (unit_hidden_by_fog(u)) fog_hidden_sprite.at(u->sprite->index) = SpriteVisibility::hidden;
+					else if (local_player >= 0 && u->owner != fog_player && unit_is_undetected(u, fog_player)) {
+						fog_hidden_sprite.at(u->sprite->index) = u_burrowed(u) ? SpriteVisibility::hidden : SpriteVisibility::shimmer;
+					}
 					else if (unit_frozen_by_fog(u)) fog_frozen_sprite.at(u->sprite->index) = 1;
 					else if (u->owner != fog_player && unit_persists_in_fog(u)) snapshot_fog_sprite(u->sprite);
 				}
 
 		for (auto& v : sorted_sprites) {
 			if (fog_player >= 0) {
-				if (!sprite_position_explored(v.second) || fog_hidden_sprite[v.second->index]) continue;
+				if (!sprite_position_explored(v.second) || fog_hidden_sprite[v.second->index] == SpriteVisibility::hidden) continue;
 				if (fog_frozen_sprite[v.second->index]) { draw_fog_snapshot(v.second, data, data_pitch); continue; }
 			}
 			draw_sprite(v.second, data, data_pitch);
@@ -1486,7 +1535,7 @@ struct ui_functions: ui_util_functions {
 		if (fog_player >= 0)
 			for (size_t i = 0; i != 12; ++i)
 				for (unit_t* u : ptr(st.player_units[i])) {
-					fog_hidden_sprite.at(u->sprite->index) = 0;
+					fog_hidden_sprite.at(u->sprite->index) = SpriteVisibility::visible;
 					fog_frozen_sprite.at(u->sprite->index) = 0;
 				}
 
@@ -1494,6 +1543,7 @@ struct ui_functions: ui_util_functions {
 			current_selection_sprites_set.at(s->index) = nullptr;
 		}
 		current_selection_sprites.clear();
+		if(show_all_health)std::fill(health_units.begin(),health_units.end(),nullptr);
 	}
 
 	void fill_rectangle(uint8_t* data, size_t data_pitch, rect area, uint8_t index) {
@@ -1631,11 +1681,12 @@ struct ui_functions: ui_util_functions {
 			for (unit_t* u : ptr(st.player_units[i])) {
 				if (!unit_visble_on_minimap(u)) continue;
 				if (unit_hidden_by_fog(u)) continue;
+				if (fog_player >= 0 && u->owner != fog_player && unit_is_undetected(u, fog_player)) continue;
 				int color = img.player_minimap_colors.at(st.players[u->owner].color);
 				size_t w = u->unit_type->placement_size.x / 32u;
 				size_t h = u->unit_type->placement_size.y / 32u;
 				if (unit_is_mineral_field(u) || unit_is(u, UnitTypes::Resource_Vespene_Geyser)) {
-					color = tileset_img.resource_minimap_color;
+					color = local_player>=0 ? ring_own : tileset_img.resource_minimap_color;
 				}
 				if (ut_building(u)) {
 					if (w > 4) w = 4;

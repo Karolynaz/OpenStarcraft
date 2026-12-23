@@ -45,6 +45,10 @@ struct Canvas {
 	}
 	// Anti-aliased line of the given width (round caps).
 	void line(float x0, float y0, float x1, float y1, uint32_t c, float width = 1, float a = 1, bool additive = false) {
+		line_if(x0,y0,x1,y1,c,width,a,additive,[](int,int){return true;});
+	}
+	template<class Mask>
+	void line_if(float x0,float y0,float x1,float y1,uint32_t c,float width,float a,bool additive,Mask visible) {
 		const float r = width / 2 + 1;
 		const int bx0 = int(std::floor(std::min(x0, x1) - r)), bx1 = int(std::ceil(std::max(x0, x1) + r));
 		const int by0 = int(std::floor(std::min(y0, y1) - r)), by1 = int(std::ceil(std::max(y0, y1) + r));
@@ -54,7 +58,7 @@ struct Canvas {
 			const float t = std::max(0.f, std::min(1.f, ((px_ - x0) * dx + (py_ - y0) * dy) / len2));
 			const float ex = px_ - (x0 + t * dx), ey = py_ - (y0 + t * dy);
 			const float cov = std::max(0.f, std::min(1.f, width / 2 + 0.5f - std::sqrt(ex * ex + ey * ey)));
-			if (cov > 0) additive ? add(x, y, c, cov * a) : blend(x, y, c, cov * a);
+			if (cov > 0 && visible(x,y)) additive ? add(x, y, c, cov * a) : blend(x, y, c, cov * a);
 		}
 	}
 	void polyline(const std::vector<Pt>& p, uint32_t c, float width = 1, float a = 1, bool closed = false) {

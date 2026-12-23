@@ -134,10 +134,27 @@ struct Font {
 		// Glyph by glyph on whole-pixel advances, as a bitmap font would be.
 		CFStringRef name = face ? CFStringCreateWithCString(nullptr, face, kCFStringEncodingUTF8) : nullptr;
 		CTFontRef font = CTFontCreateWithName(name ? name : bold ? CFSTR("Helvetica-Bold") : CFSTR("Helvetica"), size, nullptr);
+		if (name && CFEqual(name, CFSTR("Orbitron-Regular"))) {
+			// The bundled variable font exposes its bold face through the weight axis.
+			int axis = 0x77676874; // wght
+			auto key = CFNumberCreate(nullptr, kCFNumberIntType, &axis);
+			auto base = CTFontCopyFontDescriptor(font);
+			auto descriptor = CTFontDescriptorCreateCopyWithVariation(base, key, 700);
+			CFRelease(font);
+			font = CTFontCreateWithFontDescriptor(descriptor, size, nullptr);
+			CFRelease(descriptor);
+			CFRelease(base);
+			CFRelease(key);
+		}
 		if (name) CFRelease(name);
 		std::vector<UniChar> chars = decode(text);
 		std::vector<CGGlyph> glyphs(chars.size());
-		CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size()));
+		if (!CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size())) &&
+			face && std::strcmp(face, "Orbitron-Regular") == 0) {
+			CFRelease(font);
+			font = CTFontCreateWithName(CFSTR("AvenirNext-DemiBold"), size, nullptr);
+			CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size()));
+		}
 		std::vector<CGSize> adv(glyphs.size());
 		CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs.data(), adv.data(), CFIndex(glyphs.size()));
 		std::vector<CGPoint> pos(glyphs.size());

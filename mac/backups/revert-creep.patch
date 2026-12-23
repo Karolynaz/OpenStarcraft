@@ -1,0 +1,157 @@
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -795,7 +795,7 @@
+ 			cycle_palette(indices,set,anim_ms);
+ 			for(auto& k:frame8)k=indices[k];
+ 		}
+-		if(hd_effects || showcase())hd_ground=frame8;
++		if(liquid_pass())hd_ground=frame8;
+ 		v.mark_illusions(watching ? -1 : v.local_player);
+ 		draw_acknowledgement();
+ 		v.draw_sprites(d, screen_w);
+@@ -1125,7 +1125,6 @@
+ 			if(animate)cycle_palette(ash_indices,3,anim_ms);
+ 		}
+ 		if(liquid_pass())hd_terrain(pal,hd_effects ? int(anim_ms/15) : 0);
+-		if(hd_effects)hd_creep(pal);
+ 		if(keys.held(SDLK_LSHIFT,SDL_GetModState())){
+ 			unsigned id;
+ 			if(engine.selected_indices(&id,1))if(auto* u=st().units_container.try_get(id))if(!u->owner && !view->ut_building(u)){
+--- a/mac/source/hd_effects.h
++++ b/mac/source/hd_effects.h
+@@ -165,60 +165,3 @@
+ 		}
+ 	}
+ }
+-
+-// Displace the existing ridges by less than half a pixel. World coordinates
+-// keep the field continuous across tile boundaries and when the camera pans.
+-void hd_creep(const uint32_t* pal) {
+-	const int cols=st().game->map_tile_width, rows=st().game->map_tile_height;
+-	auto covered=[&](int x,int y){
+-		if(x<0 || y<0 || x>=cols || y>=rows)return false;
+-		const auto& tile=st().tiles[y*cols+x];
+-		return (tile.flags & tile_t::flag_has_creep) &&
+-			(view->fog_player<0 || !(tile.visible & (1<<view->fog_player)));
+-	};
+-	// Interpolate the phase as well as the texels for slow, smooth motion.
+-	auto wave=[](int phase,float fraction){
+-		return swell(phase)+(swell(phase+1)-swell(phase))*fraction;
+-	};
+-	const int a=anim_ms/27,b=anim_ms/39,c=anim_ms/61;
+-	const float fa=anim_ms%27/27.f,fb=anim_ms%39/39.f,fc=anim_ms%61/61.f;
+-	for(int ty=cam_y/32;ty<rows && ty*32<cam_y+screen_h;++ty){
+-		for(int tx=cam_x/32;tx<cols && tx*32<cam_x+screen_w;++tx){
+-			if(!covered(tx,ty))continue;
+-			const bool left=covered(tx-1,ty),right=covered(tx+1,ty);
+-			const bool top=covered(tx,ty-1),bottom=covered(tx,ty+1);
+-			// Adjacent tiles share the same corner weights, including concave edges.
+-			const bool tl=top && left && covered(tx-1,ty-1);
+-			const bool tr=top && right && covered(tx+1,ty-1);
+-			const bool bl=bottom && left && covered(tx-1,ty+1);
+-			const bool br=bottom && right && covered(tx+1,ty+1);
+-			const int x0=tx*32-cam_x,y0=ty*32-cam_y;
+-			for(int y=std::max(1,y0);y<std::min(screen_h-1,y0+32);++y){
+-				const int v=y+cam_y;
+-				const int ey=std::min(top?6:y-y0,bottom?6:y0+31-y);
+-				for(int x=std::max(1,x0);x<std::min(screen_w-1,x0+32);++x){
+-					const int i=y*screen_w+x;
+-					if(frame8[i]!=hd_ground[i] || !map_pixel(x,y))continue;
+-					// Protect silhouettes even where a sprite and the ground share a colour.
+-					auto clear=[&](int j){return frame8[j]==hd_ground[j];};
+-					if(!clear(i-1) || !clear(i+1) || !clear(i-screen_w) || !clear(i+screen_w))continue;
+-					const int u=x+cam_x;
+-					const int ex=std::min(left?6:x-x0,right?6:x0+31-x);
+-					const bool corner=(y-y0<16)?(x-x0<16?tl:tr):(x-x0<16?bl:br);
+-					const int cornerDist=corner?6:std::max(std::min(x-x0,x0+31-x),std::min(y-y0,y0+31-y));
+-					const float edge=surface_fade(std::min(cornerDist,std::min(ex,ey))/6.f);
+-					const float drift=wave(2*u-3*v+c,fc);
+-					const float curl=wave(5*u+4*v+a+int(21*swell(u+2*v)),fa);
+-					const float fold=wave(3*v-4*u+b+int(17*swell(3*u-v)),fb);
+-					const float dx=edge*(.29f*curl+.15f*drift);
+-					const float dy=edge*(.24f*fold-.12f*drift);
+-					const int sx=dx<0?-1:1, sy=dy<0?-screen_w:screen_w;
+-					// Sample only the clean terrain, never a sprite or a previous frame.
+-					auto at=[&](int offset){return pal[hd_ground[i+offset]];};
+-					rgba[i]=mix(mix(at(0),at(sx),std::abs(dx)),
+-						mix(at(sy),at(sy+sx),std::abs(dx)),std::abs(dy));
+-				}
+-			}
+-		}
+-	}
+-}
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -347,36 +347,6 @@
+         assert 100 < len(left) < 800
+         for distance in (6, 32):
+             assert sum((x-distance, y) in right for x, y in left) > 25
+-
+-
+-@test
+-def hd_creep_motion():
+-    # A clear patch crossing several tile boundaries in the demo, away from
+-    # units, animated structures, water, and the burning depot.
+-    def patch(path):
+-        with open(path, "rb") as f:
+-            bmp = f.read()
+-        offset, = struct.unpack_from("<I", bmp, 10)
+-        assert struct.unpack_from("<ii", bmp, 18) == (640, 480)
+-        return [bmp[offset+4*((479-y)*640+x)+1]
+-                for y in range(149, 207) for x in range(382, 472)]
+-
+-    for hd in (0, 1):
+-        with tempfile.TemporaryDirectory() as tmp:
+-            with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\n")
+-            a, b = [os.path.join(tmp, name+".bmp") for name in ("early", "late")]
+-            run(["wait 15", "shot "+a, "wait 30", "shot "+b],
+-                args=["--map", "HD Effects.chk", "--race", "t"],
+-                env={"OPENBW_TEST_PROFILE": tmp})
+-            diff = [abs(x-y) for x, y in zip(patch(a), patch(b))]
+-            if hd:
+-                assert 0.1 < sum(diff)/len(diff) < 5
+-                # Check both sides of world tile boundaries, not only centres.
+-                for column in (1, 2, 33, 34, 65, 66):
+-                    assert any(diff[column::90])
+-            else:
+-                assert not any(diff)
+ 
+ 
+ @test
+--- a/mac/effects-audit.md
++++ b/mac/effects-audit.md
+@@ -2,7 +2,7 @@
+ 
+ ## Kas įjungta
+ 
+-„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
++„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami tik papildomi vandens ir lavos efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
+ 
+ [StarEdit techninė apžvalga](https://wiki.staredit.net/wiki/Modding_Files_Overview) aprašo originalų spalvų ciklą. Spalvų grupes parinkau pagal vietinius WPE ir VR4 duomenis. Pasirinktas 100–120 ms žingsnis yra apytikslis. Ciklo kryptis, tempas ir visos grupių ribos nepatvirtintos lyginant kadrus su originaliu klientu.
+ 
+@@ -16,22 +16,18 @@
+ 
+ „HD Effects“ bandymų žemėlapyje rytinis telkinys abiem režimais rodo „Ashworld“ tekstūrą. Išjungus HD, šis specialus žemėlapis vis tiek turi papildomų piešimo sąnaudų.
+ 
+-## HD „creep“
+-
+-Visuose pasauliuose su „creep“ tekstūra jos raštas pasislenka iki 0,44 pikselio horizontaliai ir 0,36 vertikaliai. Judėjimas skaičiuojamas pagal pasaulio koordinates, kraštuose silpnėja. Nėra papildomo spalvos ar šviesumo ciklo. „HD Effects“ žemėlapyje efektas geriausiai matomas tarp „Gateway“ ir „Hatchery“, žemiau pastatų. Automatinis testas „hd_creep_motion“ lygina du kadrus abiem režimais.
+-
+ ## Klasikiniai efektai abiem režimais
+ 
+ - „Space Platform“ fone piešiami penki [SPK](https://wiki.staredit.net/wiki/Modding_Files_Overview) sluoksniai iš žaidimo archyvo. „space_parallax“ testas tikrina dviejų sluoksnių poslinkius paslinkus kamerą 64 pikseliais. Greičiai parinkti apytiksliai.
+ - [Savų haliucinacijų](https://classic.battle.net/scc/protoss/units/templar.shtml) įprastiems vaizdams taikomas mėlynas atspalvis pagal reljefo paletę. Patikrinta su bandomajame žemėlapyje pažymėtu kariu. Atspalvis apytikslis. Kitų žaidėjų perspektyvos ir visi maskuotės perėjimai atskirai netikrinti.
+ - „ui/ui.h“ jau įkelia atskiras ugnies ir sprogimų PCX lenteles pagal reljefą ir naudoja „color_shift“. Visų animacijų kadrai su originaliu klientu nelyginti.
+-- Pašalinti papildomi HD dūmai, ventiliatoriai, lemputės, liekanos, degimas, kristalų ir pastatų švytėjimas bei ankstesnis „creep“ pulsavimas. Išliko žaidimo duomenyse numatytos animacijos.
++- Pašalinti papildomi HD dūmai, ventiliatoriai, lemputės, liekanos, degimas, kristalų ir pastatų švytėjimas bei „creep“ judėjimas. Išliko žaidimo duomenyse numatytos animacijos.
+ 
+ Šešėlių, maskuotės perėjimų, iškraipymo, švytėjimo ir Protoss materializacijos piešimas yra „ui/ui.h“. Minimapui įdiegtas perspėjimų mirksėjimas ir puolimo vietos žymėjimas. Šie efektai nėra laikomi trūkstamais vien dėl to, kad jų nėra HD faile.
+ 
+ ## Piešimo laikas „Mac“ kompiuteryje
+ 
+-Matavimai prieš įjungiant HD „creep“. 640 × 480, milisekundės vienam kadrui. „terrainbench“ komanda per „--script“ piešia tą pačią sceną 121 kartą kiekvienu režimu. Pateiktos medianos. „Twilight“ naudota trijų matavimų medianų mediana. Neįtrauktas simuliacijos, ekrano atnaujinimo ir laukimo laikas.
++640 × 480, milisekundės vienam kadrui. „terrainbench“ komanda per „--script“ piešia tą pačią sceną 121 kartą kiekvienu režimu. Pateiktos medianos. „Twilight“ naudota trijų matavimų medianų mediana. Neįtrauktas simuliacijos, ekrano atnaujinimo ir laukimo laikas.
+ 
+ | Scena ir kameros centras | Statinis | Klasikinis | HD |
+ |---|---:|---:|---:|

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="lt">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenBW · Sąsajos vadovas</title>
+<style>
+@font-face{font-family:Orbitron;src:url("../mac/source/Orbitron.ttf")}
+*{box-sizing:border-box}body{margin:auto;max-width:980px;background:#070a10;color:#c1cde4;font:17px/1.6 system-ui;padding:4vw}
+h1,h2,h3{font-family:Orbitron,system-ui;color:#ecefff;line-height:1.35}h1{font-size:clamp(26px,5vw,46px)}h2{font-size:22px}
+nav,.samples{display:flex;flex-wrap:wrap;gap:8px 20px}a,summary{color:#a4de64;cursor:pointer}section{border-top:1px solid #444955;margin-top:32px;padding-top:12px}
+code{color:#f4cd79;overflow-wrap:anywhere}img{max-width:100%;display:block;margin:16px auto}button{cursor:pointer;background:#02030a;color:#62ac30;font:16px Orbitron,system-ui;padding:10px 24px;border:1px solid #890907;outline:3px ridge #494345;outline-offset:3px;margin:10px;border-radius:4px}button::first-letter{color:#a4de64}button:hover,button:focus,button:hover::first-letter,button:focus::first-letter,button[aria-pressed=true]{color:#b7f36b}button[aria-pressed=true]{background:#310807;border-bottom-color:transparent}
+.demo{overflow:hidden;background:black}.demo img{margin:0 auto}.move{animation:move 2s}@keyframes move{0%{transform:translateY(-100%)}23%,87.5%{transform:translateY(0)}100%{transform:translateY(-100%)}}
+table{width:100%;border-collapse:collapse}td,th{border-bottom:1px solid #303541;text-align:left;padding:7px}small{color:#adbdec}
+</style>
+<header><small>OPENBW / MAC · UI / UX</small><h1>Sąsajos vadovas</h1>
+<p>Redaguok šio failo skiltis tiesiogiai. Vaizdai iš žaidimo saugomi aplanke <code>examples</code>. Interaktyvūs pavyzdžiai iliustruoja būsenas. Tikslią geometriją rodo žaidimo kadrai. Jei senas kadras skiriasi, vadovaukis taisyklių tekstu.</p>
+<nav><a href="#layout">Dialogai</a><a href="#buttons">Mygtukai</a><a href="#tabs">Kortelės</a><a href="#lists">Sąrašai</a><a href="#motion">Judesys ir garsas</a><a href="#hud">Žaidimas</a><a href="#qa">Patikra</a></nav></header>
+<section id="layout"><h2>01 · Drobė ir dialogai</h2>
+<p>Loginė drobė 640 × 480 arba 854 × 480. Išlaikyk aukštį ir teksto dydį. Platinant ekraną perskaičiuok kortelių ir laukų plotį, centruok dialogą, jo kojeles pratęsk iki kraštų. Skaičiuok piešimą ir paspaudimo sritį pagal tą patį stačiakampį.</p>
+<p>Nuo vidaus į išorę dėk vientisą #02030A foną, ploną raudoną #880907 kontūrą, 4 loginių pikselių atitraukimą iki išorinio kontūro ir profiliuotą metalinį rėmą su nuožulniais kampais, žnyplėmis ir šviesos atspindžiais. Naudok esamą sluoksnį iš <a href="../mac/art/">mac/art</a>. Naują formą generuok abiem pločiams per <a href="../mac/tools/menu_frames.py">menu_frames.py</a>. Tekstą piešk atskirai.</p>
+<p>Rezultatuose palik rasės paveikslą per visą ekraną, vieną pusiau skaidrų juodą dialogo foną ir laiką viduje. Antraštė be fono, eilutės be papildomų plokštelių. Juostos pildosi per 380 ms, bendras rezultatas kairėje be apvado. Apačioje atskiri „Save replay“ ir „OK“ ant laikiklio.</p></section>
+<section id="buttons"><h2>02 · Mygtukai ir tekstas</h2>
+<div class="samples"><button>Start</button><button>Cancel</button><button>Save replay</button></div>
+<p>Užvesk pelę arba pereik su Tab. Veiksmo fonas ir metalas lieka vietoje. Paryškink visą užrašą. Neaktyvaus veiksmo nešviesink ir neleisk paspausti.</p>
+<table><tr><th>Paskirtis</th><th>Spalva</th></tr>
+<tr><td>Veiksmas · pirmoji raidė · užvedimas arba fokusas</td><td><code>#62AC30 · #A4DE64 · #B7F36B</code></td></tr>
+<tr><td>Antraštė · lauko pavadinimas · išjungta</td><td><code>#ECEFFF · #ADBDEC · #72839C</code></td></tr>
+<tr><td>Valdiklio kraštas · paryškinimas · pasirinkimo taškas</td><td><code>#890907 · #FF160B · #FFFA52</code></td></tr></table>
+<p>Veiksmai centruojami „Orbitron“ 15. Ilgiems užrašams palik bent 8 px pločio atsargą, naudok mažesnį <code>title_episode</code>. Laukams naudok <code>field_font</code> („Avenir Next“ 13). Ilgus pavadinimus trumpink per <code>fit_text</code> išsaugant UTF-8. Bendra funkcija <code>draw_classic_label</code> faile <a href="../mac/source/menus.h">menus.h</a>.</p>
+<img src="examples/pause.png" alt="Pauzės lango metalinis rėmas ir mygtukų laikikliai"></section>
+<section id="tabs"><h2>03 · Kortelės ir nuostatos</h2>
+<div id="tabsample"><button aria-pressed="true">Players</button><button aria-pressed="false">Teams</button></div>
+<p>Kortelės viršuje abiem pločiams. Pavadinimas kairėje. Pasirinktai skirk #310807 užpildą ir ryškų tekstą. Vidinis kraštas atviras į turinį, raudona linija ir metalas tik aplink išorę. Keisk turinį vietoje. Slenkant antraštė, kortelės ir apačios veiksmai lieka matomi.</p>
+<img src="examples/options.png" alt="Options ir slankikliai">
+<p>Slankiklio žingsniai vienodais tarpais, spindulys 6 px, pasirinkto 9 px su geltonu centru. Reikšmė dešinėje. Žymimajam langeliui pakanka geltono kvadrato be „On“. Nuostatų lange „OK“ išsaugo, „Cancel“ atkuria ankstesnę būseną. Klavišų redaktoriuje Esc pirmiausia nutraukia priskyrimą.</p>
+<details><summary>Rasės ir sudėtingumo laukai · „Player“ po visų kompiuterių</summary><img src="examples/custom.png" alt="Custom Settings stulpeliai"></details></section>
+<section id="lists"><h2>04 · Sąrašai ir slinktis</h2>
+<p>Naudok <code>ScrollBar</code>, <code>scroll_event</code> ir <code>draw_scroll</code>. Dešinėje turinio viduje rezervuok 20 px, nuo rėmo palik tarpą. Rodyklėms skirk po 20 px, rankenėlei 12 × 26 px, takeliui 14 px pločio. Rodyklė slenka viena eilute, takelis vienu matomu bloku. Palaikyk ratuką ir tempimą, atleisk rankenėlę praradus fokusą. Kai viskas telpa, juostą paslėpk.</p>
+<p>Kategorijas atskirk paantraštėmis. Antraštės nepasirenkamos. Išskleidžiamas laukas turi žalią reikšmę, geltoną trikampį, tamsų foną ir raudoną kontūrą. Palik vietos virš pirmo ir po paskutinio pasirinkimo. Sąrašas atsidaro į laisvesnę pusę. Žemėlapio peržiūros proporcijos nekinta.</p>
+<img src="examples/maps.png" alt="Platus žemėlapių sąrašas su slinkties juosta"></section>
+<figure><img src="examples/hot.png" alt="Klavišų sąrašas"><figcaption>„Hotkeys“ rodo devynias eilutes po 25 px. Paantraštė užima vieną eilutę. Apatinė užuomina keičiasi pagal pasirinktą komandą.</figcaption></figure>
+<section id="motion"><h2>05 · Judesys ir garsas</h2>
+<button id="play">Rodyti judesį</button><small>Supaprastinta tyli peržiūra</small>
+<div class="demo"><img id="frame" src="../mac/art/menu-classic-game-objectives.png" alt="Žaidimo dialogo sluoksnis"></div>
+<p>Pagrindinis dialogas leidžiasi iš viršaus, apačios veiksmai atvažiuoja nuo savo laikiklio pusės. Įvažiavimas 460 ms, išvažiavimas 250 ms, likęs atstumas proporcingas (1 − t)³. Foną laikyk vietoje. Žaidimo langai atvažiuoja iš apačios ir išvažiuoja aukštyn per 240 ms. Keičiant langus išlaikyk vieno ekrano atstumą. Blokuok pakartotinį veiksmą išvažiuojant.</p>
+<p>Naudok <code>cue</code> ir naudotojo efektų garsumą. Vienas signalas kiekvienam įvykiui. Užvedimas 166 (0,28), paspaudimas 165 (0,75), atvykimo pradžia 172, užsifiksavimas 171, išvykimo pradžia 173 (visi trys 0,55). Judant tame pačiame mygtuke ar slenkant sąrašui nekartok atvykimo.</p></section>
+<section id="hud"><h2>06 · Žaidimo skydelis</h2>
+<p>Visoms rasėms išlaikyk tą pačią valdymo logiką. Žemėlapio ir sąjungų piktogramos virš mažojo žemėlapio. „MENU“ tekstas virš portreto. Sąjungose kiekvieną kompiuterį rodyk atskirai, būseną žymėk ir tekstu. Grupės paskutinėje vietoje rodyk +N, kai nebetelpa. Pirmiausia gebėjimai, po „&gt;&gt;“ bendros komandos. Gamybos eilėje penkios vietos, segmentuotas progresas. Statybų vietą žymėk permatoma žalia ir raudona, tikslią vietą tikrink variklyje. Pylono laukas be kontūro, mėlynas užpildas švelniai raibuliuoja nuo centro ir išblunka ties kraštu.</p>
+<h3>Veiksmų paaiškinimai</h3>
+<p>Naudok <a href="../mac/source/tooltips.h">draw_tip</a>. Prie pelės rodyk juodą (#000000) langelį su 1 px raudonu (#A51B12) apvadu ir melsvu (#C1C6F6) tekstu. Šonuose palik po 8 px. Šis fonas taikomas tik užvedimo paaiškinimams. Misijos dialogai ir patarimai lieka be fono.</p>
+<p>Kai trūksta pastato arba tyrimo, rodyk pavadinimą su „Requires:“ ir žemiau išvardyk sąlygas. Kitais atvejais greta pavadinimo rašyk klavišą. Kainą rodyk rasės piktogramomis su skaičiais. Praleisk nulines kainas, trūkstamą išteklių kiekį žymėk raudonai. Trukmės ir atskirų išteklių trūkumo eilučių nereikia. Gebėjimams palik trumpą poveikio aprašą.</p>
+<img src="examples/lair-tip.png" alt="Lair reikia Spawning Pool">
+<img src="examples/drone-tip.png" alt="Drone kaina mineralais ir tiekimo vienetais">
+<img src="examples/alliance.png" alt="Sąjungų dialogas su septyniais kompiuteriais">
+<details><summary>Mišrios grupės veiksmai ir energijos laukas</summary>
+<img src="examples/mixed.png" alt="Penki gebėjimai ir papildomų komandų rodyklė">
+<img src="examples/power.png" alt="Pylono laukas žaidimo perspektyvoje"></details>
+<p><a href="../mac/source/alliance_menu.h">alliance_menu.h</a> · <a href="../mac/source/game_hud.h">game_hud.h</a> · <a href="../mac/source/game_screen.h">game_screen.h</a> · <a href="../mac/source/hotkey_menu.h">hotkey_menu.h</a> · <a href="../mac/source/results.h">results.h</a></p></section>
+<section id="qa"><h2>07 · Prieš pridedant elementą</h2>
+<ol><li>Rask artimiausią šio vadovo pavyzdį. Panaudok jo komponentą, šriftą ir esamus garsus.</li><li>Patikrink abu pločius, ilgiausią tekstą, tuščią ir pilną sąrašą, pelę, klaviatūrą, užvedimą, išjungtą būseną, atšaukimą ir pakartotinį atidarymą.</li><li>Žaidimo skydelį patikrink su visomis rasėmis. Valdymo priskyrimus laikyk platformos profilyje.</li><li>Pridėk testą į <a href="../mac/tests/run_tests.py">run_tests.py</a>. Pakeitęs bendrą taisyklę atnaujink šį dokumentą ir kadrą.</li></ol></section>
+<script>
+const demo=document.querySelector('#frame');
+document.querySelector('#play').onclick=()=>{demo.classList.remove('move');void demo.offsetWidth;demo.classList.add('move')};
+const tabs=document.querySelectorAll('#tabsample button');
+tabs.forEach(b=>b.onclick=()=>tabs.forEach(t=>t.setAttribute('aria-pressed',String(t===b))));
+</script></html>

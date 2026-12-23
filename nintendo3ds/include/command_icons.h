@@ -55,17 +55,16 @@ public:
     }
     bool wire_pixels(unsigned frame,uint16_t* out,size_t capacity,bool group=false)const {
         const auto& art=group?group_wireframes:wireframes;
-        const unsigned dim=group?32:64,steps_per_shield=group?9:3;
+        const unsigned dim=group?32:64,steps_per_shield=9;
         if(frame>=228*2*steps_per_shield || frame%228>=art.frames.size() || capacity<dim*dim)return false;
         std::fill_n(out,dim*dim,0);
         const unsigned state=frame/228,steps=state%steps_per_shield;
-        const unsigned damage=group?(steps==0?0:steps<=5?1:2):steps;
         const bool shield=state>=steps_per_shield;const auto& f=art.frames[frame%228];
         auto rgb=[](unsigned r,unsigned g,unsigned b){return uint16_t((r>>3)<<11|(g>>3)<<6|(b>>3)<<1|1);};
         auto color=[&](unsigned c)->uint16_t{
             if(!c)return 0;if(c==192 || c==193)return shield?(c==192?rgb(72,136,255):rgb(48,92,190)):0;
-            if(c>=216 && c<=219){static const unsigned gradient[8][3]={{64,240,64},{150,220,40},{232,140,20},{228,50,24},{200,70,170},{110,60,190},{50,50,160},{28,28,100}};const auto& g=gradient[std::min(7u,c-216+2*damage)];return rgb(g[0],g[1],g[2]);}
-            const unsigned part=group?steps/4+((c&3)<steps%4):damage;
+            if(c>=216 && c<=219){static const unsigned gradient[8][3]={{64,240,64},{150,220,40},{232,140,20},{228,50,24},{200,70,170},{110,60,190},{50,50,160},{28,28,100}};const auto& g=gradient[std::min(7u,c-216+(steps+1)/2)];return rgb(g[0],g[1],g[2]);}
+            const unsigned part=steps/4+((c&3)<steps%4);
             return part==0?rgb(44,228,52):part==1?rgb(232,208,16):rgb(216,24,24);
         };
         for(unsigned y=0;y<f.size.y;++y){const auto* p=f.data_container.data()+f.line_data_offset[y];unsigned x=0;

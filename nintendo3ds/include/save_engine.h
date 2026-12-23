@@ -8,11 +8,11 @@ bool checked_save(const char* path,savegame::Header& h,char* error,size_t capaci
   if(crc!=actual || h.field(1)>savegame::max_frames || h.field(2)>savegame::max_events || !h.field(3) || h.field(3)>savegame::max_map || h.field(4)>1 || (h.field(6)>15 && !campaign::scenario(h.field(6)))){fail("Invalid or damaged save metadata");break;}
   const auto info=h.info();
   const auto rules=savegame::rules(h);
-  if(!savegame::valid_rules(rules,info.scenario) || (h.field(0)==savegame::format_version && h.field(savegame::simulation_field)!=savegame::rules_version(rules))){
+  if(!savegame::valid_rules(rules,info.scenario) || (h.field(0)>=savegame::format_version && h.field(savegame::simulation_field)!=savegame::rules_version(rules))){
    fail("Save uses a different simulation version");break;
   }
-  bool valid=unsigned(info.setup.difficulty)<=1 && info.setup.game_type<=2;
-  for(unsigned p=0;p<3;++p)valid=valid && info.setup.races[p]>=-1 && info.setup.races[p]<=2 && info.setup.teams[p]<=2 && info.setup.side_difficulty[p]>=-1 && info.setup.side_difficulty[p]<=1;
+  bool valid=unsigned(info.setup.difficulty)<=1 && info.setup.game_type<=2 && info.setup.minerals<=10000 && info.setup.start_slot<lobby_slots && info.setup.pace<=2;
+  for(unsigned p=0;p<lobby_slots;++p)valid=valid && info.setup.races[p]>=-1 && info.setup.races[p]<=2 && info.setup.teams[p]<lobby_slots && info.setup.side_difficulty[p]>=-1 && info.setup.side_difficulty[p]<=1;
   for(float v:{info.view.camera_x,info.view.camera_y,info.view.cursor_x,info.view.cursor_y})valid=valid && std::isfinite(v) && std::abs(v)<1000000;
   if(!valid){fail("Invalid save settings");break;}
   const unsigned snapshot_size=h.field(savegame::snapshot_size_field);
@@ -43,7 +43,8 @@ bool checked_save(const char* path,savegame::Header& h,char* error,size_t capaci
    for(unsigned i=0;i<count;++i){
     const auto r=savegame::decode(bytes+i*savegame::record_size);
     if(r.frame<previous || r.frame>h.field(1) || r.op<1 || r.op>savegame::last ||
-       ((r.op==savegame::store || r.op==savegame::recall) && unsigned(r.a)>=10) ||
+       (r.op==savegame::alliance && (r.a<=0 || unsigned(r.a)>=lobby_slots || unsigned(r.b)>1)) ||
+       ((r.op==savegame::store || r.op==savegame::recall) && unsigned(r.a)>=Engine::group_count) ||
        (r.op==savegame::command && ((unsigned(r.a)&~0x1ffu) || (unsigned(r.a)&0xffu)>unsigned(Command::context_engage)))){
      valid=false;break;
     }
@@ -56,6 +57,13 @@ bool checked_save(const char* path,savegame::Header& h,char* error,size_t capaci
 }
 }
 bool Engine::inspect_save(const char* path,SaveInfo& info,char* error,size_t capacity){savegame::Header h;if(!checked_save(path,h,error,capacity))return false;info=h.info();return true;}
+bool Engine::saved_map_info(const char* path,MapPreview& output){
+ savegame::Header h;
+ std::vector<uint8_t> bytes;
+ char error[128]{};
+ if(!checked_save(path,h,error,sizeof error,true,&bytes))return false;
+ return map_preview_data(nullptr,h.field(4)?"map.chk":"map.scx",output,true,&bytes);
+}
 bool Engine::inspect_save_header(const char* path,SaveInfo& info,char* error,size_t capacity){
  savegame::Header h;
  if(!checked_save(path,h,error,capacity,false))return false;
@@ -74,7 +82,7 @@ uint32_t Engine::state_digest(unsigned campaign_identity,bool old_ai_digest) con
  }
  for(const auto& tile:st.tiles){add(tile.visible);add(tile.explored);add(tile.flags);}
  for(auto id:impl_->selected)add(id.raw_value);add(0xffffffffu);for(const auto& group:impl_->groups){for(auto id:group)add(id.raw_value);add(0xffffffffu);}
- for(unsigned p=0;p<3;++p){add(impl_->ai.trained(p));add(impl_->ai.built(p));add(impl_->ai.waves(p));add(impl_->ai.target(p).x);add(impl_->ai.target(p).y);add(impl_->ai.tactics(p).casts());add(impl_->ai.tactics(p).drops());}add(impl_->ai.winner());add(impl_->battle.winner());add(impl_->battle.seconds());return hash;
+ for(unsigned p=0;p<impl_->ai.snapshot_slots();++p){add(impl_->ai.trained(p));add(impl_->ai.built(p));add(impl_->ai.waves(p));add(impl_->ai.target(p).x);add(impl_->ai.target(p).y);add(impl_->ai.tactics(p).casts());add(impl_->ai.tactics(p).drops());}add(impl_->ai.winner());add(impl_->battle.winner());add(impl_->battle.seconds());return hash;
 }
 bool Engine::start_recording(const char* path){
  if(!ready() || impl_->replay || frame()!=0){std::snprintf(impl_->message,sizeof impl_->message,"Recording must start at frame zero of a live game");return false;}
@@ -92,6 +100,11 @@ void Engine::transfer_snapshot(FILE* file,bool reading,unsigned version){
  impl_->memory.transfer_snapshot(archive);
  archive.fields(impl_->selected,impl_->groups,impl_->fog,impl_->alert_hp,
                 impl_->alert_ids,impl_->alert_frame,impl_->alert);
+ if(version>=3){
+  impl_->desktop.transfer(archive);
+  auto& c=impl_->sound->campaign;
+  archive.fields(c.speaker,c.radio_serial,c.radio_frames);
+ }
  archive.finish();
  if(reading){
   impl_->sound->fog=impl_->fog;
@@ -105,10 +118,9 @@ bool Engine::save_game(const char* path,const SaveView& view,std::uint64_t saved
  if(!ready() || !writer.flush())return fail("Save unavailable: session journal failed");
  if(writer.path==path)return fail("Save and session paths must differ");
  auto h=writer.header;h.set_current_version();savegame::set_rules(h,impl_->rules);h.field(1,frame());h.field(2,writer.events);h.field(5,state_digest());h.view(view);if(!saved_at){const auto now=std::time(nullptr);if(now>0)saved_at=std::uint64_t(now);}h.field(29,uint32_t(saved_at));h.field(30,uint32_t(saved_at>>32));h.field(28,0);
- const std::string temp=std::string(path)+".tmp",backup=std::string(path)+".bak";FILE* in=std::fopen(writer.path.c_str(),"rb");if(!in)return fail("Cannot read session journal");FILE* out=std::fopen(temp.c_str(),"wb+");if(!out){std::fclose(in);return fail("Cannot create save on SD");}
- bool ok=std::fwrite(h.bytes.data(),1,h.bytes.size(),out)==h.bytes.size() && std::fseek(in,savegame::header_size,SEEK_SET)==0;uint32_t checksum=2166136261u;
- if(ok)ok=savegame::copy(in,out,h.journal_bytes(),&checksum);
- std::fclose(in);
+ const std::string temp=std::string(path)+".tmp",backup=std::string(path)+".bak";FILE* out=std::fopen(temp.c_str(),"wb+");if(!out)return fail("Cannot create save on SD");
+ bool ok=std::fwrite(h.bytes.data(),1,h.bytes.size(),out)==h.bytes.size();uint32_t checksum=2166136261u;
+ if(ok)ok=writer.export_records(out,h.journal_bytes(),&checksum);
  if(ok){
   const auto snapshot_start=std::ftell(out);
   try {
@@ -146,6 +158,15 @@ bool Engine::apply_journal_commands(savegame::Reader& reader){
   case savegame::select:select(r.a,r.b);break;
   case savegame::toggle:toggle_select(r.a,r.b);break;
   case savegame::add_rectangle:add_area(r.a,r.b,r.c,r.d);break;
+  case savegame::desktop_orders:enable_desktop_orders();break;
+  case savegame::signal:request_help(r.a,r.b);break;
+#ifdef OPENBW_MAC_LOBBY
+  case savegame::member:if(!select_member(unsigned(r.a),r.b!=0,false,r.c!=0,r.d!=0))return false;break;
+  case savegame::desktop_control:if(!control(unsigned(r.a),unsigned(r.b),r.c,r.d))return false;break;
+  case savegame::desktop_edit:if(!desktop_edit(unsigned(r.a),unsigned(r.b)))return false;break;
+#endif
+  case savegame::focus_type:focus_type(r.a);break;
+  case savegame::alliance:if(!set_alliance(r.a,r.b!=0))return false;break;
   case savegame::cheat:cheat(Cheat(r.a));break;
   case savegame::clear:clear_selection();break;
   case savegame::deselect_passengers:deselect_passengers();break;

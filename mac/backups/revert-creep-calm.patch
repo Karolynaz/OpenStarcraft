@@ -1,0 +1,51 @@
+--- a/mac/source/hd_effects.h
++++ b/mac/source/hd_effects.h
+@@ -180,9 +180,8 @@
+ 	auto wave=[](int phase,float fraction){
+ 		return swell(phase)+(swell(phase+1)-swell(phase))*fraction;
+ 	};
+-	const uint32_t creep_ms=anim_ms/3;
+-	const int a=creep_ms/13,b=creep_ms/18,c=creep_ms/31;
+-	const float fa=creep_ms%13/13.f,fb=creep_ms%18/18.f,fc=creep_ms%31/31.f;
++	const int a=anim_ms/13,b=anim_ms/18,c=anim_ms/31;
++	const float fa=anim_ms%13/13.f,fb=anim_ms%18/18.f,fc=anim_ms%31/31.f;
+ 	for(int ty=cam_y/32;ty<rows && ty*32<cam_y+screen_h;++ty){
+ 		for(int tx=cam_x/32;tx<cols && tx*32<cam_x+screen_w;++tx){
+ 			if(!covered(tx,ty))continue;
+@@ -211,8 +210,8 @@
+ 					const float drift=wave(2*u-3*v+c,fc);
+ 					const float curl=wave(3*u+2*v+a+int(30*swell(u+2*v)),fa);
+ 					const float fold=wave(3*v-2*u+b+int(24*swell(2*u-v)),fb);
+-					const float dx=edge*(1.3f*curl+.6f*drift);
+-					const float dy=edge*(.96f*fold-.45f*drift);
++					const float dx=edge*(1.75f*curl+.8f*drift);
++					const float dy=edge*(1.28f*fold-.6f*drift);
+ 					// Sample around the displaced position, including whole pixels.
+ 					// Clamp only at the viewport, never at internal tile boundaries.
+ 					const float px=std::min(float(screen_w-1),std::max(0.f,x+dx));
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -371,9 +371,9 @@
+                 env={"OPENBW_TEST_PROFILE": tmp})
+             diff = [abs(x-y) for x, y in zip(patch(a), patch(b))]
+             if hd:
+-                # At ~0.5 s the original subpixel motion averaged 0.9 levels,
+-                # Calm about 2, and the faster Flow version about 5.8.
+-                assert 1.2 < sum(diff)/len(diff) < 4.5, sum(diff)/len(diff)
++                # The old subpixel motion averaged under one level in 0.5 s.
++                # Require visible motion without allowing high-contrast flicker.
++                assert 2 < sum(diff)/len(diff) < 12, sum(diff)/len(diff)
+                 # Check both sides of world tile boundaries, not only centres.
+                 for column in (1, 2, 33, 34, 65, 66):
+                     assert any(diff[column::90])
+--- a/mac/effects-audit.md
++++ b/mac/effects-audit.md
+@@ -18,7 +18,7 @@
+ 
+ ## HD „creep“
+ 
+-Visuose pasauliuose su „creep“ tekstūra jos raštas pasislenka iki 1,90 pikselio horizontaliai ir 1,41 vertikaliai. Bangos juda triskart lėčiau nei „CreepFlow“ versijoje. Judėjimas skaičiuojamas pagal pasaulio koordinates, kraštuose silpnėja. Nėra papildomo spalvos ar šviesumo ciklo. „HD Effects“ žemėlapyje efektas geriausiai matomas tarp „Gateway“ ir „Hatchery“, žemiau pastatų. Automatinis testas „hd_creep_motion“ lygina du kadrus abiem režimais.
++Visuose pasauliuose su „creep“ tekstūra jos raštas pasislenka iki 2,55 pikselio horizontaliai ir 1,88 vertikaliai. Judėjimas skaičiuojamas pagal pasaulio koordinates, kraštuose silpnėja. Nėra papildomo spalvos ar šviesumo ciklo. „HD Effects“ žemėlapyje efektas geriausiai matomas tarp „Gateway“ ir „Hatchery“, žemiau pastatų. Automatinis testas „hd_creep_motion“ lygina du kadrus abiem režimais.
+ 
+ ## Klasikiniai efektai abiem režimais
+ 

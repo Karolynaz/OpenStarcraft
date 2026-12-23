@@ -364,6 +364,10 @@ struct state : state_base_copyable, state_base_non_copyable {
 };
 
 struct state_functions {
+#ifdef OPENBW_MAC_LOBBY
+	virtual bool prioritize_wounded()const{return false;}
+	virtual bool desktop_rally(unit_t*,const unit_t*) {return false;}
+#endif
 
 	virtual void play_sound(int id, xy position, const unit_t* source_unit = nullptr, bool add_race_index = false) {}
 	virtual void on_unit_deselect(unit_t* u) {}
@@ -2297,14 +2301,20 @@ struct state_functions {
 		}
 	}
 
-	bool has_available_supply_for(int owner, const unit_type_t* unit_type, bool show_error = false) const {
-		if (ut_flag(unit_type, (unit_type_t::flags_t)0x1000000)) return true;
+	// Net supply for one production order, shared by validation and the HUD.
+	fp1 production_supply(const unit_type_t* unit_type) const {
+		if (ut_flag(unit_type, (unit_type_t::flags_t)0x1000000)) return fp1::zero();
 		auto supply_required = unit_type->supply_required;
 		if (ut_two_units_in_one_egg(unit_type)) supply_required *= 2;
-		if (supply_required == fp1::zero()) return true;
 		if (unit_type->id == UnitTypes::Zerg_Lurker) {
 			supply_required -= get_unit_type(UnitTypes::Zerg_Hydralisk)->supply_required;
 		}
+		return supply_required;
+	}
+
+	bool has_available_supply_for(int owner, const unit_type_t* unit_type, bool show_error = false) const {
+		auto supply_required = production_supply(unit_type);
+		if (supply_required == fp1::zero()) return true;
 		auto race = unit_race(unit_type);
 		if (race == race_t::none) return false;
 		size_t index = (size_t)race;
@@ -3865,6 +3875,18 @@ struct state_functions {
 
 	unit_t* find_medic_target(const unit_t* u) const {
 		if (!unit_can_use_tech(u, get_tech_type(TechTypes::Healing))) return nullptr;
+#ifdef OPENBW_MAC_LOBBY
+		if (!u->owner && prioritize_wounded()){
+			unit_t* best=nullptr;
+			int score=1001;
+			for(auto* t:find_units(square_at(u->position,160))){
+				if(t->is_being_healed || unit_dead(t) || us_hidden(t) || !medic_can_heal_target(u,t))continue;
+				int next=int(int64_t(t->hp.raw_value)*1000/std::max(1,int(t->unit_type->hitpoints.raw_value)));
+				if(next<score){score=next;best=t;}
+			}
+			if(best)return best;
+		}
+#endif
 		return find_nearest_unit(u, square_at(u->sprite->position, 160), [&](unit_t* target) {
 			if (target->is_being_healed) return false;
 			return medic_can_heal_target(u, target);
@@ -8386,9 +8408,24 @@ struct state_functions {
 
 	void rally_unit(unit_t* u, const unit_t* factory_unit) {
 		if (!unit_is_factory(factory_unit)) return;
+		#ifdef OPENBW_MAC_LOBBY
+		if (desktop_rally(u,factory_unit)) return;
+#endif
 		auto target = factory_unit->building.rally;
 		if (target.unit == factory_unit) return;
+#ifdef OPENBW_MAC_LOBBY
+		if (u->owner == 0 && ut_worker(u) && target.unit && (unit_is_mineral_field(target.unit) || unit_can_gather_gas(u,target.unit))) {
+			set_unit_order(u,get_default_gather_order(u,target.unit),target.unit);
+			return;
+		}
+#endif
 		if (target.pos.x) {
+#ifdef OPENBW_MAC_LOBBY
+			if (u->owner==0 && target.unit && target.unit->owner==0 && unit_provides_space(target.unit) && unit_can_load_target(target.unit,u)){
+				set_unit_order(u,get_order_type(Orders::EnterTransport),target.unit);
+				return;
+			}
+#endif
 			if (target.unit && target.unit->owner == u->owner) {
 				set_unit_order(u, get_order_type(Orders::Follow), target.unit);
 			} else {
@@ -17681,7 +17718,32 @@ struct state_functions {
 		return false;
 	}
 
-	bool unit_can_build(const unit_t* u, const unit_type_t* unit_type) const {
+	// Optional diagnostics for UI queries. Keep prerequisite checks in the
+	// same branches as the simulation, including replacement structures.
+	struct production_requirements {
+		a_vector<UnitTypes> buildings;
+		UnitTypes addon = UnitTypes::None;
+		TechTypes research = TechTypes::None;
+	};
+
+	bool has_production_requirements(const unit_t* u, production_requirements* missing,
+			std::initializer_list<UnitTypes> structures, UnitTypes addon = UnitTypes::None) const {
+		bool ready = true;
+		if (addon != UnitTypes::None && !unit_has_addon(u, addon)) {
+			if (!missing) return false;
+			missing->addon = addon;
+			ready = false;
+		}
+		for (auto type : structures) {
+			if (player_has_completed_unit(u->owner, type)) continue;
+			if (!missing) return false;
+			missing->buildings.push_back(type);
+			ready = false;
+		}
+		return ready;
+	}
+
+	bool unit_can_build(const unit_t* u, const unit_type_t* unit_type, production_requirements* missing = nullptr, bool plan_after_construction = false) const {
 		if (!u_completed(u)) return false;
 		if (unit_is_disabled(u)) return false;
 		if (u_hallucination(u)) return false;
@@ -17701,8 +17763,7 @@ struct state_functions {
 			if (!unit_is(u, UnitTypes::Terran_Barracks)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Covert_Ops)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Academy)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Covert_Ops, UnitTypes::Terran_Academy})) return false;
 			return true;
 		case UnitTypes::Terran_Vulture:
 			if (!unit_is(u, UnitTypes::Terran_Factory)) return false;
@@ -17713,13 +17774,13 @@ struct state_functions {
 			if (!unit_is(u, UnitTypes::Terran_Factory)) return false;
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Armory)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Armory})) return false;
 			return true;
 		case UnitTypes::Terran_Siege_Tank_Tank_Mode:
 			if (!unit_is(u, UnitTypes::Terran_Factory)) return false;
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
-			if (!unit_has_addon(u, UnitTypes::Terran_Machine_Shop)) return false;
+			if (!has_production_requirements(u, missing, {}, UnitTypes::Terran_Machine_Shop)) return false;
 			return true;
 		case UnitTypes::Terran_SCV:
 			if (!unit_is(u, UnitTypes::Terran_Command_Center)) return false;
@@ -17735,27 +17796,25 @@ struct state_functions {
 			if (!unit_is(u, UnitTypes::Terran_Starport)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!unit_has_addon(u, UnitTypes::Terran_Control_Tower)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility}, UnitTypes::Terran_Control_Tower)) return false;
 			return true;
 		case UnitTypes::Terran_Dropship:
 			if (!unit_is(u, UnitTypes::Terran_Starport)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!unit_has_addon(u, UnitTypes::Terran_Control_Tower)) return false;
+			if (!has_production_requirements(u, missing, {}, UnitTypes::Terran_Control_Tower)) return false;
 			return true;
 		case UnitTypes::Terran_Battlecruiser:
 			if (!unit_is(u, UnitTypes::Terran_Starport)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!unit_has_addon(u, UnitTypes::Terran_Control_Tower)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Physics_Lab)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Physics_Lab}, UnitTypes::Terran_Control_Tower)) return false;
 			return true;
 		case UnitTypes::Terran_Firebat:
 			if (!unit_is(u, UnitTypes::Terran_Barracks)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Academy)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Academy})) return false;
 			return true;
 		case UnitTypes::Terran_Nuclear_Missile:
 			if (!unit_is(u, UnitTypes::Terran_Nuclear_Silo)) return false;
@@ -17766,26 +17825,25 @@ struct state_functions {
 			if (!unit_is(u, UnitTypes::Terran_Barracks)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Academy)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Academy})) return false;
 			return true;
 		case UnitTypes::Terran_Valkyrie:
 			if (!unit_is(u, UnitTypes::Terran_Starport)) return false;
 			if (unit_is_building_addon(u) || unit_is_building_protoss_thing(u)) return false;
 			if (!u_grounded_building(u)) return false;
-			if (!unit_has_addon(u, UnitTypes::Terran_Control_Tower)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Armory)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Armory}, UnitTypes::Terran_Control_Tower)) return false;
 			return true;
 		case UnitTypes::Zerg_Zergling:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Spawning_Pool)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Spawning_Pool})) return false;
 			return true;
 		case UnitTypes::Zerg_Hydralisk:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hydralisk_Den)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hydralisk_Den})) return false;
 			return true;
 		case UnitTypes::Zerg_Ultralisk:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Ultralisk_Cavern)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Ultralisk_Cavern})) return false;
 			return true;
 		case UnitTypes::Zerg_Drone:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
@@ -17795,23 +17853,23 @@ struct state_functions {
 			return true;
 		case UnitTypes::Zerg_Mutalisk:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Spire) && !player_has_unit(owner, UnitTypes::Zerg_Greater_Spire)) return false;
+			if (!player_has_unit(owner, UnitTypes::Zerg_Greater_Spire) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Spire})) return false;
 			return true;
 		case UnitTypes::Zerg_Guardian:
 			if (!unit_is(u, UnitTypes::Zerg_Mutalisk)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Greater_Spire)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Greater_Spire})) return false;
 			return true;
 		case UnitTypes::Zerg_Queen:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Queens_Nest)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Queens_Nest})) return false;
 			return true;
 		case UnitTypes::Zerg_Defiler:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Defiler_Mound)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Defiler_Mound})) return false;
 			return true;
 		case UnitTypes::Zerg_Scourge:
 			if (!unit_is(u, UnitTypes::Zerg_Larva)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Spire) && !player_has_unit(owner, UnitTypes::Zerg_Greater_Spire)) return false;
+			if (!player_has_unit(owner, UnitTypes::Zerg_Greater_Spire) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Spire})) return false;
 			return true;
 		case UnitTypes::Zerg_Infested_Terran:
 			if (!unit_is(u, UnitTypes::Zerg_Infested_Command_Center)) return false;
@@ -17819,11 +17877,14 @@ struct state_functions {
 			return true;
 		case UnitTypes::Zerg_Devourer:
 			if (!unit_is(u, UnitTypes::Zerg_Mutalisk)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Greater_Spire)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Greater_Spire})) return false;
 			return true;
 		case UnitTypes::Zerg_Lurker:
 			if (!unit_is(u, UnitTypes::Zerg_Hydralisk)) return false;
-			if (!player_has_researched(owner, TechTypes::Lurker_Aspect)) return false;
+			if (!player_has_researched(owner, TechTypes::Lurker_Aspect)) {
+				if (missing) missing->research = TechTypes::Lurker_Aspect;
+				return false;
+			}
 			return true;
 		case UnitTypes::Protoss_Probe:
 			if (!unit_is(u, UnitTypes::Protoss_Nexus)) return false;
@@ -17834,11 +17895,11 @@ struct state_functions {
 			return true;
 		case UnitTypes::Protoss_Dragoon:
 			if (!unit_is(u, UnitTypes::Protoss_Gateway)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Cybernetics_Core)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Cybernetics_Core})) return false;
 			return true;
 		case UnitTypes::Protoss_High_Templar:
 			if (!unit_is(u, UnitTypes::Protoss_Gateway)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Templar_Archives)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Templar_Archives})) return false;
 			return true;
 		case UnitTypes::Protoss_Shuttle:
 			if (!unit_is(u, UnitTypes::Protoss_Robotics_Facility)) return false;
@@ -17848,11 +17909,11 @@ struct state_functions {
 			return true;
 		case UnitTypes::Protoss_Arbiter:
 			if (!unit_is(u, UnitTypes::Protoss_Stargate)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Arbiter_Tribunal)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Arbiter_Tribunal})) return false;
 			return true;
 		case UnitTypes::Protoss_Carrier:
 			if (!unit_is(u, UnitTypes::Protoss_Stargate)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Fleet_Beacon)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Fleet_Beacon})) return false;
 			return true;
 		case UnitTypes::Protoss_Interceptor:
 			if (!unit_is_carrier(u)) return false;
@@ -17860,7 +17921,7 @@ struct state_functions {
 			return true;
 		case UnitTypes::Protoss_Reaver:
 			if (!unit_is(u, UnitTypes::Protoss_Robotics_Facility)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Robotics_Support_Bay)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Robotics_Support_Bay})) return false;
 			return true;
 		case UnitTypes::Protoss_Scarab:
 			if (!unit_is_reaver(u)) return false;
@@ -17868,58 +17929,58 @@ struct state_functions {
 			return true;
 		case UnitTypes::Protoss_Observer:
 			if (!unit_is(u, UnitTypes::Protoss_Robotics_Facility)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Observatory)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Observatory})) return false;
 			return true;
 		case UnitTypes::Protoss_Corsair:
 			if (!unit_is(u, UnitTypes::Protoss_Stargate)) return false;
 			return true;
 		case UnitTypes::Protoss_Dark_Templar:
 			if (!unit_is(u, UnitTypes::Protoss_Gateway)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Templar_Archives)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Templar_Archives})) return false;
 			return true;
 		case UnitTypes::Terran_Command_Center:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
 			return true;
 		case UnitTypes::Terran_Comsat_Station:
 			if (!unit_is(u, UnitTypes::Terran_Command_Center)) return false;
 			if (unit_addon(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Academy)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Academy})) return false;
 			return true;
 		case UnitTypes::Terran_Nuclear_Silo:
 			if (!unit_is(u, UnitTypes::Terran_Command_Center)) return false;
 			if (unit_addon(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Covert_Ops)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Covert_Ops})) return false;
 			return true;
 		case UnitTypes::Terran_Supply_Depot:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
 			return true;
 		case UnitTypes::Terran_Refinery:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
 			return true;
 		case UnitTypes::Terran_Barracks:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Command_Center)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Command_Center})) return false;
 			return true;
 		case UnitTypes::Terran_Academy:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Barracks)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Barracks})) return false;
 			return true;
 		case UnitTypes::Terran_Factory:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Barracks)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Barracks})) return false;
 			return true;
 		case UnitTypes::Terran_Starport:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Factory)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Factory})) return false;
 			return true;
 		case UnitTypes::Terran_Control_Tower:
 			if (!unit_is(u, UnitTypes::Terran_Starport)) return false;
@@ -17928,8 +17989,8 @@ struct state_functions {
 			return true;
 		case UnitTypes::Terran_Science_Facility:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Starport)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Starport})) return false;
 			return true;
 		case UnitTypes::Terran_Covert_Ops:
 			if (!unit_is(u, UnitTypes::Terran_Science_Facility)) return false;
@@ -17948,23 +18009,23 @@ struct state_functions {
 			return true;
 		case UnitTypes::Terran_Engineering_Bay:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Command_Center)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Command_Center})) return false;
 			return true;
 		case UnitTypes::Terran_Armory:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Factory)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Factory})) return false;
 			return true;
 		case UnitTypes::Terran_Missile_Turret:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Engineering_Bay)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Engineering_Bay})) return false;
 			return true;
 		case UnitTypes::Terran_Bunker:
 			if (!unit_is(u, UnitTypes::Terran_SCV)) return false;
-			if (unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Barracks)) return false;
+			if (!plan_after_construction && unit_is(u, UnitTypes::Terran_SCV) && u->order_type->id == Orders::ConstructingBuilding) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Barracks})) return false;
 			return true;
 		case UnitTypes::Zerg_Hatchery:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
@@ -17972,58 +18033,58 @@ struct state_functions {
 			return true;
 		case UnitTypes::Zerg_Lair:
 			if (!unit_is(u, UnitTypes::Zerg_Hatchery)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Spawning_Pool)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Spawning_Pool})) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			return true;
 		case UnitTypes::Zerg_Hive:
 			if (!unit_is(u, UnitTypes::Zerg_Lair)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Queens_Nest)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Queens_Nest})) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			return true;
 		case UnitTypes::Zerg_Spawning_Pool:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hatchery) && !player_has_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!player_has_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Hatchery})) return false;
 			return true;
 		case UnitTypes::Zerg_Hydralisk_Den:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Spawning_Pool)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Spawning_Pool})) return false;
 			return true;
 		case UnitTypes::Zerg_Defiler_Mound:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 			return true;
 		case UnitTypes::Zerg_Greater_Spire:
 			if (!unit_is(u, UnitTypes::Zerg_Spire)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 			return true;
 		case UnitTypes::Zerg_Queens_Nest:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 			return true;
 		case UnitTypes::Zerg_Evolution_Chamber:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hatchery) && !player_has_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!player_has_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Hatchery})) return false;
 			return true;
 		case UnitTypes::Zerg_Ultralisk_Cavern:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 			return true;
 		case UnitTypes::Zerg_Spire:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 			return true;
 		case UnitTypes::Zerg_Nydus_Canal:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
 			if (u_burrowed(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 			return true;
 		case UnitTypes::Zerg_Creep_Colony:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
@@ -18031,11 +18092,11 @@ struct state_functions {
 			return true;
 		case UnitTypes::Zerg_Spore_Colony:
 			if (!unit_is(u, UnitTypes::Zerg_Creep_Colony)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Evolution_Chamber)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Evolution_Chamber})) return false;
 			return true;
 		case UnitTypes::Zerg_Sunken_Colony:
 			if (!unit_is(u, UnitTypes::Zerg_Creep_Colony)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Spawning_Pool)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Spawning_Pool})) return false;
 			return true;
 		case UnitTypes::Zerg_Extractor:
 			if (!unit_is(u, UnitTypes::Zerg_Drone)) return false;
@@ -18045,7 +18106,7 @@ struct state_functions {
 			return true;
 		case UnitTypes::Protoss_Robotics_Facility:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Cybernetics_Core)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Cybernetics_Core})) return false;
 			return true;
 		case UnitTypes::Protoss_Pylon:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
@@ -18055,52 +18116,51 @@ struct state_functions {
 			return true;
 		case UnitTypes::Protoss_Observatory:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Robotics_Facility)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Robotics_Facility})) return false;
 			return true;
 		case UnitTypes::Protoss_Gateway:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Nexus)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Nexus})) return false;
 			return true;
 		case UnitTypes::Protoss_Photon_Cannon:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Forge)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Forge})) return false;
 			return true;
 		case UnitTypes::Protoss_Citadel_of_Adun:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Cybernetics_Core)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Cybernetics_Core})) return false;
 			return true;
 		case UnitTypes::Protoss_Cybernetics_Core:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Gateway)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Gateway})) return false;
 			return true;
 		case UnitTypes::Protoss_Templar_Archives:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Citadel_of_Adun)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Citadel_of_Adun})) return false;
 			return true;
 		case UnitTypes::Protoss_Forge:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Nexus)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Nexus})) return false;
 			return true;
 		case UnitTypes::Protoss_Stargate:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Cybernetics_Core)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Cybernetics_Core})) return false;
 			return true;
 		case UnitTypes::Protoss_Fleet_Beacon:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Stargate)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Stargate})) return false;
 			return true;
 		case UnitTypes::Protoss_Arbiter_Tribunal:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Stargate)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Templar_Archives)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Stargate, UnitTypes::Protoss_Templar_Archives})) return false;
 			return true;
 		case UnitTypes::Protoss_Robotics_Support_Bay:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Robotics_Facility)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Robotics_Facility})) return false;
 			return true;
 		case UnitTypes::Protoss_Shield_Battery:
 			if (!unit_is(u, UnitTypes::Protoss_Probe)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Protoss_Gateway)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Gateway})) return false;
 			return true;
 		default:
 			return false;
@@ -18561,6 +18621,10 @@ struct state_functions {
 	}
 
 	bool unit_can_research(const unit_t* u, const tech_type_t* tech) const {
+		return check_research(u, tech, nullptr);
+	}
+
+	bool check_research(const unit_t* u, const tech_type_t* tech, production_requirements* missing) const {
 		if (!u_completed(u)) return false;
 		if (u_hallucination(u)) return false;
 		if (unit_is_disabled(u)) return false;
@@ -18650,7 +18714,7 @@ struct state_functions {
 			return true;
 		case TechTypes::Lurker_Aspect:
 			if (!unit_is(u, UnitTypes::Zerg_Hydralisk_Den)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			return true;
 		case TechTypes::Psionic_Storm:
@@ -18696,6 +18760,10 @@ struct state_functions {
 	}
 
 	bool unit_can_upgrade(const unit_t* u, const upgrade_type_t* upgrade) const {
+		return check_upgrade(u, upgrade, nullptr);
+	}
+
+	bool check_upgrade(const unit_t* u, const upgrade_type_t* upgrade, production_requirements* missing) const {
 		if (!u_completed(u)) return false;
 		if (u_hallucination(u)) return false;
 		if (unit_is_disabled(u)) return false;
@@ -18708,7 +18776,7 @@ struct state_functions {
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Terran_Infantry_Armor) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility})) return false;
 			}
 			return true;
 		case UpgradeTypes::Terran_Vehicle_Plating:
@@ -18716,7 +18784,7 @@ struct state_functions {
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Terran_Vehicle_Plating) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility})) return false;
 			}
 			return true;
 		case UpgradeTypes::Terran_Ship_Plating:
@@ -18724,7 +18792,7 @@ struct state_functions {
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Terran_Ship_Plating) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility})) return false;
 			}
 			return true;
 		case UpgradeTypes::Zerg_Carapace:
@@ -18732,10 +18800,10 @@ struct state_functions {
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			switch (player_upgrade_level(owner, UpgradeTypes::Zerg_Carapace)) {
 			case 1:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 				break;
 			case 2:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 				break;
 			}
 			return true;
@@ -18744,10 +18812,10 @@ struct state_functions {
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			switch (player_upgrade_level(owner, UpgradeTypes::Zerg_Flyer_Carapace)) {
 			case 1:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 				break;
 			case 2:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 				break;
 			}
 			return true;
@@ -18755,14 +18823,14 @@ struct state_functions {
 			if (!unit_is(u, UnitTypes::Protoss_Forge)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Protoss_Ground_Armor) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Protoss_Templar_Archives)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Templar_Archives})) return false;
 			}
 			return true;
 		case UpgradeTypes::Protoss_Air_Armor:
 			if (!unit_is(u, UnitTypes::Protoss_Cybernetics_Core)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Protoss_Air_Armor) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Protoss_Fleet_Beacon)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Fleet_Beacon})) return false;
 			}
 			return true;
 		case UpgradeTypes::Terran_Infantry_Weapons:
@@ -18770,7 +18838,7 @@ struct state_functions {
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Terran_Infantry_Weapons) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility})) return false;
 			}
 			return true;
 		case UpgradeTypes::Terran_Vehicle_Weapons:
@@ -18778,7 +18846,7 @@ struct state_functions {
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Terran_Vehicle_Weapons) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility})) return false;
 			}
 			return true;
 		case UpgradeTypes::Terran_Ship_Weapons:
@@ -18786,7 +18854,7 @@ struct state_functions {
 			if (!u_grounded_building(u)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Terran_Ship_Weapons) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Terran_Science_Facility)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Terran_Science_Facility})) return false;
 			}
 			return true;
 		case UpgradeTypes::Zerg_Melee_Attacks:
@@ -18794,10 +18862,10 @@ struct state_functions {
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			switch (player_upgrade_level(owner, UpgradeTypes::Zerg_Melee_Attacks)) {
 			case 1:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 				break;
 			case 2:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 				break;
 			}
 			return true;
@@ -18806,10 +18874,10 @@ struct state_functions {
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			switch (player_upgrade_level(owner, UpgradeTypes::Zerg_Missile_Attacks)) {
 			case 1:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 				break;
 			case 2:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 				break;
 			}
 			return true;
@@ -18818,10 +18886,10 @@ struct state_functions {
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			switch (player_upgrade_level(owner, UpgradeTypes::Zerg_Flyer_Attacks)) {
 			case 1:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Lair) && !player_has_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!player_has_unit(owner, UnitTypes::Zerg_Hive) && !has_production_requirements(u, missing, {UnitTypes::Zerg_Lair})) return false;
 				break;
 			case 2:
-				if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 				break;
 			}
 			return true;
@@ -18829,21 +18897,21 @@ struct state_functions {
 			if (!unit_is(u, UnitTypes::Protoss_Forge)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Protoss_Ground_Weapons) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Protoss_Templar_Archives)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Templar_Archives})) return false;
 			}
 			return true;
 		case UpgradeTypes::Protoss_Air_Weapons:
 			if (!unit_is(u, UnitTypes::Protoss_Cybernetics_Core)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Protoss_Air_Weapons) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Protoss_Fleet_Beacon)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Fleet_Beacon})) return false;
 			}
 			return true;
 		case UpgradeTypes::Protoss_Plasma_Shields:
 			if (!unit_is(u, UnitTypes::Protoss_Forge)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
 			if (player_upgrade_level(owner, UpgradeTypes::Protoss_Plasma_Shields) != 0) {
-				if (!player_has_completed_unit(owner, UnitTypes::Protoss_Cybernetics_Core)) return false;
+				if (!has_production_requirements(u, missing, {UnitTypes::Protoss_Cybernetics_Core})) return false;
 			}
 			return true;
 		case UpgradeTypes::U_238_Shells:
@@ -18900,7 +18968,7 @@ struct state_functions {
 		case UpgradeTypes::Adrenal_Glands:
 			if (!unit_is(u, UnitTypes::Zerg_Spawning_Pool)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Zerg_Hive)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Zerg_Hive})) return false;
 			return true;
 		case UpgradeTypes::Muscular_Augments:
 			if (!unit_is(u, UnitTypes::Zerg_Hydralisk_Den)) return false;
@@ -18990,7 +19058,7 @@ struct state_functions {
 		case UpgradeTypes::Charon_Boosters:
 			if (!unit_is(u, UnitTypes::Terran_Machine_Shop)) return false;
 			if (unit_is_constructing(u) || unit_is_researching(u) || unit_is_upgrading(u)) return false;
-			if (!player_has_completed_unit(owner, UnitTypes::Terran_Armory)) return false;
+			if (!has_production_requirements(u, missing, {UnitTypes::Terran_Armory})) return false;
 			return true;
 		default:
 			return false;
@@ -20154,6 +20222,7 @@ struct game_load_functions : state_functions {
 		int starting_units = 0;
 		int resource_type = 0;
 		int starting_minerals = 50;
+		unsigned swap_start = 0;
 		bool create_no_units = false;
 		bool load_preplaced_hangars = false;
 	};
@@ -22328,6 +22397,8 @@ struct game_load_functions : state_functions {
 			}
 		}
 
+		if (setup_info.swap_start && setup_info.swap_start < 8 && game_st.start_locations[setup_info.swap_start] != xy{})
+			std::swap(game_st.start_locations[0], game_st.start_locations[setup_info.swap_start]);
 		for (auto& v : st.players) v.initially_active = false;
 		for (int p : active_players()) {
 			st.players[p].initially_active = true;

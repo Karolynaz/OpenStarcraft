@@ -166,6 +166,7 @@ int main() {
     front.play=false;
 
     {
+        port3ds::OrbitArt orbit_art;front.transition=0;
         port3ds::UiArt art;port3ds::MenuAnimation animation;const bool art_ok=assets_ready && art.load((std::string(root)+"ui/menu.bin").c_str()) && animation.load((std::string(root)+"ui/animations.bin").c_str());
         port3ds::Audio briefing_audio,story_audio;briefing_audio.set_volume(front.music_volume,front.effects_volume);story_audio.set_volume(front.music_volume,front.effects_volume);unsigned story_music_race=~0u;unsigned spoken_mission=~0u,spoken_page=~0u,spoken_voice=~0u,spoken_serial=~0u,spoken_group=~0u;int touch_y=-1;std::string animation_path=std::string(root)+"ui/animations.bin";
         C2D_Prepare();u64 last=now_us();
@@ -192,7 +193,7 @@ int main() {
             if((down&KEY_START) && front.rich_briefing && front.dialog==port3ds::Frontend::Dialog::briefing)front.activate(116);
             if(down&KEY_Y){
                 if(front.dialog==port3ds::Frontend::Dialog::load_slots){
-                    front.activate(front.hover);
+                    front.activate(130);
                     watching=front.load_requested_slot<5;
                 }else front.replay_briefing();
             }
@@ -243,8 +244,21 @@ int main() {
             if(front.quit)break;
             if(front.screen==port3ds::Frontend::Screen::custom && front.preview_dirty){front.preview_dirty=false;port3ds::Engine::preview_map(root,front.map_path().c_str(),front.preview);if(front.preview.valid)art.preview(front.preview.pixels.data());last=now_us();}
             if(down&KEY_DUP)front.direction(0);if(down&KEY_DRIGHT)front.direction(1);if(down&KEY_DDOWN)front.direction(2);if(down&KEY_DLEFT)front.direction(3);
-            if(front.load){front.load=false;scan_slots();for(unsigned i=0;i<5;++i){front.load_labels[i]=save_slots.slots[i].label;front.load_short_labels[i]=save_slots.slots[i].short_label;front.load_enabled[i]=save_slots.slots[i].available;}front.dialog=port3ds::Frontend::Dialog::load_slots;front.x=160;front.y=72;front.hover=120;}
-            if(front.load_requested_slot<5){const auto slot=front.load_requested_slot;front.load_requested_slot=~0u;if(find_save(slot,restore_path,restore_info,front.error,sizeof front.error)){launch_scenario=int(restore_info.scenario);match_setup=restore_info.setup;pending_restore=true;front.dialog=port3ds::Frontend::Dialog::none;break;}watching=false;front.dialog=port3ds::Frontend::Dialog::error;}
+            if(front.load){
+                front.load=false;
+                scan_slots();
+                for(unsigned i=0;i<port3ds::SaveSlots::count;++i){
+                    const auto& slot=save_slots.slots[i];
+                    front.load_enabled[i]=slot.available;
+                    front.slot_info[i]=slot.info;
+                    if(!slot.available)continue;
+                    struct stat st{};
+                    stat(slot.path.c_str(),&st);
+                    front.load_labels[i]=orbit::save_details(i,slot.info,st.st_mtime);
+                }
+                front.open_slots();
+            }
+            if(front.load_requested_slot<5){watching=watching || front.replay_picker;const auto slot=front.load_requested_slot;front.load_requested_slot=~0u;if(find_save(slot,restore_path,restore_info,front.error,sizeof front.error)){launch_scenario=int(restore_info.scenario);match_setup=restore_info.setup;pending_restore=true;front.dialog=port3ds::Frontend::Dialog::none;break;}watching=false;front.dialog=port3ds::Frontend::Dialog::error;}
             if(front.play){if(front.briefing_loading){
                 C3D_FrameBegin(C3D_FRAME_SYNCDRAW);C2D_TextBufClear(text_buf);C2D_TargetClear(top,C2D_Color32(0,0,0,255));C2D_SceneBegin(top);port3ds::draw_campaign_top(front,presentation_art,text_buf);
                 C2D_TargetClear(bottom,C2D_Color32(0,0,0,255));C2D_SceneBegin(bottom);port3ds::draw_campaign_bottom(front,presentation_art,art,text_buf,animation,unsigned(now/125000));C3D_FrameEnd(0);C3D_FrameSync();presentation_art.clear();
@@ -253,7 +267,7 @@ int main() {
             C2D_TargetClear(top,C2D_Color32(0,0,0,255));C2D_SceneBegin(top);C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
             if(front.rich_briefing && front.presentation())port3ds::draw_campaign_top(front,presentation_art,text_buf);else port3ds::draw_frontend_top(front,art,text_buf);
             C2D_TargetClear(bottom,C2D_Color32(0,0,0,255));C2D_SceneBegin(bottom);
-            if(front.rich_briefing && front.presentation())port3ds::draw_campaign_bottom(front,presentation_art,art,text_buf,animation,unsigned(now/125000));else port3ds::draw_frontend(front,art,animation,text_buf,unsigned(now/125000));
+            if(front.rich_briefing && front.presentation())port3ds::draw_campaign_bottom(front,presentation_art,art,text_buf,animation,unsigned(now/125000));else port3ds::draw_frontend(front,orbit_art,art,animation,text_buf,unsigned(now/125000));
             C3D_FrameEnd(0);
         }
     }

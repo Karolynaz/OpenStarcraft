@@ -45,7 +45,7 @@ struct PlayerView {
 struct PlacementView { int x = 0, y = 0, width = 0, height = 0; bool valid = false; };
 struct SelectionSummary {
     unsigned count=0;
-    bool own=false,workers_only=false,production=false;
+    bool own=false,workers_only=false,production=false,eggs_only=false;
 };
 struct AlertView {
     std::uint32_t frame=0;
@@ -64,17 +64,18 @@ struct Snapshot {
     int selected_energy=0,selected_max_energy=0,work_frames=0;
     bool selected_building=false,selected_larva=false,workers_only=false;
     SelectionKind selection = SelectionKind::none;
-    std::array<PlayerView,3> players{};
+    std::array<PlayerView,lobby_slots> players{};
     int winner = -1;
     bool observer = false, benchmark = false,campaign=false,scripted=false;
     unsigned alert_frame=0;int alert_x=0,alert_y=0;
+    unsigned speaker=228,radio_serial=0,radio_frames=0;
     std::string objectives,transmission,next_scenario;unsigned mission_camera_serial=0;int mission_camera_x=0,mission_camera_y=0;
     unsigned battle_seconds=0,end_reason=0,score[2]{};
     bool countdown_active=false;unsigned countdown_seconds=0;
     unsigned human_race=1,units_completed=0,buildings_completed=0;
     unsigned minerals_gathered=0,gas_gathered=0;
 };
-struct SoundEvent { unsigned id = 0; int x = 0, y = 0; };
+struct SoundEvent { unsigned id = 0; int x = 0, y = 0; unsigned line=0,speaker=228,duration=0,serial=0; };
 struct UnitMarker {int x,y;unsigned owner;bool selected;};
 struct UnitView {
     int x = 0, y = 0;
@@ -87,6 +88,10 @@ struct UnitView {
     int shields=0,max_shields=0; unsigned fighters=0;
     unsigned order=0;int energy=0;bool burrowed=false;unsigned carried_powerup=0;bool disabled=false;
     int max_energy=0,bar_width=0,bar_y=0;
+#ifdef OPENBW_MAC_LOBBY
+    unsigned member_id=0;
+    const char* member_name=nullptr;
+#endif
 };
 constexpr unsigned selection_bar_image=65385;
 constexpr unsigned group_wireframe_image=65386;
@@ -120,7 +125,8 @@ struct TickPhases {
 };
 class Engine {
 public:
-    static bool preview_map(const char* data_root,const char* map_path,MapPreview& output);
+    static bool saved_map_info(const char* path,MapPreview& output);
+    static bool preview_map(const char* data_root,const char* map_path,MapPreview& output,bool metadata_only=false);
     Engine();
     ~Engine();
     void unload();
@@ -141,16 +147,20 @@ public:
     enum class Cheat : int { money=1, reveal, fast_build, invincible, upgrades, win, lose };
     bool cheat(Cheat);
     static bool parse_cheat(const char* text, Cheat& out);
+    void enable_desktop_orders();
     bool tick();
     void advance_wall_time(std::uint64_t microseconds);
     // A null clock disables phase profiling (the default).
     void set_profiling_clock(std::uint64_t (*clock_us)()) { profile_clock_=clock_us; }
     TickPhases take_tick_phases() { const auto r=phases_; phases_={}; return r; }
+    unsigned request_help(int x,int y);
+    bool set_alliance(unsigned player, bool allied);
     unsigned abilities(MenuOption* output,unsigned capacity) const;
     void movement_options(MenuOption* output)const;
     unsigned select_area(int x,int y,int width,int height);
     // Desktop shift-click/shift-drag: add a unit (or remove it when already
     // selected) / add the own units in a rectangle to the current selection.
+    unsigned focus_type(unsigned type);
     unsigned toggle_select(int world_x,int world_y);
     unsigned add_area(int x,int y,int width,int height);
     SpriteView portrait()const;
@@ -161,6 +171,7 @@ public:
     unsigned dropped_sounds() const;
     Snapshot snapshot(bool count_units=true,bool include_campaign_text=true) const;
     const std::string& campaign_objectives() const;
+    std::string campaign_line(unsigned id)const;
     const std::string& campaign_transmission() const;
     AlertView latest_alert() const;
     std::uint64_t view_revision() const { return view_revision_; }
@@ -185,6 +196,12 @@ public:
     void clear_selection();
     unsigned select_army(int camera_x, int camera_y,int width=400,int height=240);
     unsigned select_workers(int camera_x=-1,int camera_y=-1,int width=400,int height=240);
+    // Keep the former portrait slot for older desktop replays.
+#ifdef OPENBW_MAC_LOBBY
+    static constexpr unsigned portrait_group=10, group_count=11;
+#else
+    static constexpr unsigned group_count=10;
+#endif
     bool store_group(unsigned slot);
     bool recall_group(unsigned slot, int* center_x = nullptr, int* center_y = nullptr);
     bool observer_focus(int& x, int& y) const;
@@ -229,6 +246,25 @@ public:
     std::uint32_t terrain_signature() const;
     // Desktop renderer access: read-only native bwgame::state and the unit
     // indices of the current selection. Never used by the 3DS build.
+#ifdef OPENBW_MAC_LOBBY
+    struct CombatScore { unsigned kills=0,razed=0,unit_points=0,building_points=0; };
+    CombatScore combat_score(unsigned player) const;
+    unsigned action_count() const;
+    bool select_member(unsigned id, bool temporary, bool record, bool hold_march=false,bool same_type=false);
+    enum DesktopEdit : unsigned { append_id, remove_id, add_group, steal_group, movement_mode };
+    bool desktop_edit(unsigned op,unsigned value);
+    unsigned group_size(unsigned slot) const;
+    struct Waypoint { int x=0,y=0; unsigned target=0; };
+    struct Route { unsigned count=0; Waypoint points[8]{}; };
+    struct UnitPolicy {
+        unsigned id=0,repeat=0,spell=0,unload_until=0;
+        Route army,workers;
+    };
+    enum Control { rally_path, worker_path, toggle_spell, repeat_train, swap_queue, automation, drop_one };
+    bool control(unsigned op,unsigned id,int x=0,int y=0);
+    const UnitPolicy* policy(unsigned id)const;
+    unsigned tasks(unsigned id)const;
+#endif
     const void* native_state() const;
     std::size_t selected_indices(unsigned* output,std::size_t capacity) const;
 private:

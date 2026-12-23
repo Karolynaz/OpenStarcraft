@@ -16,14 +16,20 @@ class BattleAI {
   xy target{};std::array<KnownBuilding,16> known{};
   static_vector<unit_id_32,Engine::unit_capacity> previous;
  };
- std::array<Side,3> sides_{};
- std::array<bool,3> active_{{true,true,false}};bool custom_=false,gas_=false;
- int winner_=-1;bool observing_=false;std::array<unsigned,3> teams_{{0,1,2}};
- bool hostile(unsigned p,unsigned other)const{return other<3 && p!=other && active_[other] && teams_[p]!=teams_[other];}
+ std::array<Side,lobby_slots> sides_{};
+ std::array<bool,lobby_slots> active_{{true,true,false}};bool custom_=false,gas_=false;
+ int winner_=-1;bool observing_=false;std::array<unsigned,lobby_slots> teams_{{0,1,2}};
+ bool improved_melee_=true;
+ unsigned pace_=0;
+ bool hostile(const state& st,unsigned p,unsigned other)const{
+  return other<lobby_slots && p!=other && active_[other] && !st.alliances[p][other];
+ }
  static bool idle(const unit_t* u){auto o=u->order_type->id;return o==Orders::PlayerGuard || o==Orders::Guard || o==Orders::Stop || o==Orders::Nothing || o==u->unit_type->return_to_idle->id;}
  static xy spiral(unsigned n){unsigned r=1;while(n>=8*r){n-=8*r;++r;}const int k=n%(2*r),d=r;switch(n/(2*r)){case 0:return {d,-d+k};case 1:return {d-k,d};case 2:return {-d,d-k};default:return {-d+k,-d};}}
  void update(game_player& player,unsigned owner){
-  auto& side=sides_[owner];const auto profile=ai_profile(side.difficulty);if(!side.enabled || player.st().current_frame%profile.think_frames)return;
+  auto& side=sides_[owner];auto profile=ai_profile(side.difficulty);if(!side.enabled || player.st().current_frame%profile.think_frames)return;
+  if(pace_==1){profile.first_attack/=2;profile.wave_delay=profile.wave_delay*2/3;}
+  if(pace_==2){profile.first_attack+=24*90;profile.wave_size+=4;profile.workers+=2;}
   auto& f=player.funcs();auto& st=player.st();action_state state;action_functions a(st,state);
   const auto race=st.players[owner].race;const bool z=race==race_t::zerg,p=race==race_t::protoss;
   const auto base_type=z?UnitTypes::Zerg_Hatchery:p?UnitTypes::Protoss_Nexus:UnitTypes::Terran_Command_Center;
@@ -45,7 +51,7 @@ class BattleAI {
    else if(f.unit_is(u,UnitTypes::Zerg_Larva) && u->build_queue.empty())larvae.push_back(u);
    else if(f.u_completed(u) && !f.ut_building(u) && !f.ut_turret(u) && (f.unit_or_subunit_ground_weapon(u) || f.unit_or_subunit_air_weapon(u) || f.unit_is(u,UnitTypes::Terran_Medic) || f.unit_is(u,UnitTypes::Protoss_High_Templar) || f.unit_is(u,UnitTypes::Zerg_Queen) || f.unit_is(u,UnitTypes::Zerg_Defiler)))army.push_back(u);
   }
-  std::array<bool,3> enemies{};for(unsigned p=0;p<3;++p)enemies[p]=hostile(owner,p);
+  std::array<bool,lobby_slots> enemies{};for(unsigned p=0;p<lobby_slots;++p)enemies[p]=hostile(st,owner,p);
   xy known_target{};for(const auto& known:side.known)if(known.valid){known_target=known.position;break;}
   side.tactics.step(player,owner,base,enemies,side.difficulty,known_target);
   const bool island=side.tactics.island(),anti_air=side.tactics.seen_air()>=2;
@@ -99,6 +105,9 @@ class BattleAI {
    want(gas_type,gas_ && complete(UnitTypes::Terran_Barracks));
    want(UnitTypes::Terran_Academy,refinery && army.size()>=4);
    want(UnitTypes::Terran_Engineering_Bay,complete(UnitTypes::Terran_Academy));
+   // An army at its production cap cannot add a Goliath until it takes losses.
+   if(custom_ && improved_melee_ && anti_air)
+    want(UnitTypes::Terran_Missile_Turret,complete(UnitTypes::Terran_Engineering_Bay));
    want(UnitTypes::Terran_Factory,complete(UnitTypes::Terran_Engineering_Bay));
    want(UnitTypes::Terran_Armory,complete(UnitTypes::Terran_Factory));
    want(UnitTypes::Terran_Starport,complete(UnitTypes::Terran_Armory));
@@ -112,7 +121,7 @@ class BattleAI {
    int best=1536*1536;unit_t* patch=nullptr;
    for(auto* m:ptr(st.visible_units))if(f.unit_is_mineral_field(m) && !f.unit_dying(m) && m->building.resource.resource_count>=500 && f.is_reachable(base,m)){
     auto pos=m->sprite->position,d=pos-base->sprite->position;int distance=d.x*d.x+d.y*d.y;if(distance<512*512 || distance>=best)continue;
-    bool safe=true;for(unsigned other=0;other<3;++other)if(hostile(owner,other)){auto delta=pos-st.game->start_locations[other];if(delta.x*delta.x+delta.y*delta.y<640*640)safe=false;}
+    bool safe=true;for(unsigned other=0;other<lobby_slots;++other)if(hostile(st,owner,other)){auto delta=pos-st.game->start_locations[other];if(delta.x*delta.x+delta.y*delta.y<640*640)safe=false;}
     if(safe){best=distance;patch=m;}
    }
    if(patch){need=true;plan=base_type;build_center=patch->sprite->position;expansion=true;}
@@ -206,9 +215,10 @@ class BattleAI {
   // Retain only information actually seen by this side. An empty, visible
   // last-known location clears the record; hidden deaths do not leak to AI.
   auto sees=[&](const unit_t* e){return e && e->sprite && (e->sprite->visibility_flags&(1u<<owner)) && !f.unit_is_undetected(e,owner) && !f.unit_dying(e);};
-  for(auto& known:side.known)if(known.valid && f.player_position_is_visible(owner,known.position)){auto* e=f.get_unit(known.id);if(!sees(e) || e->sprite->position!=known.position)known.valid=false;}
+  // A destroyed gas building keeps its ID when it reverts to a neutral geyser.
+  for(auto& known:side.known)if(known.valid && f.player_position_is_visible(owner,known.position)){auto* e=f.get_unit(known.id);if(!sees(e) || (improved_melee_ && !hostile(st,owner,e->owner)) || e->sprite->position!=known.position)known.valid=false;}
   unit_t* threat=nullptr;int nearest=480*480;
-  for(auto* e:ptr(st.visible_units))if(e->owner<3 && hostile(owner,e->owner) && sees(e)){
+  for(auto* e:ptr(st.visible_units))if(e->owner<lobby_slots && hostile(st,owner,e->owner) && sees(e)){
    if(f.ut_building(e)){const auto id=f.get_unit_id_32(e);KnownBuilding* slot=nullptr;
     for(auto& known:side.known)if(known.valid && known.id==id){slot=&known;break;}
     if(!slot)for(auto& known:side.known)if(!known.valid){slot=&known;break;}
@@ -237,9 +247,18 @@ class BattleAI {
   }
  }
 public:
+ unsigned snapshot_slots()const{
+  for(unsigned i=3;i<lobby_slots;++i)if(active_[i])return lobby_slots;
+  return 3;
+ }
  template<class Archive> void transfer_snapshot(Archive& archive) {
-  archive.fields(active_,custom_,gas_,winner_,observing_,teams_);
-  for(auto& side:sides_){
+  // Short matches keep the original three-slot snapshot layout.
+  unsigned slots=snapshot_slots();
+  for(unsigned p=0;p<slots;++p)archive.fields(active_[p]);
+  archive.fields(custom_,gas_,winner_,observing_);
+  for(unsigned p=0;p<slots;++p)archive.fields(teams_[p]);
+  for(unsigned p=0;p<slots;++p){
+   auto& side=sides_[p];
    archive.fields(side.enabled,side.building,side.difficulty,side.builder,side.plan,
                   side.search,side.trained,side.built,side.waves,side.lost,side.researches,
                   side.build_frame,side.attack_frame,side.visited_starts,side.sector,
@@ -249,9 +268,31 @@ public:
   }
  }
  static constexpr unsigned unit_budget=ai_unit_budget;
- void reset(bool red,bool blue,bool gas=false,bool=false,bool=false){custom_=false;observing_=false;teams_={{0,1,2}};active_={{true,true,false}};gas_=gas;sides_={};sides_[0].enabled=red;sides_[1].enabled=blue;winner_=-1;}
- void configure(const MatchSetup& setup){custom_=true;observing_=setup.observer;teams_=setup.teams;gas_=true;sides_={};winner_=-1;for(unsigned p=0;p<3;++p){active_[p]=setup.races[p]>=0;sides_[p].enabled=(setup.observer || p!=0) && active_[p];sides_[p].difficulty=setup.side_difficulty[p]<0?setup.difficulty:setup.side_difficulty[p]==0?AiDifficulty::easy:AiDifficulty::medium;}}
- bool enabled(unsigned p)const{return p<3 && sides_[p].enabled;}
+ void reset(bool red,bool blue,bool gas=false,bool=false,bool=false){pace_=0;custom_=false;observing_=false;teams_={{0,1,2}};active_={{true,true,false}};gas_=gas;sides_={};sides_[0].enabled=red;sides_[1].enabled=blue;winner_=-1;}
+ void improved_melee(bool enabled){improved_melee_=enabled;}
+ unsigned assist(game_player& player,xy target){
+  auto& st=player.st();auto& f=player.funcs();action_state actions;action_functions a(st,actions);
+  unsigned sent=0;
+  for(unsigned p=1;p<lobby_slots;++p){
+   if(!enabled(p) || !st.alliances[0][p] || !st.alliances[p][0])continue;
+   unsigned n=0;
+   for(auto* u:ptr(st.player_units[p])){
+    if(f.unit_dead(u) || f.us_hidden(u) || !f.u_completed(u) || f.ut_worker(u) || f.ut_building(u) || f.ut_turret(u) || !idle(u) ||
+       !f.unit_or_subunit_ground_weapon(u) || sides_[p].tactics.reserved(f.get_unit_id_32(u)) || (!f.u_flying(u) && !f.is_reachable(u,target)))continue;
+    a.action_select(p,u);
+    if(a.action_order(p,a.get_order_type(Orders::AttackMove),target,nullptr,nullptr,false)){
+     ++sent;if(++n==6)break;
+    }
+   }
+  }
+  return sent;
+ }
+ void configure(const MatchSetup& setup){pace_=setup.pace;custom_=true;observing_=setup.observer;teams_=setup.teams;gas_=true;sides_={};winner_=-1;for(unsigned p=0;p<lobby_slots;++p){active_[p]=setup.races[p]>=0;sides_[p].enabled=(setup.observer || p!=0) && active_[p];sides_[p].difficulty=setup.side_difficulty[p]<0?setup.difficulty:setup.side_difficulty[p]==0?AiDifficulty::easy:AiDifficulty::medium;}}
+ void forget_targets(unsigned p) {
+  sides_[p].known={};
+  sides_[p].target={};
+ }
+ bool enabled(unsigned p)const{return p<lobby_slots && sides_[p].enabled;}
  bool observer()const{return observing_ || (enabled(0) && enabled(1));}
  AiDifficulty difficulty(unsigned p)const{return sides_[p].difficulty;}
  const BattleTactics& tactics(unsigned p)const{return sides_[p].tactics;}
@@ -261,15 +302,28 @@ public:
  xy target(unsigned p)const{return sides_[p].target;}
  unsigned trained(unsigned p)const{return sides_[p].trained;}unsigned built(unsigned p)const{return sides_[p].built;}unsigned waves(unsigned p)const{return sides_[p].waves;}unsigned lost(unsigned p)const{return sides_[p].lost;}
  void step(game_player& player){
-  if(winner_>=0 || (!enabled(0) && !enabled(1) && !enabled(2)) || player.st().current_frame%12)return;
-  auto& f=player.funcs();bool buildings[3]{};
-  for(unsigned p=0;p<3;++p){auto& side=sides_[p];for(auto id:side.previous){auto* u=f.get_unit(id);if(!u || f.unit_dying(u))++side.lost;}side.previous.clear();
+  if(winner_>=0 || std::none_of(sides_.begin(),sides_.end(),[](const Side& s){return s.enabled;}) || player.st().current_frame%12)return;
+  auto& f=player.funcs();bool buildings[lobby_slots]{};
+  for(unsigned p=0;p<lobby_slots;++p){auto& side=sides_[p];for(auto id:side.previous){auto* u=f.get_unit(id);if(!u || f.unit_dying(u))++side.lost;}side.previous.clear();
    for(auto* u:ptr(player.st().player_units[p]))if(!f.unit_dying(u)){side.previous.push_back(f.get_unit_id_32(u));if(f.ut_building(u))buildings[p]=true;}
   }
-  if(custom_ && observing_){unsigned living=0,representative=3;for(unsigned p=0;p<3;++p)if(active_[p] && buildings[p]){bool seen=false;for(unsigned q=0;q<p;++q)if(active_[q] && buildings[q] && teams_[q]==teams_[p])seen=true;if(!seen)++living;representative=std::min(representative,p);}if(living<=1){winner_=int(representative);return;}}
-  else if(custom_){if(!buildings[0]){winner_=buildings[1]?1:buildings[2]?2:3;return;}if((active_[1] || active_[2]) && !((active_[1] && buildings[1]) || (active_[2] && buildings[2]))){winner_=0;return;}}
+  if(custom_ && observing_){unsigned living=0,representative=lobby_slots;for(unsigned p=0;p<lobby_slots;++p)if(active_[p] && buildings[p]){bool seen=false;for(unsigned q=0;q<p;++q)if(active_[q] && buildings[q] && teams_[q]==teams_[p])seen=true;if(!seen)++living;representative=std::min(representative,p);}if(living<=1){winner_=int(representative);return;}}
+  else if(custom_){
+   // Allied bases keep a team alive. A practice game with no opponents
+   // must not declare victory as soon as the starting units appear.
+   bool ally_alive=buildings[0],has_enemy=false;
+   int enemy=lobby_slots;
+   for(unsigned p=1;p<lobby_slots;++p)if(active_[p]){
+    if(hostile(player.st(),0,p)){
+     has_enemy=true;
+     if(buildings[p] && enemy==lobby_slots)enemy=int(p);
+    }else if(buildings[p])ally_alive=true;
+   }
+   if(!ally_alive){winner_=enemy;return;}
+   if(has_enemy && enemy==lobby_slots){winner_=0;return;}
+  }
   else if(!buildings[0] || !buildings[1]){winner_=buildings[0]?0:buildings[1]?1:2;return;}
-  for(unsigned p=0;p<3;++p)if(active_[p] && buildings[p])update(player,p);
+  for(unsigned p=0;p<lobby_slots;++p)if(active_[p] && buildings[p])update(player,p);
  }
 };
 } }

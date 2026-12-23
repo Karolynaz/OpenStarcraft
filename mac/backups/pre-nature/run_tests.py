@@ -1,0 +1,849 @@
+#!/usr/bin/env python3
+"""Headless checks for the macOS client.
+
+Each test starts build/openbw-mac with the dummy SDL drivers, feeds it a
+--script (one command per frame, see source/main.cpp) and checks what the
+script printed. Needs the game data the app normally finds
+(nintendo3ds/local-data/3ds/openbw or --data / OPENBW_DATA).
+
+    python3 tests/run_tests.py [-k NAME] [-v]
+"""
+import os
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAC = os.path.dirname(HERE)
+APP = os.path.join(MAC, "build", "openbw-mac")
+MAP = "Original/StarCraft/(4)Lost Temple.scm"
+# Lost Temple, Terran start used by the tests: Command Center at 2016,240,
+# SCVs at y=296. "camera 2016 240" puts the camera at 1696,80, so world
+# (x, y) is on screen at (x - 1696, y - 80).
+CAMERA = "camera 2016 240"
+
+
+def run(script, args=None, env=None, timeout=240):
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "script.txt")
+        with open(path, "w") as f:
+            f.write("\n".join(script + ["quit"]) + "\n")
+        cmd = [APP, "--screenshot", os.path.join(tmp, "x.bmp"), "--script", path]
+        cmd += args if args is not None else ["--map", MAP, "--race", "t"]
+        e = dict(os.environ, OPENBW_TEST_PROFILE=tmp)
+        e.update(env or {})
+        out = subprocess.run(cmd, cwd=MAC, env=e, capture_output=True, text=True, timeout=timeout)
+        return out.stdout + out.stderr
+
+
+def lines(out, prefix):
+    return [l for l in out.splitlines() if l.startswith(prefix)]
+
+
+def field(line, name):
+    m = re.search(r"\b" + name + r"=(-?\d+)", line)
+    return int(m.group(1)) if m else None
+
+
+def scv_positions(out):
+    return [tuple(map(int, l.rsplit(" ", 1)[1].split(","))) for l in lines(out, "hp type=7 ")]
+
+
+TESTS = []
+
+
+def test(fn):
+    TESTS.append(fn)
+    return fn
+
+
+@test
+def menus_and_replay_list():
+    # Title menu: six episode figurines, Load / Play Custom / Options, the
+    # exit and multiplayer buttons and the two chevrons; the chevron slides to episodes IV-VI.
+    out = run(["wait 3", "key space", "wait 2", "screen", "titlepage", "menu 11", "wait 30", "titlepage",
+               "menu 3", "wait 45", "screen", "key Escape", "wait 20", "menucmd 5", "wait 2", "screen"], args=[])
+    s = lines(out, "screen")
+    assert len(s) == 3, out
+    assert s[0].startswith("screen 1 items=13 first=Terran"), s[0]
+    p = lines(out, "titlepage")
+    assert p[0].startswith("titlepage 0 pos=0.00"), p
+    assert p[1].startswith("titlepage 1 pos=1.00"), p
+    assert s[1].startswith("screen 2 "), s[1]          # Episode IV missions
+    assert s[2].startswith("screen 5 "), s[2]          # Load Replay list (menu bar)
+
+
+@test
+def widescreen_menu():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        out = run(["key space", "wait 40", "click 540 396", "wait 48", "click 360 59", "click 300 168",
+                   "click 724 59", "click 420 170", "text Vėjas", "key Return", "click 430 420",
+                   "wait 40", "click 815 186", "wait 40", "titlepage",
+                   "click 39 186", "wait 40", "titlepage", "click 180 140", "wait 45",
+                   "screen", "click 645 422", "wait 20", "screen", "wait 40", "click 180 140",
+                   "wait 45", "click 445 422", "wait 20", "screen"], args=[], env=env)
+        assert "titlepage 1 pos=1.00" in out and "titlepage 0 pos=0.00" in out, out
+        assert [line.split()[1] for line in lines(out, "screen")] == ["2", "1", "8"], out
+        with open(os.path.join(tmp, "settings.txt")) as settings:
+            assert "wide 1\nauto_replay 0\nhd_effects 1\nname Vėjas\n" in settings.read()
+        # The extra width belongs to the metal arm, outside the Options hitbox.
+        out = run(["key space", "wait 40", "click 808 376", "screen",
+                   "click 650 396", "wait 20", "screen", "key Escape", "wait 40",
+                   "click 785 35", "screen"], args=[], env=env)
+        assert [line.split()[1] for line in lines(out, "screen")] == ["1", "6"], out
+
+
+@test
+def menu_mission_arrows():
+    with tempfile.TemporaryDirectory() as tmp:
+        open(os.path.join(tmp, "unlock-all-missions"), "w").close()
+        script = ["key space", "wait 40"]
+        for episode in range(6):
+            script += [f"menu {episode}", "wait 48", "screen", "click 568 187", "wait 26", "panel",
+                       "click 72 187", "wait 26", "panel", "key Escape", "wait 48"]
+        out = run(script, args=[], env={"OPENBW_TEST_PROFILE": tmp})
+        counts = [field(s, "items") - 1 for s in lines(out, "screen ")]
+        assert len(counts) == 6 and min(counts) >= 8, out
+        assert [field(s, "first") for s in lines(out, "panel ")] == [1, 0] * 6, out
+        assert not os.path.exists(os.path.join(tmp, "campaign.txt"))
+
+
+@test
+def options_sliders():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        run(["key space", "wait 40", "menu 8", "wait 48", "drag 566 138 77 138",
+             "click 566 228", "click 77 318", "click 280 59", "drag 77 138 566 138",
+             "click 77 228", "click 327 420", "wait 30"], args=[], env=env)
+        run(["key space", "wait 40", "menu 8", "wait 48", "key Escape"], args=[], env=env)
+        with open(os.path.join(tmp, "settings.txt")) as settings:
+            data = settings.read()
+        assert "keys 6\nmouse 0\nspeed 0\nmusic 10\nsound 0\n" in data, data
+
+
+@test
+def campaign_music():
+    full = os.path.isfile(os.path.join(MAC, "build", "music", "title.pcm"))
+    for episode, race in enumerate(("terran","zerg","protoss","protoss","terran","zerg")):
+        script = ["key space", "wait 32", "music"]
+        if episode >= 3:
+            script += ["menu 11", "wait 35"]
+        script += [f"menu {episode}", "wait 48"]
+        if episode == 0:
+            script.append("key Right")  # skip Boot Camp
+        script += ["key Return", "wait 22", "key space", "key space", "screen", "music",
+                   "key Return", "screen", "music"]
+        if full:
+            first = ("bw-" if episode >= 3 else "") + race + "1"
+            expected = ["title", race[0]+"rdyroom", first, race+"2", race+"3", first]
+            script += ["nextmusic", "music"] * 3
+            if episode == 5:
+                script += ["chat radio free zerg", "music", "nextmusic", "music"]
+                expected += ["radiofreezerg", "zerg2"]
+        else:
+            expected = ["terran1",race+("2" if race=="terran" else "1"),
+                        race+("3" if race=="terran" else "2")]
+        out = run(script, args=[])
+        assert [x.split()[1] for x in lines(out, "screen")] == ["8", "9"], out
+        music = lines(out, "music ")
+        assert [x.split()[1] for x in music] == expected, out
+        assert all(field(x, "samples") > 0 for x in music), out
+
+
+@test
+def result_music():
+    if not os.path.isfile(os.path.join(MAC, "build", "music", "title.pcm")):
+        return
+    # Custom maps have no campaign triggers that can override a forced outcome.
+    for race in "tzp":
+        for command, winner, cue in (("there is no cow level", 0, "vict"), ("game over man", 1, "defeat")):
+            out = run(["wait 6", "chat "+command, "wait 120", "result", "music"],
+                      args=["--map", MAP, "--race", race])
+            result = lines(out, "result")[-1]
+            assert field(result,"screen")==14 and field(result,"winner")==winner, out
+            assert lines(out,"music ")[-1].split()[1] == race+cue, out
+
+
+@test
+def load_panel():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        run(["wait 5"] + [f"save {i}" for i in range(8)], env=env)
+        out = run(["key space", "wait 32", "menu 6", "wait 6", "panel", "wait 10",
+                   "panel", "wait 35", "panel", "click 111 200", "panel", "key End",
+                   "panel", "click 321 162", "panel", "drag 321 253 321 163", "panel",
+                   "drag 321 182 321 309", "panel", "click 501 405", "wait 20",
+                   "screen", "wait 30", "menu 6", "wait 48", "key End", "click 332 405",
+                   "wait 22", "screen"], args=[], env=env)
+        panels = lines(out, "panel ")
+        assert 0 < field(panels[0], "shift") < field(panels[1], "shift"), out
+        assert field(panels[2], "shift") == 0 and field(panels[3], "first") == 1, out
+        assert field(panels[4], "first") == 7 and field(panels[4], "scroll") == 3, out
+        assert field(panels[5], "scroll") == 2, out
+        assert [field(panel, "scroll") for panel in panels[6:]] == [0, 3], out
+        assert [x.split()[1] for x in lines(out, "screen")] == ["1", "9"], out
+
+
+@test
+def load_buttons_wide():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "settings.txt"), "w") as f:
+            f.write("wide 1\n")
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        # Empty list: Load is disabled, replay list returns to the picker.
+        out = run(["key space", "wait 35", "menu 6", "wait 48",
+                   "click 441 411", "wait 20", "screen", "click 234 411", "wait 42", "screen",
+                   "key Escape", "wait 35", "screen", "click 635 411", "wait 20", "screen"],
+                  args=[], env=env)
+        assert [x.split()[1] for x in lines(out, "screen ")] == ["4", "5", "4", "1"], out
+        run(["wait 5", "save 0", "save 1"], env=env)
+        out = run(["key space", "wait 35", "menu 6", "wait 48", "click 233 192",
+                   "panel", "click 441 411", "wait 30", "screen"], args=[], env=env)
+        assert field(lines(out, "panel ")[0], "first") == 1, out
+        assert lines(out, "screen ")[0].startswith("screen 9 "), out
+
+
+@test
+def diplomacy_save_and_replay():
+    out = run(["wait 12", "allies", "click 101 331", "wait 18", "click 430 140", "allies",
+               "key Escape", "wait 18", "save 0", "click 101 331", "wait 18", "click 430 140",
+               "allies", "load 0", "wait 30", "allies", "replay 0", "wait 120",
+               "replaystate", "allies"])
+    assert [row.split()[1] for row in lines(out, "allies")] == [
+        "1=0/0", "1=2/2", "1=0/0", "1=2/2", "1=2/2"], out
+    assert "replaystate ready=1 finished=1" in out, out
+
+
+@test
+def mac_hotkeys():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        editor = ["key space", "wait 40", "menu 8", "wait 45", "click 448 55"]
+        # Remap terrain and group 1. Confirm with OK and launch a fresh game.
+        run(editor + ["click 574 254", "click 480 266", "key F6", "click 574 290", "click 480 116",
+                      "key F7", "click 330 420", "wait 42"], args=[], env=env)
+        verify = ["wait 2", CAMERA, "click 344 216", "hud", "key Tab", "hud", "key F6", "hud",
+                  "ckey F7", "click 320 157", "key F7", "orders"]
+        out = run(verify, env=env)
+        assert [field(l, "terrain") for l in lines(out, "hud")] == [1, 1, 0], out
+        assert lines(out, "orders")[-1].startswith("orders 7:"), out
+        # Defaults on this tab must be reversible.
+        run(editor + ["click 160 420", "click 501 420", "wait 40"], args=[], env=env)
+        out = run(verify, env=env)
+        assert [field(l, "terrain") for l in lines(out, "hud")] == [1, 1, 0], out
+
+
+@test
+def group_commands_without_pages():
+    for race in ("t", "z", "p"):
+        out = run(["wait 2", CAMERA, "drag 250 200 360 230", "card",
+                   "key m", "click 450 250", "orders"], args=["--map", MAP, "--race", race])
+        card, = lines(out, "card")
+        assert "More" not in card and all(label in card for label in ("Move", "Attack", "Stop")), out
+        assert lines(out, "orders")[-1].count(":6 hp=") >= 2, out
+
+
+@test
+def larva_and_burrow():
+    out = run(["wait 2", CAMERA, "click 344 216", "card", "click 320 157", "press Larva", "card"],
+              args=["--map", MAP, "--race", "z"])
+    drone, larva = lines(out, "card")
+    assert "[595,440 x Burrow]" in drone, out
+    assert larva.count("[")==9 and "[595,440 x Ultralisk" in larva, out
+    assert all(word not in larva for word in ("More","Move","Patrol","Attack","Stop")), out
+
+
+@test
+def zerg_campaign_larva():
+    out = run(["wait 6", "key space", "key space", "wait 50", "key Return", "wait 20",
+               "camera 384 1721", "click 320 160", "card"], args=["--campaign", "1"])
+    card, = lines(out, "card")
+    assert card.count("[")==4 and "Drone" in card and "Overlord" in card, out
+    assert "x Zergling pair" in card and "x Hydralisk" in card, out
+
+
+@test
+def portrait_subgroup():
+    for race in ("t", "z", "p"):
+        for focus in (["click 184 412"] * 2, ["key F9"]):
+            out = run(["wait 2", CAMERA, "drag 250 200 360 230", "ckey 1", "orders"] +
+                      focus + ["orders", "key 1", "orders", "save 1", "replay 1",
+                               "wait 80", "replaystate"], args=["--map", MAP, "--race", race])
+            before, subgroup, after = lines(out, "orders")
+            assert before == after and subgroup.count(":") >= 2, out
+            assert "replaystate ready=1 finished=1" in out, out
+
+
+@test
+def mixed_workers_and_idle_cycle():
+    group = ["wait 2", CAMERA, "drag 250 200 360 230"]
+    for key, command in (("b", "Hatchery"), ("v", "Spire")):
+        out = run(group + ["card", "key " + key, "card", "orders"],
+                  args=["--map", MAP, "--race", "z"])
+        common, build = lines(out, "card")
+        assert "Gather" in common and "Basic Mutation" in common and command in build, out
+        orders, = lines(out, "orders")
+        assert orders.count("41:") == 2 and "35:" not in orders, out
+    for race, worker in (("t", 7), ("p", 64), ("z", 41)):
+        out = run(["wait 2", CAMERA, "click 344 216", "press Stop", "wait 10", "click 320 157", "key F5", "orders", "key F6", "key F7", "shot /dev/null"],
+                  args=["--map", MAP, "--race", race])
+        assert lines(out, "orders")[0].startswith(f"orders {worker}:") and lines(out, "shot"), out
+
+
+@test
+def classic_terrain_animation():
+    # The demo's empty shoreline is visible from the start. With HD disabled
+    # both inlets must animate, and the lava must not revert to blue water.
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+            settings.write("hd_effects 0\n")
+        script = ["wait 15"]
+        paths = [os.path.join(tmp, f"shore{i}.bmp") for i in range(5)]
+        for path in paths:
+            script += ["wait 9", "shot " + path]
+        run(script, args=["--map", "HD Effects.chk", "--race", "t"],
+            env={"OPENBW_TEST_PROFILE": tmp})
+
+        def region(path, x, y):
+            with open(path, "rb") as f:
+                bmp = f.read()
+            offset, = struct.unpack_from("<I", bmp, 10)
+            w, h = struct.unpack_from("<ii", bmp, 18)
+            assert (w, h) == (640, 480)
+            return [bmp[i:i+3] for row in range(y, y+28)
+                    for i in [offset+4*((h-row-1)*w+col) for col in range(x, x+75)]]
+
+        for x in (20, 550):
+            frames = [region(path, x, 280) for path in paths]
+            assert any(f != frames[0] for f in frames[1:]), x
+            if x == 550:
+                assert any(red > blue + 60 for blue, green, red in frames[0])
+
+
+@test
+def hd_effects_showcase():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        out = run(["key space", "wait 40", "menu 7", "wait 48", "key h", "key d",
+                   "wait 8", "key Return", "wait 45", "hp 109", "hp 131", "hp 156",
+                   "key F10", "click 320 210", "wait 32", "click 360 59", "wait 30",
+                   "click 320 278", "click 330 420", "wait 25", "key Escape", "wait 25",
+                   "screen"], args=[], env=env)
+        for unit in (109, 131, 156):
+            assert lines(out, "hp type=%d " % unit), out
+        assert "screen 9 " in out, out
+        with open(os.path.join(tmp, "settings.txt")) as settings:
+            assert "hd_effects 0" in settings.read()
+
+
+@test
+def map_search_favorites():
+    out = run(["key space", "wait 40", "menu 7", "wait 48"] +
+              ["key " + c for c in "temple"] +
+              ["key F1", "key F2", "key F3", "key Return", "wait 42", "screen"], args=[])
+    assert "first=Start" in out, out
+
+
+@test
+def rules_save_rematch():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        init = ["key space", "wait 40", "menu 7", "wait 48"]
+        out = run(init + ["click 310 421", "wait 40", "click 420 55",
+                          "click 380 126", "click 380 176", "click 380 180", "click 380 230",
+                          "click 380 230", "click 380 282", "click 310 421", "wait 110",
+                          "save 1", "load 1", "wait 10", "replay 1", "wait 120", "replaystate"],
+                  args=[], env=env)
+        assert "replaystate ready=1 finished=1" in out, out
+        with open(os.path.join(tmp, "last-custom.txt")) as settings:
+            values = settings.read().split()
+            assert values[-3:] == ["1", "1", "1"], values
+        out = run(init + ["key F4", "wait 45", "screen"], args=[], env=env)
+        assert "first=Start" in out, out
+
+
+@test
+def contextual_command_key():
+    with tempfile.TemporaryDirectory() as tmp:
+        # Train SCV -> X, without changing the Stop command.
+        with open(os.path.join(tmp, "mac-hotkeys.txt"), "w") as keys:
+            keys.write(f"{-((3 << 16) | 7)} {ord('x')}\n")
+        out = run(["wait 10", CAMERA, "click 320 157", "move 520 370", "tooltip"],
+                  env={"OPENBW_TEST_PROFILE": tmp})
+        assert "SCV" in out and "(X)" in out, out
+
+
+@test
+def hud_tooltips():
+    def tips(race, script):
+        out = run(["wait 2", CAMERA] + script, args=["--map", MAP, "--race", race])
+        return lines(out, "tooltip")
+
+    starport, = tips("t", ["click 344 216", "key v", "move 566 370", "tooltip"])
+    assert starport == "tooltip [Starport Requires:] [    Factory]", starport
+
+    lair, drone, before, after = tips("z", ["click 320 157", "move 565 370", "tooltip",
+        "press Larva", "move 520 370", "tooltip", "move 520 410", "tooltip",
+        "chat show me the money", "wait 5", "tooltip"])
+    assert lair == "tooltip [Lair Requires:] [    Spawning Pool]", lair
+    assert drone == "tooltip [Drone  (D)] cost0=50 cost2=1", drone
+    assert before == after == "tooltip [Hydralisk Requires:] [    Hydralisk Den]", (before,after)
+    pair, = tips("z", ["chat show me the money", "chat operation cwal", "click 344 216",
+        "key b", "press Spawning Pool", "click 210 200", "wait 250", "click 320 157",
+        "press Larva", "move 565 371", "tooltip"])
+    assert "Zergling pair" in pair and pair.endswith("cost0=50 cost2=1"), pair
+
+    full, supply = tips("p", ["chat show me the money", "chat operation cwal", "click 320 157"] +
+                        ["key p"] * 5 + ["move 520 370", "tooltip", "wait 210", "tooltip"])
+    assert "[Production queue full]" in full and "busy" not in full, full
+    assert supply == "tooltip [Probe  (P)] cost0=50 cost2=1", supply
+
+
+@test
+def morph_does_not_trigger_attack():
+    for commands, result in [
+        (["click 320 157", "press Larva", "press Drone"], 41),
+        (["click 344 216", "key b", "press Spawning Pool", "click 210 200"], 142)
+    ]:
+        out = run(["wait 2", CAMERA, "chat show me the money", "chat operation cwal"] +
+                  commands + ["wait 250", "hp "+str(result), "alert", "damage "+str(result), "wait 4", "alert"],
+                  args=["--map", MAP, "--race", "z"], env={"OPENBW_SOUND_LOG":"1"})
+        assert len(lines(out,"hp type=")) == (7 if result==41 else 1), out
+        before, hit = lines(out,"alert")
+        assert field(before,"frame")==0 and field(hit,"frame")>0, out
+        assert [s for s in lines(out,"sound") if s in ("sound 117","sound 120")] == [
+            "sound 120" if result==41 else "sound 117"], out
+
+
+@test
+def hud_queue_and_buttons():
+    for race in ("t", "p"):
+        # Click the first command button six times, remove the last slot,
+        # then remove the active unit and toggle terrain via button and Tab.
+        script = ["wait 10", CAMERA, "chat show me the money", "click 320 157"]
+        script += ["click 523 375", "wait 3"] * 6
+        out = run(script + ["hud", "click 375 456", "hud", "click 254 419", "hud",
+                            "click 103 332", "hud", "click 30 334", "hud", "key Tab", "hud", "click 445 395",
+                            "wait 25", "screen"], args=["--map", MAP, "--race", race])
+        states = lines(out, "hud")
+        assert [field(l, "queue") for l in states] == [5, 4, 3, 3, 3, 3], out
+        assert [field(l, "terrain") for l in states] == [1, 1, 1, 1, 0, 1], out
+        assert "first=Return to Game" in out, out
+
+
+@test
+def hud_construction():
+    for race, name, site in (("t", "Refinery", "82 144"), ("z", "Extractor", "82 144"),
+                             ("p", "Pylon", "450 250")):
+        out = run(["wait 2", CAMERA, "chat show me the money", "click 344 216",
+                   "key b", "press " + name, "hud", "click " + site, "wait 160",
+                   "click " + site, "hud", "wait 80", "hud"],
+                  args=["--map", MAP, "--race", race])
+        states = lines(out, "hud")
+        assert [field(l, "placing") for l in states] == [1, 0, 0], out
+        assert 0 < field(states[1], "hp") < field(states[2], "hp"), out
+        if race == "p":
+            assert 0 < field(states[1], "shields") < field(states[2], "shields"), out
+
+
+@test
+def hatchery_group_morph():
+    for funds, expected in [([],1), (["chat show me the money"],3)]:
+        out = run(["wait 2", CAMERA] + funds + ["click 320 157", "press Larva", "orders",
+                  "key d", "wait 35", "orders", "card", "click 615 455", "wait 10", "hp 36"],
+                  args=["--map", MAP, "--race", "z"])
+        larvae, eggs = lines(out,"orders")
+        assert larvae.count("35:")==3 and eggs.count("36:")==expected, out
+        assert "Cancel Morph" in lines(out,"card")[0] and not lines(out,"hp type=36 "), out
+
+
+@test
+def hud_egg():
+    out = run(["wait 10", CAMERA, "click 320 157", "press Larva", "press Drone",
+               "wait 50", "card", "hp 36", "click 615 455", "wait 15", "card", "hp 36"],
+              args=["--map", MAP, "--race", "z"])
+    cards = lines(out, "card")
+    assert "Cancel Morph" in cards[0] and "Move" not in cards[0], out
+    # Cancelling removes the egg and clears selection.
+    assert cards[1].strip() == "card" and len(lines(out, "hp type=36 ")) == 1, out
+
+
+@test
+def hud_landing():
+    out = run(["wait 10", CAMERA, "click 320 157", "press Lift off", "wait 100",
+               "press Land", "hud", "click 343 40", "hud", "click 479 245", "hud"])
+    assert [field(l, "placing") for l in lines(out, "hud")] == [1, 1, 0], out
+
+
+@test
+def eight_player_custom_game():
+    with tempfile.TemporaryDirectory() as tmp:
+        # Filter for eight starts, choose The Hunters and give the last AI red.
+        out = run(["key space", "wait 40", "menu 7", "wait 48", "click 190 111",
+                   "click 200 285", "key End", "click 310 421", "wait 40",
+                   "click 510 59",
+                   "click 490 335", "click 490 177", "click 310 421", "wait 150",
+                   "sides", "save 0", "load 0", "wait 15", "sides", "replay 0",
+                   "wait 300", "replaystate"], args=[], env={"OPENBW_TEST_PROFILE": tmp})
+        assert out.count("sides ai=7 bases=8 color7=0") == 2, out
+        assert "replaystate ready=1 finished=1" in out, out
+
+
+@test
+def custom_off_slot():
+    with tempfile.TemporaryDirectory() as tmp:
+        # Close the first computer, leaving later slots active.
+        out = run(["key space", "wait 40", "menu 7", "wait 48", "click 190 111",
+                   "click 200 285", "key End", "click 310 421", "wait 40",
+                   "click 300 122", "click 300 231", "click 310 421", "wait 120",
+                   "sides"], args=[], env={"OPENBW_TEST_PROFILE": tmp})
+        assert "sides ai=6 bases=7" in out, out
+
+
+@test
+def custom_lobby_and_preview():
+    with tempfile.TemporaryDirectory() as tmp:
+        # Navigate from Astral Balance to Ice Mountain in the original BW map set.
+        script = ["key space", "wait 40", "menu 7", "wait 48"] + ["key Down"] * 13
+        script += ["click 320 421", "wait 40", "screen", "click 540 421", "wait 40", "screen",
+                   "click 320 421", "wait 40",
+                   "click 520 122", "click 520 151", "click 510 59", "click 344 156",
+                   "click 344 188", "click 498 125", "click 498 257", "click 310 421",
+                   "wait 30", "screen", "save 0", "chat black sheep wall", "wait 15",
+                   "save 1", "load 0", "wait 12", "screen"]
+        out = run(script, args=[], env={"OPENBW_TEST_PROFILE": tmp})
+        screens = lines(out, "screen")
+        assert "first=Start" in screens[0] and "first=Next" in screens[1], out
+        assert [x.split()[1] for x in screens[2:]] == ["9", "9"], out
+        path = os.path.join(tmp, "saves", "slot1.ob3")
+        with open(path, "rb") as f:
+            fields = struct.unpack("<8x27i", f.read(116))
+        assert fields[20] in (0, 1, 2) and fields[21:24] == (0, 0, 1), fields
+        assert fields[25:27] == (0, 1), fields
+        with open(path + ".mini", "rb") as f:
+            fog = f.read()
+        with open(os.path.join(tmp, "saves", "slot2.ob3.mini"), "rb") as f:
+            revealed = f.read()
+        assert struct.unpack_from("<3I", fog, 12) == (5, 1, 2)
+        assert len(fog) == len(revealed) == 24 + 128 * 128 * 4
+        assert sum(a != b for a, b in zip(fog[24:], revealed[24:])) > 1000
+
+
+@test
+def campaign_intro():
+    # The second card opens Wasteland. Advance the story, the location card, then the briefing.
+    out = run(["key space", "wait 40", "menu 0", "wait 45", "click 410 150", "wait 30",
+               "click 320 422", "wait 20", "screen", "click 320 220", "screen", "key space", "screen",
+               "key Return", "wait 3", "screen"], args=[])
+    assert [line.split()[1] for line in lines(out, "screen")] == ["15", "16", "8", "9"], out
+    out = run(["wait 5", "key space","wait 590", "screen", "wait 25", "screen", "wait 35", "screen"], args=["--campaign", "0"])
+    assert [line.split()[1] for line in lines(out, "screen")] == ["16", "16", "8"], out
+    for mission in (1, 2, 5, 6):
+        out = run(["wait 5", "screen", "click 320 240", "screen", "key space", "screen"], args=["--campaign", str(mission)])
+        assert [line.split()[1] for line in lines(out, "screen")] == ["15", "16", "8"], out
+
+
+@test
+def briefing_controls():
+    # The transcript advances without launching. Start stays on the centered planet.
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "settings.txt"), "w") as f:
+            f.write("wide 1\n")
+        out = run(["wait 8", "key space", "key space", "click 430 235", "screen",
+                   "click 649 389", "screen"], args=["--campaign", "0"],
+                  env={"OPENBW_TEST_PROFILE": tmp})
+        assert [line.split()[1] for line in lines(out, "screen")] == ["8", "9"], out
+    for mission in (3, 4, 5):
+        out = run(["wait 5", "key space", "key space", "click 540 430", "screen", "click 374 418", "screen"],
+                  args=["--campaign", str(mission)])
+        assert [line.split()[1] for line in lines(out, "screen")] == ["8", "1"], out
+        assert "screen 8 items=2 first=Start" in out, out
+
+
+@test
+def game_dialogs():
+    out = run(["wait 8", "key space", "key space", "key Return", "wait 15", "key F10",
+               "screen", "click 320 146", "wait 35", "screen", "click 150 404", "wait 25",
+               "screen", "click 412 305", "wait 35", "screen", "click 495 404", "wait 25", "screen",
+               "click 320 248", "screen", "click 320 381", "screen", "click 320 282",
+               "screen", "click 320 327", "screen", "click 320 362", "screen"],
+              args=["--campaign", "3"])
+    assert [int(line.split()[1]) for line in lines(out, "screen")] == [10, 4, 11, 4, 10, 12, 10, 13, 10, 9], out
+    out = run(["wait 6", "chat there is no cow level", "wait 120", "screen",
+               "click 509 414", "wait 18", "screen"])
+    assert [int(line.split()[1]) for line in lines(out, "screen")] == [14, 1], out
+
+
+@test
+def custom_surrender_immediate():
+    out = run(["wait 6", "key F10", "click 320 248", "screen", "click 320 221",
+               "screen", "result", "wait 35", "click 509 414", "wait 25", "screen"])
+    assert [int(l.split()[1]) for l in lines(out, "screen")] == [13, 14, 1], out
+    assert "screen 14 items=2 first=Save replay" in out, out
+    assert field(lines(out, "result")[-1], "winner") > 0, out
+
+
+@test
+def compact_loaded_game_menu():
+    out = run(["wait 6", "save 0", "load 0", "wait 30", "key F10",
+               "click 320 282", "screen", "click 320 248", "screen",
+               "click 320 288", "screen", "click 320 328", "screen",
+               "key F10", "click 320 248", "click 320 180", "screen"])
+    assert [int(l.split()[1]) for l in lines(out, "screen")] == [10, 13, 10, 9, 14], out
+
+
+@test
+def campaign_result_buttons():
+    for command in ("there is no cow level", "game over man"):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run(["wait 8", "key space", "key space", "key Return", "wait 20",
+                       "chat " + command, "wait 115", "screen", "click 509 414", "wait 24", "screen"],
+                      args=["--campaign", "0"], env={"OPENBW_TEST_PROFILE": tmp})
+            assert "screen 14 items=2 first=Save replay" in out, out
+            assert "screen 15 " in out, out
+            assert os.path.exists(os.path.join(tmp, "campaign.txt")) == (command == "there is no cow level"), out
+
+
+@test
+def replay_preferences():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        finish = ["wait 6", "chat there is no cow level", "wait 115", "screen"]
+        directory = os.path.join(tmp, "replays")
+        out = run(finish, env=env)
+        assert "screen 14 items=2 first=Save replay" in out, out
+        assert not os.path.exists(directory) and not os.path.exists(os.path.join(tmp, "session.ob3"))
+        out = run(finish + ["click 301 414", "click 301 414", "click 509 414",
+                            "wait 50", "menucmd 5", "wait 32", "key Return", "wait 160",
+                            "replaystate"], env=env)
+        assert len(os.listdir(directory)) == 1 and "replaystate ready=1 finished=1" in out, out
+        options = ["key space", "wait 35", "menu 8", "wait 48", "click 540 59", "click 306 225"]
+        run(options + ["click 501 420", "wait 24"], args=[], env=env)
+        with open(os.path.join(tmp, "settings.txt")) as f:
+            assert "auto_replay 0" in f.read()
+        run(options + ["click 327 420", "wait 24"], args=[], env=env)
+        out = run(["wait 6", "chat game over man", "wait 115", "screen", "click 301 414"], env=env)
+        assert "first=Replay Saved" in out and len(os.listdir(directory)) == 2, out
+
+
+@test
+def widescreen_in_game():
+    out = run(["wait 5", CAMERA, "drag 250 200 360 230", "shot /dev/null",
+               "key F10", "click 320 210", "wait 32", "click 360 59", "click 320 168", "wait 30", "click 430 420", "wait 20", "click 430 328",
+               "screen", "shot /dev/null", "click 427 150", "card"])
+    before, after = lines(out, "shot")
+    assert field(before, "sel") == field(after, "sel") == 4, out
+    assert "screen 9 " in out and "Set rally point" in out, out
+
+
+@test
+def shift_click_adds_units():
+    out = run(["wait 5", CAMERA, "click 344 216", "sclick 320 216", "sclick 296 216", "wait 2", "orders"])
+    o = lines(out, "orders")[-1]
+    assert o.count("7:") == 3, o
+
+
+@test
+def gather_mines_minerals():
+    out = run(["wait 5", CAMERA, "drag 250 200 360 230", "gather", "wait 400", "shot /dev/null"])
+    shot = lines(out, "shot")[-1]
+    assert field(shot, "minerals") > 50, shot
+
+
+@test
+def rally_button_sends_new_scv():
+    out = run(["wait 5", CAMERA, "click 320 150", "card", "press rally", "click 100 300", "key s", "wait 700", "hp 7"])
+    assert "Set rally point" in lines(out, "card")[-1], out
+    assert (1796, 380) in scv_positions(out), scv_positions(out)
+
+
+@test
+def rally_clear_on_producer():
+    out = run(["wait 5", CAMERA, "click 320 150", "press rally", "click 100 300",
+               "press rally", "click 320 150", "key s", "wait 700", "hp 7"])
+    positions = scv_positions(out)
+    assert len(positions) == 5 and (1796, 380) not in positions, out
+
+
+@test
+def drone_build_has_no_training_queue():
+    out = run(["wait 2", CAMERA, "chat show me the money", "click 344 216",
+               "key b", "press Extractor", "click 82 144", "wait 8", "hud",
+               "wait 160", "click 82 144", "hud"], args=["--map", MAP, "--race", "z"])
+    drone, building = lines(out, "hud")
+    assert field(drone, "hp") == 40 and field(building, "hp") > 40, out
+    assert field(drone, "queue") == field(building, "queue") == 0, out
+
+
+@test
+def scv_repairs_on_right_click():
+    out = run(["wait 2", CAMERA, "click 344 216", "damage 106", "wait 2", "hp 106", "rclick 320 160", "wait 20", "orders", "wait 200", "hp 106"],
+              env={"OPENBW_SOUND_LOG": "1"})
+    hp = [int(l.split()[2].split("/")[0]) for l in lines(out, "hp type=106")]
+    assert ":34 " in lines(out, "orders")[-1] + " ", lines(out, "orders")   # Orders::Repair
+    assert hp[-1] > hp[0], hp
+
+
+@test
+def under_attack_voice_and_ping():
+    out = run(["wait 5", CAMERA, "damage 106", "wait 3", "alert"], env={"OPENBW_SOUND_LOG": "1"})
+    assert "sound 118" in out, out                     # Terran "base under attack"
+    a = lines(out, "alert")[-1]
+    assert "at 2016,240" in a and field(a, "frame") > 0, a
+
+
+@test
+def unit_ready_and_building_done_voices():
+    # Operation CWAL keeps the construction short: SCV, then a Supply Depot.
+    out = run(["wait 2", CAMERA, "click 344 216", "ckey 1", "chat show me the money", "chat operation cwal", "click 320 150", "key s", "wait 60",
+               "key 1", "key b", "key s", "click 100 300", "wait 400", "hp 109"],
+              env={"OPENBW_SOUND_LOG": "1"})
+    assert "sound 368" in out, "no SCV ready voice"
+    assert lines(out, "hp type=109"), "depot not built"
+    assert "sound 136" in out, "no construction complete voice"
+
+
+@test
+def right_click_engages_with_armed_units():
+    out = run(["wait 5", "key space", "key space", "wait 200", "key Return", "wait 50", "drag 5 5 635 300", "rclick 600 100", "wait 3", "orders"],
+              args=["--campaign", "1"])
+    o = lines(out, "orders")[-1]
+    assert "37:14" in o, o                              # zerglings attack-move
+    assert "41:14" not in o, o                          # drones just move
+
+
+@test
+def shift_queue_waypoints():
+    out = run(["wait 5", CAMERA, "drag 250 200 360 230", "rclick 60 250", "srclick 600 250", "wait 40", "units", "wait 300", "units"])
+    u = lines(out, "units")
+    first, later = field(u[0], "sel_mean_x"), field(u[1], "sel_mean_x")
+    assert first < 2016 and later > 2100, u
+
+
+@test
+def ten_control_groups():
+    out = run(["wait 5", CAMERA, "click 344 216", "ckey 7", "click 320 150", "key 7", "wait 2", "orders"])
+    assert lines(out, "orders")[-1].startswith("orders 7:"), out
+
+
+@test
+def save_load_and_replay_match():
+    # Loading and replaying both check the saved state digest themselves:
+    # a mismatch leaves the engine unloaded with an error.
+    out = run(["wait 5", CAMERA, "drag 250 200 360 230", "rclick 100 300", "srclick 500 250", "wait 150", "save 7",
+               "load 7", "wait 3", "replaystate", "replay 7", "wait 400", "replaystate"])
+    saved = field(lines(out, "save 7")[-1], "frame")
+    loaded, replayed = lines(out, "replaystate")
+    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 9 and field(loaded, "frame") >= saved, loaded
+    assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1 and field(replayed, "frame") == saved, replayed
+
+
+@test
+def three_ds_a_button_engages_and_replays():
+    # The 3DS A button (Engine::activate with engage) attack-moves armed
+    # units; its own journal op keeps saves and replays exact.
+    out = run(["wait 5", "key space", "key space", "wait 200", "key Return", "wait 50", "drag 5 5 635 300", "move 600 100", "activate 0 0 1", "wait 3", "orders",
+               "save 6", "load 6", "wait 3", "replaystate", "replay 6", "wait 300", "replaystate"], args=["--campaign", "1"])
+    assert "37:14" in lines(out, "orders")[-1], out
+    loaded, replayed = lines(out, "replaystate")
+    assert field(loaded, "ready") == 1 and field(loaded, "screen") == 9, loaded
+    assert field(replayed, "ready") == 1 and field(replayed, "finished") == 1, replayed
+
+
+@test
+def rally_option_through_engine():
+    # The 3DS menu path: perform the rally option code (kind 19) directly.
+    out = run(["wait 5", CAMERA, "click 320 150", "perform 130000 1796 380", "key s", "wait 700", "hp 7"])
+    assert "perform 1: Rally point set" in out, out
+    assert (1796, 380) in scv_positions(out), scv_positions(out)
+
+
+@test
+def cheats():
+    out = run(["wait 5", "chat show me the money", "shot /dev/null", "chat there is no cow level", "wait 120", "result"])
+    assert field(lines(out, "shot")[-1], "minerals") == 10050, out
+    assert "winner=0" in lines(out, "result")[-1], out
+
+
+@test
+def pause_from_menu_bar():
+    out = run(["wait 5", "menucmd 2", "wait 20", "units", "wait 20", "units", "menucmd 2", "wait 20", "units"])
+    u = lines(out, "units")
+    assert field(u[0], "frame") == field(u[1], "frame") < field(u[2], "frame"), u
+
+
+@test
+def named_desktop_saves():
+    with tempfile.TemporaryDirectory() as tmp:
+        new_save = ["menucmd 3","wait 35","click 150 404","wait 25"]
+        out = run(["wait 8","key space","key space","key Return","wait 6",
+                   *new_save,"text Alpha","key Return",*new_save,"key Return",
+                   *new_save,"text Alpha","key Return","menucmd 4","wait 35","screen",
+                   "key Return","wait 40","replaystate"], args=["--campaign","0"],
+                  env={"OPENBW_TEST_PROFILE":tmp})
+        files = os.listdir(os.path.join(tmp,"saves"))
+        assert all(x+".ob3" in files for x in ("Alpha","Wasteland","Alpha (2)")), files
+        assert "screen 4 items=4" in out and "replaystate ready=1" in out, out
+
+
+@test
+def overwrite_desktop_save():
+    with tempfile.TemporaryDirectory() as tmp:
+        picker = ["menucmd 3","wait 35","screen"]
+        edit = ["click 115 165","click 329 404","wait 25"]
+        out = run(["wait 8","key space","key space","key Return","wait 6",
+                   *picker,"key Return","wait 25","text Alpha","key Return",
+                   *picker,*edit,"key Return",
+                   *picker,*edit,"click 478 225","text Cancelled","key Escape","wait 35",
+                   *edit,"click 478 225","text Betax","key Backspace","key Return",
+                   "menucmd 4","wait 35","screen","key Return","wait 40","replaystate"],
+                  args=["--campaign","0"],env={"OPENBW_TEST_PROFILE":tmp})
+        files = os.listdir(os.path.join(tmp,"saves"))
+        assert [f for f in files if f.endswith(".ob3")] == ["Beta.ob3"], (files,out)
+        assert "Alpha.ob3.bak" in files and "Alpha.ob3.mini" not in files, files
+        assert out.count("screen 4 items=3") == 2 and "replaystate ready=1" in out, out
+
+
+@test
+def worker_cards_and_mining():
+    for race, basic, advanced in (("t","Bunker","Factory"),("p","Cybernetics Core","Robotics Facility"),("z","Creep Colony","Spire")):
+        out = run(["wait 2", CAMERA, "click 344 216","orders","key b","card","key Escape","key v","card",
+                   "wait 360","shot /dev/null"],args=["--map",MAP,"--race",race])
+        first, second = lines(out,"card")
+        assert "More" not in first+second and basic in first and advanced in second.split("]")[0], out
+        assert ":85 hp=" in out and field(lines(out,"shot")[0],"minerals")>50, out
+
+
+@test
+def shift_build_save():
+    out = run(["wait 2",CAMERA,"click 344 216","chat show me the money","chat operation cwal",
+               "key b","press Supply Depot","sclick 100 300","sclick 250 300","key Escape",
+               "wait 20","save 2","load 2","wait 460","hp 109","orders"])
+    assert len(lines(out,"hp type=109"))==2, out
+
+
+def main():
+    verbose = "-v" in sys.argv
+    only = sys.argv[sys.argv.index("-k") + 1] if "-k" in sys.argv else None
+    if not os.path.exists(APP):
+        print("build/openbw-mac is missing; run make first")
+        return 1
+    failed = 0
+    for t in TESTS:
+        if only and only not in t.__name__:
+            continue
+        try:
+            t()
+            print("PASS", t.__name__)
+        except AssertionError as e:
+            failed += 1
+            print("FAIL", t.__name__, (str(e)[:400] if verbose else str(e)[:160]).replace("\n", " | "))
+    print("%d failed" % failed if failed else "all passed")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -202,104 +202,146 @@ inline const FigureBox& title_figure_box(unsigned e){
  static const FigureBox boxes[6]={{"v0_Terr",1,1,74,64},{"v0_Zerg",3,1,62,72},{"v0_Prot",3,2,56,66},{"v1_Prot",11,0,45,77},{"v1_Terr",10,0,44,79},{"v1_Zerg",6,3,55,91}};
  return boxes[e%6];
 }
-inline void draw_title_menu(Frontend& f,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
- const auto line=C2D_Color32(28,60,58,255),green=C2D_Color32(44,240,170,255),label_green=C2D_Color32(48,230,166,255),dim=C2D_Color32(76,122,108,255);
- const auto lavender=C2D_Color32(170,170,230,255),white=C2D_Color32(255,255,255,255),purple=C2D_Color32(160,70,255,255);
- const bool idle=f.dialog==Frontend::Dialog::none && !f.leaving && f.transition==1;
- const int act=idle?f.hover:-1;
- const float shift=340*f.slide();
- // Buttons grow to fit their labels (longer in Lithuanian).
- const char* labels[3]={f.tr("LOAD","ĮKELTI"),f.tr("PLAY CUSTOM","PASIRINKTINIS ŽAIDIMAS"),f.tr("OPTIONS","NUSTATYMAI")};
- static float button_size=.42f;
- if(f.title_layout_language!=f.language){
-  if(auto measure=C2D_TextBufNew(64)){
-   // Widen to the labels; when they do not fit the screen, shrink the
-   // padding and then the text.
-   int w[3],total=0,gap=8;
-   for(float size:{.42f,.38f,.34f}){
-    for(int pad:{20,10}){total=0;for(unsigned i=0;i<3;++i){w[i]=std::max(pad==20?84:64,int(ui_width(measure,labels[i],size))+pad);total+=w[i];}
-     gap=pad==20?8:4;button_size=size;if(total+2*gap<=312)break;}
-    if(total+2*gap<=312)break;
-   }
-   C2D_TextBufDelete(measure);
-   int x=160-(total+2*gap)/2;
-   for(unsigned i=0;i<3;++i){f.title_buttons[i]={x,206,w[i],24};x+=w[i]+gap;}
-   f.title_layout_language=f.language;
+struct OrbitArt {
+ C3D_Tex texture{};
+ OrbitArt(){
+  if(!C3D_TexInit(&texture,512,512,GPU_RGBA5551))return;
+  std::memcpy(texture.data,orbit_pixels,512*512*2);
+  C3D_TexSetFilter(&texture,GPU_LINEAR,GPU_LINEAR);
+  C3D_TexFlush(&texture);
+ }
+ ~OrbitArt(){if(texture.data){C3D_FrameSync();C3D_TexDelete(&texture);}}
+ void draw(orbit::Region a,UiRect r){
+  if(!texture.data)return;
+  Tex3DS_SubTexture sub={u16(a.w),u16(a.h),(a.x+.5f)/512,1-(a.y+.5f)/512,
+   (a.x+a.w-.5f)/512,1-(a.y+a.h-.5f)/512};
+  C2D_DrawImageAt({&texture,&sub},r.x,r.y,0,nullptr,float(r.w)/a.w,float(r.h)/a.h);
+ }
+ void button(C2D_TextBuf text,UiRect r,const char* name,bool hot){
+  draw(orbit::button,r);
+  const auto bright=C2D_Color32(145,206,105,255);
+  float size=.43f;
+  C2D_Text label;C2D_TextParse(&label,text,name);
+  float w,h;C2D_TextGetDimensions(&label,size,size,&w,&h);
+  size*=std::min(1.f,(r.w-13)/w);
+  C2D_TextGetDimensions(&label,size,size,&w,&h);
+  const float x=r.x+(r.w-w)/2,y=r.y+(r.h-h)/2+1;
+  C2D_DrawText(&label,C2D_WithColor,x,y,0,size,size,hot?bright:C2D_Color32(85,155,57,255));
+  if(!hot)ui_text(text,std::string(name,(unsigned char)*name<128?1:2).c_str(),x,y,size,bright);
+ }
+};
+inline void draw_picker(const Frontend& f,OrbitArt& atlas,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
+ const bool load=f.dialog==Frontend::Dialog::load_slots;
+ const auto light=C2D_Color32(184,209,248,255),green=C2D_Color32(145,206,105,255);
+ const auto red=C2D_Color32(220,61,24,255);
+ atlas.draw(orbit::frame,{0,0,320,240});
+ std::string heading=f.replay_picker?"Load Replay":"Load Game";
+ if(!load){
+  const auto& m=campaign::missions[f.episode_opening];
+  const char* roman[]={"I","II","III","IV","V","VI"};
+  heading=std::string(Frontend::race_name(m.race))+" - Episode "+roman[f.episode_opening];
+ }
+ ui_text(text,heading.c_str(),160,17,.54f,light,true);
+ const int at=f.cards.first;
+ if(!f.card_count())ui_text(text,"No saved games",160,91,.48f,light,true);
+ else {
+  C2D_Flush();C3D_SetScissor(GPU_SCISSOR_NORMAL,0,32,240,288);
+  for(int j=0;j<f.card_count();++j){
+   int x=33+int((j-f.cards.position)*86);
+   if(x+81<32 || x>=288)continue;
+   const unsigned id=load?f.slots[j]:f.mission_choices[j];
+   C2D_DrawRectSolid(x,44,0,80,74,C2D_Color32(9,16,30,255));
+   if(load){
+    const auto& box=title_figure_box(orbit::save_figure(f.slot_info[id]));
+    float scale=std::min(70.f/(box.r-box.l),51.f/(box.b-box.t));
+    animation.draw(box.name,j,frame,x+40-(box.l+box.r)*scale/2,98-box.b*scale,1,scale,scale);
+   }else atlas.draw(orbit::planet(id),{x+1,45,78,52});
+   std::string label=load?"Slot "+std::to_string(id+1):orbit::number(id);
+   ui_text(text,label.c_str(),x+40,99,.38f,j==at?green:light,true);
+   ui_border({x,44,80,74},j==at?red:C2D_Color32(62,78,99,255));
   }
+  C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
+  if(at)ui_text(text,"<",20,68,.65f,red,true);
+  if(at+1<f.card_count())ui_text(text,">",300,68,.65f,red,true);
+  const unsigned id=load?f.slots[at]:f.mission_choices[at];
+  const auto title=load?SaveSlots::mission(f.slot_info[id]):std::string(campaign::missions[id].title);
+  ui_limited(text,title.c_str(),32,124,.46f,260,1,green);
+  ui_limited(text,load?f.load_labels[id].c_str():orbit::synopsis(id),32,144,.37f,258,3,light);
  }
- // Frame and tabs on top.
- const char* single=f.tr("SINGLEPLAYER","VIENAS ŽAIDĖJAS");const char* multi=f.tr("MULTIPLAYER","KELI ŽAIDĖJAI");
- const float tab_size=.42f,ul=26;
- const float tl=50-shift,tr=270+shift;
- {const float p[]={4,5,tl-14,5,tl-2,ul};ui_polyline(p,3,line,1.2f);}
- {const float p[]={316,5,tr+14,5,tr+2,ul};ui_polyline(p,3,line,1.2f);}
- C2D_DrawLine(tl+4,ul,line,tr-4,ul,line,1,0);
- {const float x0=tl+6,x1=160-2;
-  C2D_DrawRectangle(x0,ul-20,0,x1-x0,20,C2D_Color32(0,0,0,0),C2D_Color32(0,0,0,0),C2D_Color32(12,90,64,255),C2D_Color32(12,90,64,255));
-  C2D_DrawRectSolid(x0-1,ul-2,0,x1-x0+2,3,green);C2D_DrawRectSolid(x0-2,ul-4,0,x1-x0+4,7,C2D_Color32(44,240,170,40));
-  ui_centered(text,single,{int(x0),int(ul-20),int(x1-x0),18},tab_size,white);
-  ui_centered(text,multi,{162,int(ul-20),int(tr-6-162),18},tab_size,dim);
- }
- // Episodes, three at a time; the chevron slides to the others.
- const float feet=124,height=82,e_pos=f.eased_page();
+ const auto wire=C2D_Color32(58,63,73,255);
+ const float left[]={7,190,38,190,52,207,60,207};
+ const float right[]={313,190,282,190,268,207,260,207};
+ if(f.card_count())ui_polyline(left,4,wire,1);
+ ui_polyline(right,4,wire,1);
+ if(f.card_count())atlas.button(text,{60,194,94,26},load?(f.replay_picker?"Watch":"Load"):"Start",f.hover==130);
+ atlas.button(text,{166,194,94,26},"Cancel",f.hover==32);
+}
+inline void draw_title_menu(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
+ const float shift=340*f.slide();
+ art.draw("campaign_left",-shift,0);
+ art.draw("campaign_right",160+shift,0);
+ const auto green=C2D_Color32(103,182,52,255),bright=C2D_Color32(181,241,104,255);
+ const auto lavender=C2D_Color32(180,192,248,255);
+ const int act=f.dialog==Frontend::Dialog::none?f.hover:-1;
+ const float e_pos=f.eased_page();
  for(unsigned e=0;e<6;++e){
-  const float cx=160+(int(e%3)-1)*104+(float(e/3)-e_pos)*320+(e%3==0?-shift:e%3==2?shift:0);
-  if(cx<-60 || cx>380)continue;
+  const unsigned slot=e%3;
+  const float cx=Frontend::episode_center(slot)+(float(e/3)-e_pos)*320+(slot==2?shift:slot==0?-shift:0);
+  if(cx<-55 || cx>375)continue;
   const bool hover=act==int(150+e);
-  ui_ring(cx,feet,46,13,line,1);
-  ui_ring(cx,feet,35,10,C2D_Color32(160,70,255,hover?120:50),7);
-  ui_ring(cx,feet,35,10,hover?C2D_Color32(196,120,255,255):purple,3,true);
-  C2D_DrawEllipseSolid(cx-17,feet-5,0,34,8,C2D_Color32(0,0,0,150));
+  const float feet=116,height=94;
   const auto& box=title_figure_box(e);const float s=height/(box.b-box.t);
   unsigned w=0,h=0;
   if(animation.size(box.name,w,h)){
    // Anchor: bottom centre of the video frame, as on the original screen.
    const float ax=cx-((box.l+box.r)/2-w/2.f)*s,ay=feet+3+(h-box.b)*s;
-   animation.draw(box.name,e,frame,ax-w*s/2,ay-h*s,hover?1.f:.7f,s,s);
+   animation.draw(box.name,e,frame,ax-w*s/2,ay-h*s,hover?1.f:.55f,s,s);
    if(hover){char on[40];std::snprintf(on,sizeof on,"%sOn",box.name);unsigned ow=0,oh=0;if(animation.size(on,ow,oh)){
     // The hover video reaches past the figure: clip it to the figure's
     // column. The bottom framebuffer is rotated (240x320), hence the swap.
     const int x0=std::max(0,int(cx)-52),x1=std::min(320,int(cx)+52);
     C2D_Flush();C3D_SetScissor(GPU_SCISSOR_NORMAL,0,320-x1,240,320-x0);
-    animation.draw(on,6,frame,ax-ow*s/2,ay-oh*s,1,s,s);
+    animation.draw(on,7,frame,ax-ow*s/2,ay-oh*s,1,s,s);
     C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);}}
   }
+  // All three platforms sample the same frame and texture slot.
+  if(animation.size("disk",w,h))animation.draw("disk",6,frame,cx-w*.56f,feet-h*.5f,.94f,1.12f,1);
   static const char* roman[]={"I","II","III","IV","V","VI"};
   const unsigned race=Frontend::episode_race(e);
-  ui_text(text,race==0?f.tr("Zerg","Zergai"):race==2?f.tr("Protoss","Protosai"):f.tr("Terran","Teranai"),cx,144,.55f,hover?C2D_Color32(140,255,214,255):label_green,true);
+  const char* name=race==0?f.tr("Zerg","Zergai"):race==2?f.tr("Protoss","Protosai"):f.tr("Terran","Teranai");
+  ui_text(text,name,cx,feet+12,.51f,hover?bright:green,true);
   char episode[32];std::snprintf(episode,sizeof episode,"%s%s",f.tr("Episode ","Epizodas "),roman[e]);
-  ui_text(text,episode,cx,164,.42f,hover?C2D_Color32(212,212,255,255):lavender,true);
+  ui_text(text,episode,cx,feet+28,.44f,lavender,true);
  }
  for(unsigned next=0;next<2;++next){
   const float a=next?1-e_pos:e_pos;if(a<.02f)continue;
   const bool h=act==(next?156:157);const float x=next?306+shift:14-shift,s=next?1.f:-1.f,y=86;
-  C2D_DrawTriangle(x-6*s,y-13,C2D_Color32(34,216,152,unsigned(255*a)),x+8*s,y,C2D_Color32(34,216,152,unsigned(255*a)),x-6*s,y+13,C2D_Color32(34,216,152,unsigned(255*a)),0);
-  if(h)C2D_DrawTriangle(x-6*s,y-13,C2D_Color32(140,255,214,200),x+8*s,y,C2D_Color32(140,255,214,200),x-6*s,y+13,C2D_Color32(140,255,214,200),0);
+  const float arrow[]={x-3*s,y-8,x+4*s,y,x-3*s,y+8};
+  ui_polyline(arrow,3,C2D_Color32(h?255:174,39,9,unsigned(255*a)),2);
  }
- // Buttons, with the frame stepping down beside them.
- const float by=206,bl=f.title_buttons[0].x-shift,br=f.title_buttons[2].x+f.title_buttons[2].w+shift;
- if(bl>24){const float p[]={4,by-8,bl-16,by-8,bl-6,by+18,bl,by+18};ui_polyline(p,4,line,1.2f);const float q[]={316,by-8,br+16,by-8,br+6,by+18,br,by+18};ui_polyline(q,4,line,1.2f);}
- else C2D_DrawLine(4,by-8,line,316,by-8,line,1.2f,0);
- C2D_DrawLine(160,by+28,line,160,238,line,1.2f,0);
- static const int ids[]={5,3,4};
+ const char* labels[]={f.tr("Load Saved","Įkelti"),f.tr("Play Custom","Pasirinktinis žaidimas"),f.tr("Options","Nustatymai")};
+ const int ids[]={5,3,4};
  for(unsigned i=0;i<3;++i){
-  UiRect r=f.title_buttons[i];r.x+=int(i==0?-shift:i==2?shift:0);r.y+=int(i==1?shift*.3f:0);
-  float p[12];title_chamfer(r,5,p);
-  const bool on=act==ids[i];
-  if(on){
-   for(float w=6;w>=2;w-=2)ui_polyline(p,6,C2D_Color32(44,240,170,30),w*2,true);
-   ui_fill(p,6,C2D_Color32(18,112,78,255),C2D_Color32(8,58,42,255),r.y,r.y+r.h);
-   ui_polyline(p,6,C2D_Color32(64,255,186,255),1.6f,true);
-   const float a[]={r.x-3.f,r.y+10.f,r.x-3.f,r.y+2.f,r.x+3.f,r.y-3.f,r.x+34.f,r.y-3.f};ui_polyline(a,4,green,1.8f);
-   const float b[]={r.x+r.w+3.f,r.y+r.h-10.f,r.x+r.w+3.f,r.y+r.h-2.f,r.x+r.w-3.f,r.y+r.h+3.f,r.x+r.w-34.f,r.y+r.h+3.f};ui_polyline(b,4,green,1.8f);
-  }else{
-   ui_fill(p,6,C2D_Color32(10,16,22,255),C2D_Color32(10,16,22,255),r.y,r.y+r.h);
-   ui_polyline(p,6,C2D_Color32(52,86,80,255),1.2f,true);
-  }
-  ui_centered(text,labels[i],r,button_size,on?white:C2D_Color32(106,148,136,255));
+  auto r=f.title_buttons[i];
+  r.x+=int(i==0?-shift:shift);
+  art.draw("title_button",r.x,r.y,r.w/136.f,r.h/24.f);
+  if(i==0){
+   // Layer the beveled arm underneath the metal end caps.
+   const float arm[]={1-shift,191,22-shift,207,75-shift,207,96-shift,186,107-shift,186};
+   ui_polyline(arm,5,C2D_Color32(18,18,21,255),16);
+   ui_polyline(arm,5,C2D_Color32(72,73,78,255),11);
+   ui_polyline(arm,5,C2D_Color32(43,44,47,255),9);
+   ui_polyline(arm,5,C2D_Color32(28,29,30,255),4);
+   art.draw("title_leg_left",r.x-13,r.y+2);
+   art.draw("title_leg_right",1-shift,186);
+   art.draw("title_leg_bottom",32-shift,201,1.3f,1);
+  }else if(i==1)art.draw("title_leg_bottom",r.x+r.w/2-13,r.y+r.h);
+  else art.draw("title_leg_right",r.x+r.w-6,r.y+2);
+  const float size=i==1 && f.language?.32f:.46f;
+  ui_centered(text,labels[i],r,size,act==ids[i]?bright:green);
  }
 }
-inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
+inline void draw_frontend(Frontend& f,OrbitArt& atlas,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
  // Title-menu palette: teal labels lighting up mint, lavender text.
  const auto green=C2D_Color32(122,180,164,255),bright=C2D_Color32(140,255,214,255),white=C2D_Color32(190,190,240,255),dim=C2D_Color32(74,90,86,255);
  auto label=[&](const char* text_,int id,float x,float y,float size=.40f){ui_text(text,text_,x,y,size,f.hover==id?bright:green,true);};
@@ -319,9 +361,10 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
   }
   art.draw("cursor",f.x,f.y);return;
  }
+ if(f.picking()){draw_picker(f,atlas,animation,text,frame);art.draw("cursor",f.x,f.y);return;}
  const bool campaign=f.screen==Frontend::Screen::campaign;
  if(campaign){
-  draw_title_menu(f,animation,text,frame);
+  draw_title_menu(f,art,animation,text,frame);
  }else{
   art.draw("custom_bottom",0,0);
   const float shift=340*f.slide();
@@ -350,30 +393,7 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
   C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,150));
   {float p[12];title_chamfer({14,30,292,188},10,p);ui_fill(p,6,C2D_Color32(4,6,10,250),C2D_Color32(4,6,10,250),30,218);ui_polyline(p,6,C2D_Color32(40,84,80,255),1.4f,true);
    C2D_DrawRectSolid(110,30,0,100,2,C2D_Color32(44,240,170,255));C2D_DrawRectSolid(108,29,0,104,5,C2D_Color32(44,240,170,40));}
-  if(f.dialog==Frontend::Dialog::load_slots){
-   ui_text(text,"Load Game",160,38,.58f,white,true);
-   for(unsigned i=0;i<5;++i){const UiRect r={24,60+int(i)*28,272,24};if(f.hover==int(120+i))ui_border(r,bright);ui_limited(text,(ui_fits(f.load_labels[i].c_str(),.43f,260)?f.load_labels[i]:f.load_short_labels[i]).c_str(),30,r.y+4,.43f,260,1,f.load_enabled[i]?(f.hover==int(120+i)?bright:green):dim);}
-   ui_text(text,"Y: Watch Replay      B: Cancel",160,204,.44f,green,true);
-  }
-  else if(f.dialog==Frontend::Dialog::campaign_missions){
-   const auto& episode=campaign::missions[f.episode_opening];
-   const char* races[]={"Zerg campaign","Terran campaign","Protoss campaign"};
-   ui_text(text,races[episode.race],160,38,.58f,white,true);
-   ui_centered(text,f.episode_finished?"Replay opening":"Continue",Frontend::mission_button(0),.49f,f.hover==130?bright:green);
-   const auto page=f.mission_page();
-   for(unsigned i=0;i<5 && page+i<f.mission_choices.size();++i){
-    const auto index=f.mission_choices[page+i];
-    const auto row=Frontend::mission_button(i+1);
-    const auto color=f.hover==int(131+i)?bright:green;
-    if(f.hover==int(131+i))ui_border(row,color);
-    ui_limited(text,campaign::missions[index].title,row.x+5,row.y+4,.44f,192,1,color);
-    if(f.completed[index])ui_text(text,"Cleared",row.x+229,row.y+4,.36f,white,true);
-   }
-   if(page)label("<",136,56,201,.42f);
-   if(page+5<f.mission_choices.size())label(">",137,264,201,.42f);
-   ui_text(text,"B: Back",160,202,.39f,white,true);
-  }
-  else if(f.dialog==Frontend::Dialog::episode_complete){
+  if(f.dialog==Frontend::Dialog::episode_complete){
    ui_text(text,f.campaign_finished?(f.brood?"Brood War ending":"StarCraft ending"):"Episode complete",160,63,.61f,white,true);
    ui_centered(text,campaign::missions[f.mission].title,{32,94,256,24},.49f,white);
    label(f.campaign_finished?"Campaign Menu":"Next Episode",140,160,150,.50f);
@@ -391,7 +411,7 @@ inline void draw_frontend(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_Te
   else if(f.dialog==Frontend::Dialog::options){ui_text(text,f.tr("Options","Nustatymai"),160,43,.55f,white,true);
    char row[64];std::snprintf(row,sizeof row,"%s: %s",f.tr("Language","Kalba"),f.language==1?"Lietuvių":"English");
    if(f.hover==161)ui_border({34,78,252,30},bright);ui_centered(text,row,{34,78,252,30},.50f,f.hover==161?bright:green);
-   ui_text(text,f.tr("A: change","A: keisti"),160,118,.40f,white,true);label("OK",32,160,185,.45f);}
+   label("Load Replay",162,160,121,.49f);label("OK",32,160,185,.45f);}
   else if(f.dialog==Frontend::Dialog::version){ui_text(text,"Select Game",160,43,.55f,white,true);art.draw("logo_sc",37,63);label("Original",30,160,108,.42f);art.draw("logo_bw",37,123);label("Expansion",31,160,173,.42f);label("Cancel",32,160,194);}
   else if(f.dialog==Frontend::Dialog::error){ui_text(text,"Cannot start match",160,51,.50f,white,true);C2D_Text t;C2D_TextParse(&t,text,f.error);C2D_DrawText(&t,C2D_WithColor|C2D_WordWrap,29,85,0,.42f,.42f,white,260.f);label("OK",32,160,185,.45f);}
   else if(f.dialog==Frontend::Dialog::unsupported){ui_text(text,f.saved_notice?"Load Saved":"Campaign",160,58,.55f,white,true);ui_text(text,"Available now: Original Terran 1",160,103,.44f,white,true);ui_text(text,"Choose Original in Options.",160,121,.44f,white,true);label("OK",32,160,185,.45f);}

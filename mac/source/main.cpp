@@ -5,6 +5,7 @@
 #include "mac_audio.h"
 #include "mac_menu.h"
 #include <SDL.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,52 @@ uint64_t now_ms() {
 	using namespace std::chrono;
 	return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
 }
+// Keep the full-resolution introduction separate from the 480-line game texture.
+SDL_Texture* load_picture(SDL_Renderer* renderer,const std::string& name) {
+	char* base=SDL_GetBasePath();
+	if (!base) return nullptr;
+	const auto path=std::string(base)+"menu-art/"+name+".png";
+	SDL_free(base);
+	auto source=CGDataProviderCreateWithFilename(path.c_str());
+	if (!source) return nullptr;
+	auto image=CGImageCreateWithPNGDataProvider(source,nullptr,false,kCGRenderingIntentDefault);
+	CGDataProviderRelease(source);
+	if (!image) return nullptr;
+	const int w=CGImageGetWidth(image), h=CGImageGetHeight(image);
+	auto surface=SDL_CreateRGBSurfaceWithFormat(0,w,h,32,SDL_PIXELFORMAT_ARGB8888);
+	auto space=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	auto ctx=surface?CGBitmapContextCreate(surface->pixels,w,h,8,surface->pitch,space,
+		uint32_t(kCGBitmapByteOrder32Little)|uint32_t(kCGImageAlphaPremultipliedFirst)):nullptr;
+	CGColorSpaceRelease(space);
+	SDL_Texture* result=nullptr;
+	if (ctx) {
+		CGContextDrawImage(ctx,CGRectMake(0,0,w,h),image);
+		CGContextRelease(ctx);
+		result=SDL_CreateTextureFromSurface(renderer,surface);
+		if (result) SDL_SetTextureScaleMode(result,SDL_ScaleModeLinear);
+	}
+	SDL_FreeSurface(surface);
+	CGImageRelease(image);
+	return result;
+}
+
+void draw_startup(SDL_Renderer* renderer,SDL_Texture* image,uint32_t elapsed) {
+	int w=0,h=0;
+	SDL_QueryTexture(image,nullptr,nullptr,&w,&h);
+	// Preserve both illustrated sides. In 16:9 only trim the empty top/bottom
+	// margins. In 4:3 center the full image with black bars above and below.
+	const int height=(pc::screen_w*h+w/2)/w;
+	SDL_Rect src{0,0,w,h};
+	if (height>pc::screen_h) {
+		src.h=w*pc::screen_h/pc::screen_w;
+		src.y=(h-src.h)/2;
+	}
+	SDL_Rect dst{0,std::max(0,(pc::screen_h-height)/2),pc::screen_w,std::min(height,int(pc::screen_h))};
+	const Uint8 light=std::min(255u,elapsed*255/600);
+	SDL_SetTextureColorMod(image,light,light,light);
+	SDL_RenderCopy(renderer,image,&src,&dst);
+}
+
 bool file_exists(const std::string& p) { struct stat s{}; return !stat(p.c_str(), &s); }
 std::string dirname(const std::string& p) { auto i = p.find_last_of('/'); return i == std::string::npos ? "." : p.substr(0, i); }
 
@@ -89,22 +136,26 @@ int main(int argc, char** argv) {
 	std::string user_dir;
 	if (char* pref = SDL_GetPrefPath("OpenBW", "OpenBW")) { user_dir = pref; SDL_free(pref); }
 	else user_dir = "./";
+	if (screenshot && std::getenv("OPENBW_TEST_PROFILE")) user_dir = std::string(std::getenv("OPENBW_TEST_PROFILE")) + "/";
 
 	SDL_Window* window = SDL_CreateWindow("OpenBW", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 960,
 		SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
 	SDL_Renderer* renderer = SDL_CreateRenderer(window, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
 	if (!renderer) renderer = SDL_CreateRenderer(window, -1, 0);
-	SDL_RenderSetLogicalSize(renderer, pc::screen_w, pc::screen_h);
-	SDL_Texture* texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, pc::screen_w, pc::screen_h);
+	SDL_Texture* texture = nullptr;
+	int applied_width = 0;
 	SDL_ShowCursor(SDL_DISABLE);
 	if (!screenshot) pc::install_menu_bar();
 	int applied_scale = -1; bool applied_mute = false;
 
-	pc::Audio audio(assets.load, mute || screenshot);
+	const bool test_audio = std::find(script.begin(),script.end(),"music") != script.end();
+	pc::Audio audio(assets.load, mute || (screenshot && !test_audio));
 	pc::App app(assets, root, user_dir, audio);
 	if (direct.kind != pc::LaunchRequest::none) app.launch(direct);
 
 	std::vector<uint32_t> frame(pc::screen_w * pc::screen_h);
+	SDL_Texture* startup=app.screen==pc::App::Screen::title?load_picture(renderer,"startup"):nullptr;
+	SDL_Texture* result_art=nullptr;
 	uint64_t last = now_ms();
 	unsigned rendered = 0;
 	while (!app.quit) {
@@ -120,6 +171,21 @@ int main(int argc, char** argv) {
 		// Keep the cursor inside the window while playing so edge scrolling works.
 		const bool want_grab = app.screen == pc::App::Screen::game && !screenshot;
 		if (bool(SDL_GetWindowGrab(window)) != want_grab) SDL_SetWindowGrab(window, want_grab ? SDL_TRUE : SDL_FALSE);
+		if (applied_width != pc::screen_w) {
+			SDL_DestroyTexture(texture);
+			applied_width = pc::screen_w;
+			texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, applied_width, pc::screen_h);
+			if (!texture) { std::fprintf(stderr, "%s\n", SDL_GetError()); break; }
+			frame.resize(applied_width * pc::screen_h);
+			if (!screenshot && !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED))) {
+				int w;
+				SDL_GetWindowSize(window, &w, nullptr);
+				SDL_SetWindowSize(window, w, w * pc::screen_h / applied_width);
+			}
+			if (screenshot) SDL_SetWindowSize(window,applied_width,pc::screen_h);
+			SDL_RenderSetLogicalSize(renderer, applied_width, pc::screen_h);
+			applied_scale = -1;
+		}
 		if (app.scale_mode != applied_scale || app.muted != applied_mute) {
 			// Scaling: smooth (linear), sharp (nearest) or sharp at whole multiples.
 			applied_scale = app.scale_mode; applied_mute = app.muted;
@@ -127,10 +193,31 @@ int main(int argc, char** argv) {
 			SDL_RenderSetIntegerScale(renderer, applied_scale == 2 ? SDL_TRUE : SDL_FALSE);
 			if (!screenshot) pc::set_menu_checks(applied_scale, applied_mute);
 		}
-		app.render(frame.data());
-		SDL_UpdateTexture(texture, nullptr, frame.data(), pc::screen_w * 4);
 		SDL_RenderClear(renderer);
-		SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+		if (startup && app.screen==pc::App::Screen::title) {
+			draw_startup(renderer,startup,app.elapsed_ms);
+			if (screenshot) SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,frame.data(),pc::screen_w*4);
+		} else {
+			if (startup) { SDL_DestroyTexture(startup); startup=nullptr; }
+			// Composite the native-resolution illustration behind the logical UI.
+			const bool result=app.screen==pc::App::Screen::result;
+			if(result && !result_art) result_art=load_picture(renderer,app.result_picture());
+			if(result_art && !result) { SDL_DestroyTexture(result_art); result_art=nullptr; }
+			if(result_art) {
+				int w,h;
+				SDL_QueryTexture(result_art,nullptr,nullptr,&w,&h);
+				int sw=std::min(w,h*pc::screen_w/pc::screen_h);
+				int sh=std::min(h,w*pc::screen_h/pc::screen_w);
+				SDL_Rect src{(w-sw)/2,(h-sh)/2,sw,sh};
+				SDL_SetTextureColorMod(result_art,175,175,175);
+				SDL_RenderCopy(renderer,result_art,&src,nullptr);
+			}
+			SDL_SetTextureBlendMode(texture,result?SDL_BLENDMODE_BLEND:SDL_BLENDMODE_NONE);
+			app.render(frame.data());
+			SDL_UpdateTexture(texture, nullptr, frame.data(), pc::screen_w * 4);
+			SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+			if(screenshot && result) SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,frame.data(),pc::screen_w*4);
+		}
 		SDL_RenderPresent(renderer);
 		// Test hook: --script FILE runs one line per frame once a match is up:
 		// click X Y | rclick X Y | drag X0 Y0 X1 Y1 | key NAME | wait FRAMES | shot PATH | menu INDEX
@@ -142,23 +229,75 @@ int main(int argc, char** argv) {
 			const std::string op = cmd;
 			auto* g = app.game.get();
 			const auto t = now_ms();
-			if (op == "click" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_up(SDL_BUTTON_LEFT, a, b, t); }
+			if ((op == "click" || op == "move" || op == "drag") && (app.in_menu() || g) &&
+				std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == (op=="drag"?4:2)) {
+				SDL_Event e{};
+				e.type = SDL_MOUSEMOTION;
+				e.motion.x = a;
+				e.motion.y = b;
+				app.event(e, t);
+				if (op != "move") {
+					e.type = SDL_MOUSEBUTTONDOWN;
+					e.button.button = SDL_BUTTON_LEFT;
+					e.button.x = a;
+					e.button.y = b;
+					app.event(e, t);
+					if (op=="drag") {
+						e.type=SDL_MOUSEMOTION;
+						e.motion.x=c; e.motion.y=d;
+						app.event(e,t);
+					}
+					e.type=SDL_MOUSEBUTTONUP;
+					e.button.button=SDL_BUTTON_LEFT;
+					e.button.x=op=="drag"?c:a; e.button.y=op=="drag"?d:b;
+					app.event(e,t);
+				}
+			}
+			else if(op=="csclick" && g && std::sscanf(line.c_str(),"%*s %d %d",&a,&b)==2){
+				auto prev=SDL_GetModState();SDL_SetModState(SDL_Keymod(KMOD_LCTRL|KMOD_LSHIFT));
+				g->mouse_move(a,b);g->mouse_down(SDL_BUTTON_LEFT,a,b,t,true);g->mouse_up(SDL_BUTTON_LEFT,a,b,t);SDL_SetModState(prev);
+			}
 			else if (op == "sclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_up(SDL_BUTTON_LEFT, a, b, t + 1000); }
 			else if (op == "sdrag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, true); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
 			else if (op == "srclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, true); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
-			else if (op == "ckey" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
-				SDL_Event e{}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDL_GetKeyFromName(arg); e.key.keysym.mod = KMOD_LCTRL; app.event(e, t);
+			else if ((op == "ckey" || op == "skey" || op == "akey") && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				SDL_Event e{}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDL_GetKeyFromName(arg); e.key.keysym.mod = op=="skey"?KMOD_LSHIFT:op=="akey"?KMOD_LALT:KMOD_LCTRL; app.event(e, t);
 			}
 			else if (op == "rclick" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) { g->mouse_move(a, b); g->mouse_down(SDL_BUTTON_RIGHT, a, b, t, false); g->mouse_up(SDL_BUTTON_RIGHT, a, b, t); }
-			else if (op == "move" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->mouse_move(a, b);
-			else if (op == "drag" && g && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { g->mouse_down(SDL_BUTTON_LEFT, a, b, t, false); g->mouse_move(c, d); g->mouse_up(SDL_BUTTON_LEFT, c, d, t); }
 			else if (op == "key" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
 				SDL_Event e{}; e.type = SDL_KEYDOWN; e.key.keysym.sym = SDL_GetKeyFromName(arg); app.event(e, t);
 			}
 			else if (op == "wait" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) wait_frames = unsigned(a);
 			else if (op == "menu" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) app.activate(a);
+			else if (op == "terrainbench" && g) {
+				unsigned start_ms=0; std::sscanf(line.c_str(),"%*s %u",&start_ms);
+				// Same camera and game state, no simulation, frame limiter or presentation.
+				const auto saved_ms=g->anim_ms;
+				const bool saved_hd=g->hd_effects;
+				for(int mode=0;mode<3;++mode){
+					g->hd_effects=mode==2;
+					std::array<double,121> samples{};
+					for(unsigned i=0;i<samples.size();++i){
+						g->anim_ms=start_ms+i*17;
+						auto start=std::chrono::steady_clock::now();
+						g->render(frame.data(),false,mode!=0);
+						samples[i]=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
+					}
+					std::sort(samples.begin(),samples.end());
+					std::printf("terrainbench mode=%d width=%d median_us=%.1f p95_us=%.1f\n",mode,pc::screen_w,samples[60],samples[114]);
+				}
+				g->anim_ms=saved_ms;
+				g->hd_effects=saved_hd;
+			}
 			else if (op == "camera" && g && std::sscanf(line.c_str(), "%*s %d %d", &a, &b) == 2) g->center_on(a, b);
 			else if (op == "shot" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1) {
+				// Optional animation timestamp for reproducible terrain comparisons.
+				if(g && std::sscanf(line.c_str(), "%*s %*s %d", &a)==1 && a>=0){
+					const auto saved=g->anim_ms;
+					g->anim_ms=unsigned(a);
+					g->render(frame.data(),false);
+					g->anim_ms=saved;
+				}
 				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
 				std::printf("shot %s sel=%u frame=%u minerals=%d ai_workers=%u ai_army=%u ai_buildings=%u\n", arg, [&]{ static unsigned ids[port3ds::Engine::unit_capacity]; return app.engine ? unsigned(app.engine->selected_indices(ids, port3ds::Engine::unit_capacity)) : 0u; }(), app.engine ? app.engine->frame() : 0, app.engine ? app.engine->snapshot(false, false).minerals : 0, app.engine ? app.engine->snapshot(true, false).players[1].workers : 0, app.engine ? app.engine->snapshot(true, false).players[1].army : 0, app.engine ? app.engine->snapshot(true, false).players[1].buildings : 0);
@@ -196,6 +335,15 @@ int main(int argc, char** argv) {
 			}
 			else if (op == "save" && app.engine && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { app.save_slot(unsigned(a)); std::printf("save %d: frame=%u %s\n", a, app.engine ? app.engine->frame() : 0, app.game ? app.game->status.c_str() : "?"); }
 			else if (op == "load" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::load; r.map = app.slot_path(unsigned(a)); app.launch(r); }
+			else if (op == "sides" && app.engine && app.game) {
+				const auto snap = app.engine->snapshot(true, false);
+				unsigned ai = 0, bases = 0;
+				for (const auto& side : snap.players) {
+					ai += side.ai;
+					bases += side.buildings > 0;
+				}
+				std::printf("sides ai=%u bases=%u color7=%u\n", ai, bases, unsigned(app.game->st().players[7].color));
+			}
 			else if (op == "units" && app.engine) {
 				// Print a checksum of unit positions (save/load determinism tests).
 				std::vector<port3ds::UnitView> units(port3ds::Engine::unit_capacity);
@@ -254,16 +402,55 @@ int main(int argc, char** argv) {
 				for (size_t i = 0; i < n; ++i) if (int(units[i].type) == a && units[i].owner == 0) std::printf("hp type=%d %d/%d at %d,%d\n", a, units[i].hp, units[i].max_hp, units[i].x, units[i].y);
 			}
 			else if (op == "alert" && app.engine) { const auto al = app.engine->latest_alert(); std::printf("alert frame=%u at %d,%d now=%u\n", al.frame, al.x, al.y, app.engine->frame()); }
+			else if (op == "allies" && g) {
+				std::printf("allies");
+				for(unsigned i=1;i<port3ds::lobby_slots;++i)
+					std::printf(" %u=%d/%d",i,g->st().alliances[0][i],g->st().alliances[i][0]);
+				std::printf("\n");
+			}
+			else if (op == "tooltip" && g) {
+				std::printf("tooltip");
+				for(const auto& line:g->tooltip)std::printf(" [%s]",line.c_str());
+				for(int i=0;i<g->tooltip_cost.count;++i)if(g->tooltip_cost.shown(i))std::printf(" cost%d=%s",i,g->tooltip_cost.value(i).c_str());
+				std::printf("\n");
+			}
+			else if(op=="details" && g){
+				for(auto* unit:g->squad(false)){
+					unsigned passengers=0;
+					for(auto* v:g->view->loaded_units(unit)){(void)v;++passengers;}
+					auto* p=g->engine.policy(g->uid(unit));
+					std::printf("details type=%u passengers=%u timer=%d rally=%u drones=%u repeat=%u spell=%u queue=",unsigned(unit->unit_type->id),passengers,unit->main_order_timer,p?p->army.count:0,p?p->workers.count:0,p?p->repeat:0,p?p->spell:0);
+					for(auto* type:unit->build_queue)std::printf("%u,",unsigned(type->id));
+					std::printf("\n");
+				}
+			}
+			else if (op == "hud" && g) {
+				const auto info = app.engine->selection_info();
+				std::printf("hud queue=%u hp=%d shields=%d terrain=%d placing=%d\n",
+					info.queue_count, info.hp, info.shields, int(g->view->minimap_terrain), int(g->placing));
+			}
 			else if (op == "card" && g) {
 				std::printf("card");
 				for (unsigned i = 0; i < g->card_count; ++i) std::printf(" [%d,%d %s]", g->card[i].x, g->card[i].y, g->card[i].option.label);
 				std::printf("\n");
 			}
 			else if (op == "replay" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::replay; r.map = a >= 0 ? app.slot_path(unsigned(a)) : app.user_dir + "session.ob3"; app.launch(r); }
+			else if (op == "nextmusic") audio.next_track();
+			else if (op == "music") {
+				std::lock_guard<std::mutex> guard(audio.lock);
+				std::printf("music %s samples=%zu\n",audio.now_playing.c_str(),audio.music.size());
+			}
+			else if (op == "panel") std::printf("panel shift=%d pending=%d first=%d scroll=%d\n",app.panel_shift(),app.departing,app.cards.first,app.scroll);
 			else if (op == "titlepage") std::printf("titlepage %d pos=%.2f lang=%d\n", app.page, app.page_pos, app.language);
 			else if (op == "screen") std::printf("screen %d items=%zu first=%s\n", int(app.screen), app.items.size(), app.items.empty() ? "" : app.items[0].label.c_str());
 			else if (op == "chat" && g) { app.enter_message(line.size() > 5 ? line.substr(5) : ""); std::printf("chat: %s\n", g->status.c_str()); }
 			else if (op == "result") std::printf("result screen=%d winner=%d\n", int(app.screen), app.engine ? app.engine->snapshot(false, false).winner : -9);
+			else if (op == "text" && line.size()>5) {
+				SDL_Event input{};
+				input.type = SDL_TEXTINPUT;
+				SDL_strlcpy(input.text.text, line.c_str() + 5, sizeof input.text.text);
+				app.event(input, now);
+			}
 			else if (op == "menucmd" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { app.menu_command(a); std::printf("menucmd %d screen=%d scale=%d\n", a, int(app.screen), app.scale_mode); }
 			else if (op == "replaystate") std::printf("replaystate ready=%d finished=%d frame=%u screen=%d error=%s\n", app.engine ? int(app.engine->ready()) : 0, app.engine ? int(app.engine->replay_finished()) : 0, app.engine ? app.engine->frame() : 0, int(app.screen), app.engine && app.engine->error() ? app.engine->error() : "");
 			else if (op == "press" && g && line.size() > 6) {
@@ -277,7 +464,7 @@ int main(int argc, char** argv) {
 			else if (op == "perform" && app.engine && std::sscanf(line.c_str(), "%*s %x %d %d", &a, &b, &c) == 3) { const bool ok = app.engine->perform(unsigned(a), b, c); std::printf("perform %d: %s\n", int(ok), app.engine->command_status()); }
 			else if (op == "quit") app.quit = true;
 		}
-		if (screenshot && script.empty() && ++rendered >= shot_frames) {
+		if (screenshot && script.empty() && applied_width == pc::screen_w && ++rendered >= shot_frames) {
 			SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 			SDL_SaveBMP(s, screenshot);
 			SDL_FreeSurface(s);
@@ -286,6 +473,8 @@ int main(int argc, char** argv) {
 		}
 		if (screenshot) SDL_Delay(1);
 	}
+	if(result_art) SDL_DestroyTexture(result_art);
+	if (startup) SDL_DestroyTexture(startup);
 	SDL_DestroyTexture(texture);
 	SDL_DestroyRenderer(renderer);
 	SDL_DestroyWindow(window);

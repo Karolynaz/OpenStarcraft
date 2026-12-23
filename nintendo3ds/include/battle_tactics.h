@@ -25,7 +25,7 @@ public:
  unsigned caster_drops()const{return caster_drops_;}
  unsigned scouts()const{return scouts_;}unsigned casts()const{return casts_;}unsigned loads()const{return loads_;}unsigned drops()const{return drops_;}
  bool reserved(unit_id_32 id)const{if(id==scout_ || id==transport_)return true;for(auto c:cargo_)if(c==id)return true;return false;}
- void step(game_player& player,unsigned owner,unit_t* base,const std::array<bool,3>& enemies,AiDifficulty difficulty,xy known_target={}){
+ void step(game_player& player,unsigned owner,unit_t* base,const std::array<bool,lobby_slots>& enemies,AiDifficulty difficulty,xy known_target={}){
   if(!base)return;auto& f=player.funcs();auto& st=player.st();action_state state;action_functions a(st,state);
   auto valid=[&](unit_id_32 id){auto* u=f.get_unit(id);return u && !f.unit_dying(u)?u:nullptr;};
   auto sees=[&](const unit_t* u){return u && u->sprite && !f.unit_dying(u) && (u->sprite->visibility_flags&(1u<<owner)) && !f.unit_is_undetected(u,owner);};
@@ -36,7 +36,7 @@ public:
    if(f.ut_worker(u))++workers;
    if(!f.ut_building(u) && !f.ut_turret(u) && !f.us_hidden(u) && own.size()<128){own.push_back(u);if(!f.ut_worker(u) && !f.u_flying(u) && f.unit_or_subunit_ground_weapon(u) && (!lead || distance(u->sprite->position,home)>distance(lead->sprite->position,home)))lead=u;}
   }
-  for(auto* e:ptr(st.visible_units))if(e->owner<3 && enemies[e->owner] && sees(e)){
+  for(auto* e:ptr(st.visible_units))if(e->owner<lobby_slots && enemies[e->owner] && sees(e)){
    if(enemy.size()<128)enemy.push_back(e);
    if(!f.ut_building(e)){if(f.u_flying(e))++air;else ++ground;if(f.ut_mechanical(e))++mech;}
   }

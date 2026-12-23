@@ -1,0 +1,359 @@
+--- a/ui/ui.h
++++ b/ui/ui.h
+@@ -1048,7 +1048,7 @@
+ 
+ 	a_vector<uint8_t> temporary_warp_texture_buffer;
+ 
+-	void draw_image(const image_t* image, uint8_t* data, size_t data_pitch, size_t color_index, const uint8_t* tint = nullptr, bool concealed = false) {
++	void draw_image(const image_t* image, uint8_t* data, size_t data_pitch, size_t color_index, const uint8_t* tint = nullptr) {
+ 
+ 		if (is_new_image(image)) {
+ 			image_draw_queue.push_back(image);
+@@ -1096,23 +1096,7 @@
+ 			draw_frame(frame, i_flag(image, image_t::flag_horizontally_flipped), dst, data_pitch, offset_x, offset_y, width, height, glow);
+ 		};
+ 
+-		// An undetected enemy has no visible team colours or shadow. Sample
+-		// only the current scanline so clipped silhouettes cannot wrap at the edge.
+-		if (concealed || image->modifier == 5 || image->modifier == 6 || image->modifier == 7) {
+-			if (image->modifier == 10) return;
+-			auto shimmer = [&](uint8_t pixel, uint8_t& background) -> uint8_t {
+-				if (!concealed && image->modifier != 6 &&
+-				    tileset_img.cloak_fade_selector[pixel] > image->modifier_data1)
+-					return pixel >= 8 && pixel < 16 ? img.player_unit_colors.at(color_index)[pixel-8] : pixel;
+-				size_t x = (&background - data) % data_pitch;
+-				size_t shift = 1 + (pixel & 1);
+-				return x + shift < screen_width ? *(&background + shift) : background;
+-			};
+-			draw_frame(frame, i_flag(image, image_t::flag_horizontally_flipped), dst, data_pitch, offset_x, offset_y, width, height, shimmer);
+-		} else if (image->modifier == 0 || image->modifier == 1 || image->modifier == 14) {
+-			// A carried flag retains the colour recorded when the image was created.
+-			if (image->modifier == 14 && size_t(image->modifier_data1) < st.players.size())
+-				color_index = st.players[image->modifier_data1].color;
++		if (image->modifier == 0 || image->modifier == 1) {
+ 			uint8_t* ptr = img.player_unit_colors.at(color_index).data();
+ 			auto player_color = [ptr, tint](uint8_t new_value, uint8_t) {
+ 				if (tint) return tint[new_value];
+@@ -1140,11 +1124,6 @@
+ 				if (new_value >= 8 && new_value < 16) return color_ptr[new_value - 8];
+ 				return new_value;
+ 			});
+-		} else if (image->modifier == 11 || image->modifier == 15) {
+-			draw_frame(frame, false, dst, data_pitch, offset_x, offset_y, width, height);
+-		} else if (image->modifier == 13) {
+-			draw_frame(frame, false, dst, data_pitch, offset_x, offset_y, width, height,
+-				[this](uint8_t pixel, uint8_t) { return pixel < 8 ? ring_own : pixel; });
+ 		} else if (image->modifier == 8) {
+ 			size_t data_size = data_pitch * screen_height;
+ 			auto distortion = [data_size, dst](uint8_t new_value, uint8_t& old_value) {
+@@ -1183,8 +1162,7 @@
+ 	a_vector<const unit_t*> health_units=a_vector<const unit_t*>(2500);
+ 	a_vector<const unit_t*> current_selection_sprites_set = a_vector<const unit_t*>(2500);
+ 	a_vector<const sprite_t*> current_selection_sprites;
+-	enum class SpriteVisibility : uint8_t { visible, hidden, shimmer };
+-	a_vector<SpriteVisibility> fog_hidden_sprite = a_vector<SpriteVisibility>(2500);
++	a_vector<uint8_t> fog_hidden_sprite = a_vector<uint8_t>(2500);   // sprite index -> fog-hidden
+ 	a_vector<uint8_t> fog_frozen_sprite = a_vector<uint8_t>(2500);   // sprite index -> draw frozen
+ 	struct fog_snapshot_t {
+ 		bool valid = false;
+@@ -1192,9 +1170,8 @@
+ 	};
+ 	a_vector<fog_snapshot_t> fog_snapshots = a_vector<fog_snapshot_t>(2500);
+ 
+-	void draw_selection_circle(const sprite_t* sprite, const unit_t* u, uint8_t* data, size_t data_pitch, bool dashed = false) {
+-		auto base = dashed ? ImageTypes::IMAGEID_Selection_Circle_Dashed_22pixels : ImageTypes::IMAGEID_Selection_Circle_22pixels;
+-		auto* image_type = get_image_type((ImageTypes)((int)base + sprite->sprite_type->selection_circle));
++	void draw_selection_circle(const sprite_t* sprite, const unit_t* u, uint8_t* data, size_t data_pitch) {
++		auto* image_type = get_image_type((ImageTypes)((int)ImageTypes::IMAGEID_Selection_Circle_22pixels + sprite->sprite_type->selection_circle));
+ 
+ 		xy map_pos = sprite->position + xy(0, sprite->sprite_type->selection_circle_vpos);
+ 
+@@ -1235,7 +1212,7 @@
+ 		// Desktop play: rings by relation to the local player, as in the original.
+ 		if (local_player >= 0) color = u->owner == local_player ? ring_own : (u->owner == 11 || st.alliances[local_player][u->owner]) ? ring_neutral : ring_enemy;
+ 		if (unit_is_mineral_field(u) || unit_is(u, UnitTypes::Resource_Vespene_Geyser)) {
+-			color = local_player>=0 ? (dashed ? ring_neutral : ring_own) : tileset_img.resource_minimap_color;
++			color = local_player>=0 ? ring_own : tileset_img.resource_minimap_color;
+ 		}
+ 		auto player_color = [color](uint8_t new_value, uint8_t) {
+ 			if (new_value >= 0 && new_value < 8) return color;
+@@ -1423,8 +1400,7 @@
+ 
+ 	virtual void draw_sprite(const sprite_t* sprite, uint8_t* data, size_t data_pitch) {
+ 		const auto* tint = sprite_tint(sprite);
+-		bool concealed = fog_hidden_sprite.at(sprite->index) == SpriteVisibility::shimmer;
+-		const unit_t* draw_selection_u = concealed ? nullptr : current_selection_sprites_set.at(sprite->index);
++		const unit_t* draw_selection_u = current_selection_sprites_set.at(sprite->index);
+ 		const unit_t* draw_health_bars_u = draw_selection_u ? draw_selection_u : health_units.at(sprite->index);
+ 		for (auto* image : ptr(reverse(sprite->images))) {
+ 			if (i_flag(image, image_t::flag_hidden)) continue;
+@@ -1432,9 +1408,9 @@
+ 				draw_selection_circle(sprite, draw_selection_u, data, data_pitch);
+ 				draw_selection_u = nullptr;
+ 			}
+-			draw_image(image, data, data_pitch, st.players[sprite->owner].color, tint, concealed);
+-		}
+-		if (!concealed && draw_health_bars_u && !u_invincible(draw_health_bars_u)) {
++			draw_image(image, data, data_pitch, st.players[sprite->owner].color, tint);
++		}
++		if (draw_health_bars_u && !u_invincible(draw_health_bars_u)) {
+ 			draw_health_bars(sprite, draw_health_bars_u, data, data_pitch);
+ 		}
+ 	}
+@@ -1505,17 +1481,14 @@
+ 		if (fog_player >= 0)
+ 			for (size_t i = 0; i != 12; ++i)
+ 				for (unit_t* u : ptr(st.player_units[i])) {
+-					if (unit_hidden_by_fog(u)) fog_hidden_sprite.at(u->sprite->index) = SpriteVisibility::hidden;
+-					else if (local_player >= 0 && u->owner != fog_player && unit_is_undetected(u, fog_player)) {
+-						fog_hidden_sprite.at(u->sprite->index) = u_burrowed(u) ? SpriteVisibility::hidden : SpriteVisibility::shimmer;
+-					}
++					if (unit_hidden_by_fog(u)) fog_hidden_sprite.at(u->sprite->index) = 1;
+ 					else if (unit_frozen_by_fog(u)) fog_frozen_sprite.at(u->sprite->index) = 1;
+ 					else if (u->owner != fog_player && unit_persists_in_fog(u)) snapshot_fog_sprite(u->sprite);
+ 				}
+ 
+ 		for (auto& v : sorted_sprites) {
+ 			if (fog_player >= 0) {
+-				if (!sprite_position_explored(v.second) || fog_hidden_sprite[v.second->index] == SpriteVisibility::hidden) continue;
++				if (!sprite_position_explored(v.second) || fog_hidden_sprite[v.second->index]) continue;
+ 				if (fog_frozen_sprite[v.second->index]) { draw_fog_snapshot(v.second, data, data_pitch); continue; }
+ 			}
+ 			draw_sprite(v.second, data, data_pitch);
+@@ -1524,7 +1497,7 @@
+ 		if (fog_player >= 0)
+ 			for (size_t i = 0; i != 12; ++i)
+ 				for (unit_t* u : ptr(st.player_units[i])) {
+-					fog_hidden_sprite.at(u->sprite->index) = SpriteVisibility::visible;
++					fog_hidden_sprite.at(u->sprite->index) = 0;
+ 					fog_frozen_sprite.at(u->sprite->index) = 0;
+ 				}
+ 
+@@ -1670,7 +1643,6 @@
+ 			for (unit_t* u : ptr(st.player_units[i])) {
+ 				if (!unit_visble_on_minimap(u)) continue;
+ 				if (unit_hidden_by_fog(u)) continue;
+-				if (fog_player >= 0 && u->owner != fog_player && unit_is_undetected(u, fog_player)) continue;
+ 				int color = img.player_minimap_colors.at(st.players[u->owner].color);
+ 				size_t w = u->unit_type->placement_size.x / 32u;
+ 				size_t h = u->unit_type->placement_size.y / 32u;
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -494,60 +494,12 @@
+ 		else engine.select(wx, wy);
+ 		sub_page = false; refresh_card();
+ 	}
+-	// Local order acknowledgement. Keep the simulation cursor hidden and
+-	// use its five GRP frames without executing the legacy end-marker opcode.
+-	unit_id marker_target{};
+-	xy marker_pos{};
+-	uint32_t marker_start = 0;
+-	bool marker_active = false;
+-	bool visible_target(const unit_t* u) const {
+-		return u && u->sprite && !view->unit_dead(u) && !view->s_hidden(u->sprite) &&
+-			(view->fog_player < 0 || u->owner == 0 ||
+-			((u->sprite->visibility_flags & 1) && !view->unit_is_undetected(u,0)));
+-	}
+-	void acknowledge(int wx,int wy) {
+-		marker_active = true;
+-		marker_start = anim_ms;
+-		marker_pos = {wx,wy};
+-		auto* u = view->select_get_unit_at(marker_pos);
+-		marker_target = visible_target(u) ? view->get_unit_id(u) : unit_id{};
+-	}
+-	void draw_acknowledgement() {
+-		if (!marker_active || watching) return;
+-		unsigned elapsed = anim_ms - marker_start;
+-		if (marker_target.index()) {
+-			auto* u = view->get_unit(marker_target);
+-			if (elapsed >= 480 || !visible_target(u)) { marker_active=false; return; }
+-			if (elapsed % 240 < 160)
+-				view->draw_selection_circle(u->sprite,u,frame8.data(),screen_w,true);
+-			return;
+-		}
+-		auto* grp = st().global->image_grp.at(size_t(ImageTypes::IMAGEID_Cursor_Marker));
+-		unsigned frame = elapsed / 84;
+-		if (frame >= grp->frames.size()) { marker_active=false; return; }
+-		const auto& f = grp->frames[frame];
+-		int x = marker_pos.x-cam_x-int(grp->width/2)+int(f.offset.x);
+-		int y = marker_pos.y-cam_y-int(grp->height/2)+int(f.offset.y);
+-		int w = std::min(int(f.size.x),screen_w-x), h = std::min(int(f.size.y),screen_h-y);
+-		if (x+w<=0 || y+h<=0 || w<=0 || h<=0) return;
+-		// Decode into a small local surface so clipping never forms a pointer
+-		// before the framebuffer when the target is off the top or left edge.
+-		std::vector<uint8_t> pixels(f.size.x*f.size.y);
+-		draw_frame(f,false,pixels.data(),f.size.x,0,0,f.size.x,f.size.y);
+-		for(int j=std::max(0,-y);j<h;++j)
+-			for(int i=std::max(0,-x);i<w;++i)
+-				if(auto c=pixels[j*f.size.x+i])frame8[(y+j)*screen_w+x+i]=c;
+-	}
+ 	void issue_target(int wx, int wy,bool shift=false) {
+ 		if (placing || targeting) {
+ 			const bool repeat=placing && port3ds::OptionKind(target_code>>16)==port3ds::OptionKind::build &&
+ 				engine.selection_info().type==unsigned(UnitTypes::Terran_SCV);
+ 			const bool queue=(!placing || repeat) && shift;
+ 			const bool ok = engine.perform(target_code | (queue ? port3ds::Engine::queued_option : 0u), wx, wy);
+-			if (ok && !placing) {
+-				if (port3ds::OptionKind(target_code>>16)==port3ds::OptionKind::rally) marker_active=false;
+-				else acknowledge(wx,wy);
+-			}
+ 			if (!ok && !advise(target_code)) report();
+ 			if ((ok && !(repeat && queue)) || !placing) cancel_modes();
+ 			if (ok) { sub_page = false; }
+@@ -638,12 +590,6 @@
+ 			else if (in_console(x, y)) return;
+ 			else { wx = world_x(x); wy = world_y(y); }
+ 			if(!engine.command(port3ds::Command::context_engage, wx, wy, shift)) report();
+-			else {
+-				unsigned index;
+-				auto* u=engine.selected_indices(&index,1)?st().units_container.try_get(index):nullptr;
+-				if(u && !view->unit_is_factory(u))acknowledge(wx,wy);
+-				else marker_active=false;
+-			}
+ 		}
+ 	}
+ 	void mouse_up(int button, int x, int y, uint64_t now_ms) {
+@@ -797,7 +743,6 @@
+ 		}
+ 		if(liquid_pass())hd_ground=frame8;
+ 		v.mark_illusions(watching ? -1 : v.local_player);
+-		draw_acknowledgement();
+ 		v.draw_sprites(d, screen_w);
+ 		if (v.fog_player >= 0) v.draw_fog(d, screen_w);
+ 		if (dragging && std::abs(mouse_x - drag_x) + std::abs(mouse_y - drag_y) > 6) {
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -25,12 +25,12 @@
+ CAMERA = "camera 2016 240"
+ 
+ 
+-def run(script, args=None, env=None, timeout=240, executable=None):
++def run(script, args=None, env=None, timeout=240):
+     with tempfile.TemporaryDirectory() as tmp:
+         path = os.path.join(tmp, "script.txt")
+         with open(path, "w") as f:
+             f.write("\n".join(script + ["quit"]) + "\n")
+-        cmd = [executable or APP, "--screenshot", os.path.join(tmp, "x.bmp"), "--script", path]
++        cmd = [APP, "--screenshot", os.path.join(tmp, "x.bmp"), "--script", path]
+         cmd += args if args is not None else ["--map", MAP, "--race", "t"]
+         e = dict(os.environ, OPENBW_TEST_PROFILE=tmp)
+         e.update(env or {})
+@@ -680,85 +680,6 @@
+ 
+ 
+ @test
+-def flag_and_cloak():
+-    # Mount a private copy of the demo next to a temporary executable so the
+-    # installed map and any existing profiles remain untouched.
+-    import shutil
+-    with tempfile.TemporaryDirectory() as tmp:
+-        folder = os.path.join(tmp, "bin")
+-        art = os.path.join(folder, "menu-art")
+-        os.makedirs(art)
+-        exe = shutil.copy(APP, folder)
+-        frameworks = os.path.abspath(os.path.join(os.path.dirname(APP), "../Frameworks"))
+-        if os.path.isdir(frameworks):
+-            os.symlink(frameworks, os.path.join(tmp, "Frameworks"))
+-        for detector in (False, True):
+-            with open(os.path.join(MAC, "art", "HD-Effects.chk"), "rb") as f:
+-                data = bytearray(f.read())
+-            data[data.index(b"OWNR")+9] = 5
+-            size_at = data.index(b"UNIT")+4
+-            size, = struct.unpack_from("<I", data, size_at)
+-            end = size_at+4+size
+-            units = [(215, 400, 596, 0, 0), (61, 460, 566, 1, 0),
+-                     (84 if detector else 8, 400, 560, 0, int(not detector)),
+-                     (61, 680, 510, 0, 0)]
+-            for j, (kind, x, y, owner, flags) in enumerate(units):
+-                data[end:end] = struct.pack("<I6H4BI2H2I", size//36+j+1, x, y, kind, 0,
+-                                            flags, 18, owner, 100, 100, 100, 1500, 0, flags, 0, 0)
+-            struct.pack_into("<I", data, size_at, size+36*len(units))
+-            with open(os.path.join(art, "HD-Effects.chk"), "wb") as f:
+-                f.write(data)
+-            shot = os.path.join(tmp, f"cloak{detector}.bmp")
+-            out = run(["wait 6", "hp 215", "hp 61", "hp 8", "shot "+os.path.join(tmp, "start.bmp"),
+-                       "wait 35", "shot "+shot], args=["--map", "HD Effects.chk", "--race", "t"],
+-                      executable=exe)
+-            assert "hp type=215 " in out, out
+-            with open(shot, "rb") as f:
+-                bmp = f.read()
+-            offset, = struct.unpack_from("<I", bmp, 10)
+-            def region(x, y, w, h):
+-                return [bmp[i:i+3] for row in range(y, y+h)
+-                        for i in [offset+4*((479-row)*640+col) for col in range(x, x+w)]]
+-            assert sum(r > 120 and g < 45 and b < 45 for b, g, r in region(202, 228, 20, 20)) > 40
+-            blue = sum(b > r+12 for b, g, r in region(283, 169, 30, 31))
+-            assert (blue > 90) == detector, (detector, blue)
+-
+-
+-@test
+-def order_markers_and_rally():
+-    for hd in (0, 1):
+-        with tempfile.TemporaryDirectory() as tmp:
+-            with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\n")
+-            paths = [os.path.join(tmp, f"order{i}.bmp") for i in range(5)]
+-            run(["wait 5", CAMERA, "click 344 216", "rclick 90 200", "shot "+paths[0],
+-                 "wait 3", "shot "+paths[1], "rclick 320 150", "shot "+paths[2],
+-                 "wait 40", "shot "+paths[3], "click 320 150", "press rally",
+-                 "click 90 200", "shot "+paths[4]], env={"OPENBW_TEST_PROFILE": tmp})
+-
+-            def pixels(index, x, y, w, h):
+-                with open(paths[index], "rb") as f:
+-                    bmp = f.read()
+-                offset, = struct.unpack_from("<I", bmp, 10)
+-                assert struct.unpack_from("<ii", bmp, 18) == (640, 480)
+-                return [bmp[i:i+3] for row in range(y, y+h)
+-                        for i in [offset+4*((479-row)*640+col) for col in range(x, x+w)]]
+-
+-            def green(index, *rect):
+-                return sum(g > 180 and r < 70 and b < 70 for b, g, r in pixels(index, *rect))
+-
+-            ground = (71, 188, 38, 24)
+-            assert green(0, *ground) > 8 and green(3, *ground) == 0
+-            assert pixels(0, *ground) != pixels(1, *ground)
+-            # Check the two sides of the dashed ring, away from the pointer.
+-            for x in (232, 396):
+-                assert green(2, x, 140, 14, 44) > 10
+-                assert green(3, x, 140, 14, 44) == 0
+-            assert sum(min(c) > 165 for c in pixels(4, 104, 175, 89, 36)) > 12
+-            assert sum(min(c) > 165 for c in pixels(4, *ground)) > 25
+-
+-
+-@test
+ def rally_button_sends_new_scv():
+     out = run(["wait 5", CAMERA, "click 320 150", "card", "press rally", "click 100 300", "key s", "wait 700", "hp 7"])
+     assert "Set rally point" in lines(out, "card")[-1], out
+--- a/mac/tools/audit_animations.py
++++ b/mac/tools/audit_animations.py
+@@ -118,7 +118,7 @@
+         print("Outside draw_image:", mode, len(ids), ids[0], ids[-1] if len(ids)>1 else "")
+     print("Unused opcode names:", sorted(set(names)-used))
+     if (sources != ["Patch_rt", "BrooDat", "StarDat"] or sum(counts.values()) != 999
+-            or not used or missing or unexpected or special or {5, 6, 7} - modifiers):
++            or not used or missing or unexpected or set(special) - {11, 13, 14, 15}):
+         raise SystemExit(1)
+ 
+ 
+--- a/mac/animation-audit.md
++++ b/mac/animation-audit.md
+@@ -14,17 +14,12 @@
+ 
+ Visuose trijuose archyvuose rastos tos pačios trys vietos.
+ 
+-- 288 scenarijus, 2 įėjimas, adresas 1899. Komanda 0x2D neturi vykdymo šakos. Susietas vaizdas 445 „Cursor Marker“. Variklis šį objektą paslepia. „Mac“ kliente komandos žymeklis rodomas atskirai, todėl 0x2D vykdyti nereikia.
++- 288 scenarijus, 2 įėjimas, adresas 1899. Komanda 0x2D neturi vykdymo šakos. Susietas vaizdas 445 „Cursor Marker“. Pradžioje variklis šį objektą paslepia. „Mac“ pelės žymeklį piešia atskirai. Reikėtų vizualiai patikrinti komandos vietos indikatorių.
+ - 316 scenarijus, 0 įėjimas, adresai 1441 ir 1446. Trūksta „imguluselo“ vykdymo. Vaizdas 547 vadinasi „Archon Birth Unused“. Tai savaime nerodo, kad trūksta įprastos susijungimo animacijos.
+ 
+ ## Piešimas
+ 
+-„Mac“ piešimo funkcijoje dabar yra šakos visiems 999 įrašuose aptiktiems statiniams režimams. Dinaminiai režimai 5–7 turi atskirą maskuotės piešimą. Tai negarantuoja, kad bet kurioje misijoje iškviečiami visi vaizdai.
+-
+-- „Cursor Marker“ naudoja penkis archyvo kadrus po 84 ms. Laikas parinktas pagal scenarijaus „wait 1“ seką. Žymeklis rodomas patvirtinus komandą ant žemės. Taikinio punktyras sumirksi du kartus per 480 ms. Tai pasirinktas tempas, originalaus kliento laikas nematuotas.
+-- „Flag“ (392) yra paimamas objektas. Jam naudojamas sukūrimo metu įrašytas savininkas. „Circle Marker“ (560, 583) turi atskirą piešimo šaką. Įprasti ir punktyriniai žiedai naudoja atitinkamo dydžio grafikos rinkinius. „Set Rally Point“ lieka baltas su judančiomis rodyklėmis ir X abiem grafikos režimais.
+-- Neaptiktas užsimaskavęs priešas matomoje vietovėje iškraipo foną, tačiau nerodo komandos spalvų, šešėlio, žiedo, gyvybių ar žymos minižemėlapyje. Neaptiktas įsikasęs priešas slepiamas. Iškraipymas yra apytikslis.
+-- „mac/tests/run_tests.py“ patikros „order_markers_and_rally“ ir „flag_and_cloak“ tikrina žaidimo kadrus. Bandyta ant žemės esanti vėliava ir „Dark Templar“ su „Observer“ bei be jo. Atskirai netikrintas vėliavos nešimas ar kiekvienas maskuotės perėjimas.
++„Mac“ bendroji „draw_image“ funkcija tiesiogiai neapdoroja 23 iš 999 įrašų. 20 jų yra pažymėjimo apskritimai. Įprasti apskritimai piešiami atskirai per „draw_selection_circle“. Atskirai tikrintini punktyriniai apskritimai, „Flag“ (392) ir „Circle Marker“ (560, 583). Dinaminiams maskuotės režimams 5–7 taip pat nėra tiesioginių šakų. Reikia nustatyti, ar žaidime jie pasiekia piešimą.
+ 
+ 3DS versijoje „nintendo3ds/source/engine.cpp“ atranka praleidžia pro filtrą režimus 0–7, 9, 10 ir 12. Iškraipymo (8) ir materializacijos blyksnio (17) sluoksniai atmetami. Maskuotei ir materializacijos tekstūrai naudojamas supaprastintas permatomumas. Ši versija nepakeista. Šaltinių kopija saugoma `mac/backups/3ds-animation-baseline-20261220.tar.gz`. Kopijoje yra 3DS source, include, Makefile bei bwgame.h, data_types.h ir data_loading.h. Tai dalinė kodo kopija be žaidimo archyvų.
+ 

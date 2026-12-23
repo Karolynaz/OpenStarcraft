@@ -65,7 +65,7 @@ struct TitleFigures {
 		anims = std::move(out);
 		return true;
 	}
-	bool load_3ds(const std::string& path) {
+	bool load_3ds(const std::string& path, bool disk_only = false) {
 		std::vector<uint8_t> d;
 		if (!read_file(path, d) || d.size() < 12 || std::memcmp(d.data(), "OB3AN001", 8)) return false;
 		const uint32_t n = u32(&d[8]);
@@ -75,6 +75,7 @@ struct TitleFigures {
 			const uint8_t* e = &d[12 + i * 56];
 			Anim a;
 			a.name.assign(reinterpret_cast<const char*>(e), strnlen(reinterpret_cast<const char*>(e), 40));
+			if (disk_only && a.name != "disk") continue;
 			a.w = int(u32(e + 40)); a.h = int(u32(e + 44)); a.packed = false;
 			const uint32_t count = u32(e + 48), offset = u32(e + 52);
 			const size_t bytes = size_t(a.w) * a.h * 2;
@@ -82,13 +83,14 @@ struct TitleFigures {
 			for (uint32_t f = 0; f < count; ++f) a.frames.emplace_back(d.begin() + long(offset + f * bytes), d.begin() + long(offset + (f + 1) * bytes));
 			out.push_back(std::move(a));
 		}
-		anims = std::move(out);
+		for (auto& a : out) anims.push_back(std::move(a));
 		return true;
 	}
 	void init(const std::string& root) {
 		if (tried) return;
 		tried = true;
-		if (!load_full(root + "/ui/figures.bin")) load_3ds(root + "/ui/animations.bin");
+		const bool full = load_full(root + "/ui/figures.bin");
+		load_3ds(root + "/ui/animations.bin", full);
 	}
 	Anim* find(const std::string& name) {
 		for (auto& a : anims) if (a.name == name) return &a;
@@ -141,7 +143,9 @@ struct TitleFigures {
 		const float ay = foot + float(base->h - base->bottom) * s;
 		auto blit = [&](Anim& a, float bright) {
 			if (!decode(a, int(uint64_t(ms) * uint32_t(a.fps) / 1000))) return;
-			const float x0 = ax - a.w * s / 2, y0 = ay - a.h * s;
+			// The Terran silhouette extends well to the left of the boots.
+			const float offset = episode==0 ? (&a==base?-36.f:14.f)*s : 0.f;
+			const float x0 = ax + offset - a.w * s / 2, y0 = ay - a.h * s;
 			const int dx0 = int(std::floor(x0)), dy0 = int(std::floor(y0)), dx1 = int(std::ceil(x0 + a.w * s)), dy1 = int(std::ceil(y0 + a.h * s));
 			for (int y = dy0; y < dy1; ++y) for (int x = dx0; x < dx1; ++x) {
 				// Bilinear, weighting colour by coverage.
@@ -158,7 +162,9 @@ struct TitleFigures {
 				tap(ix, iy, (1 - tx) * (1 - ty)); tap(ix + 1, iy, tx * (1 - ty)); tap(ix, iy + 1, (1 - tx) * ty); tap(ix + 1, iy + 1, tx * ty);
 				if (wsum < 0.02f) continue;
 				const float k = bright / wsum;
-				put(x, y, 0xff000000u | uint32_t(std::min(255.f, r * k)) << 16 | uint32_t(std::min(255.f, g * k)) << 8 | uint32_t(std::min(255.f, b * k)), std::min(1.f, wsum));
+				// The transparent band separates the upper scan from the pulse graph.
+				const bool scan=episode==2 && &a!=base && fy<a.h*.36f;
+				put(x+(scan?42:0), y+(scan?80:0), 0xff000000u | uint32_t(std::min(255.f, r * k)) << 16 | uint32_t(std::min(255.f, g * k)) << 8 | uint32_t(std::min(255.f, b * k)), std::min(1.f, wsum));
 			}
 		};
 		blit(*base, brightness);

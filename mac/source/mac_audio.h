@@ -22,11 +22,14 @@ struct Audio {
 	std::mutex lock;
 	std::vector<std::shared_ptr<const Clip>> effects = std::vector<std::shared_ptr<const Clip>>(2300);
 	std::array<Voice, 12> voices{};
+	Voice radio;
 	std::vector<int16_t> music; // stereo
 	size_t music_pos = 0;
 	float music_volume = 0.55f, effects_volume = 0.8f;
-	std::string music_folder, music_prefix;
-	unsigned music_track = 0;
+	std::string score, legacy_audio, now_playing;
+	std::vector<std::string> playlist;
+	size_t next_index=0;
+	bool loop_track=false;
 	bool muted = false;
 
 	Loader load;
@@ -45,10 +48,18 @@ struct Audio {
 		std::lock_guard<std::mutex> g(lock);
 		for (size_t i = 0; i < frames; ++i) {
 			float l = 0, r = 0;
-			if (!music.empty()) {
+			if (music_pos*2 < music.size()) {
 				l += music[music_pos * 2] * music_volume;
 				r += music[music_pos * 2 + 1] * music_volume;
-				if (++music_pos * 2 >= music.size()) { music_pos = 0; request_next_track = true; }
+				if (++music_pos * 2 >= music.size()) {
+					if (loop_track) music_pos=0;
+					else request_next_track=true;
+				}
+			}
+			if(radio.clip){
+				const float speech=radio.clip->samples[radio.pos++]*effects_volume;
+				l+=speech;r+=speech;
+				if(radio.pos>=radio.clip->samples.size())radio.clip.reset();
 			}
 			for (auto& v : voices) {
 				if (!v.clip) continue;
@@ -189,36 +200,78 @@ struct Audio {
 		slot->left = volume * (pan > 0 ? 1 - pan * 0.7f : 1.f);
 		slot->right = volume * (pan < 0 ? 1 + pan * 0.7f : 1.f);
 	}
-	void stop_effects() { std::lock_guard<std::mutex> g(lock); for (auto& v : voices) v.clip.reset(); }
+	unsigned play_radio(unsigned id,unsigned fallback){
+		std::lock_guard<std::mutex> g(lock);
+		if(id>=effects.size() || !effects[id] || effects[id]->samples.empty())return fallback;
+		if(device && !muted){radio.clip=effects[id];radio.pos=0;}
+		return unsigned(effects[id]->samples.size()*1000/22050);
+	}
+	void stop_effects() { std::lock_guard<std::mutex> g(lock);radio.clip.reset(); for (auto& v : voices) v.clip.reset(); }
 
-	bool load_track(const std::string& path) {
+	void locate_music(const std::string& root) {
+		legacy_audio=root+"/audio/";
+		char* base=SDL_GetBasePath();
+		const std::string dir=base?base:"";
+		SDL_free(base);
+		// CLI, private bundled app, local development app, external data.
+		for (auto path : {dir+"music/",dir+"../../../music/",root+"/music/"}) {
+			if (FILE* f=std::fopen((path+"title.pcm").c_str(),"rb")) {
+				std::fclose(f);
+				score=path;
+				break;
+			}
+		}
+	}
+	bool load_track(const std::string& name, bool loop) {
+		std::string path=score+name+".pcm";
+		if (score.empty()) {
+			std::string sub;
+			if (name.find("protoss")==0) sub="protoss/";
+			if (name.find("zerg")==0) sub="zerg/";
+			path=legacy_audio+sub+name+".pcm";
+		}
 		std::vector<int16_t> data;
-		if (FILE* f = std::fopen(path.c_str(), "rb")) {
-			std::fseek(f, 0, SEEK_END);
-			const long n = std::ftell(f);
-			std::fseek(f, 0, SEEK_SET);
-			if (n > 0) { data.resize(size_t(n) / 4 * 2); if (std::fread(data.data(), 4, data.size() / 2, f) != data.size() / 2) data.clear(); }
+		if (FILE* f=std::fopen(path.c_str(),"rb")) {
+			std::fseek(f,0,SEEK_END);
+			const long n=std::ftell(f);
+			std::rewind(f);
+			if (n>0 && n%4==0) {
+				data.resize(size_t(n)/2);
+				if (std::fread(data.data(),1,n,f)!=size_t(n)) data.clear();
+			}
 			std::fclose(f);
 		}
+		if (data.empty()) return false;
 		std::lock_guard<std::mutex> g(lock);
-		music.swap(data); music_pos = 0;
-		return !music.empty();
+		music.swap(data);
+		music_pos=0;
+		now_playing=name;
+		loop_track=loop;
+		request_next_track=false;
+		return true;
 	}
-	void set_music(const std::string& folder, const std::string& prefix) {
+	void set_music(std::vector<std::string> tracks) {
 		if (muted || !device) return;
-		if (folder == music_folder && prefix == music_prefix && !music.empty()) return;
-		music_folder = folder; music_prefix = prefix; music_track = 0;
+		playlist=std::move(tracks);
+		next_index=0;
 		next_track();
 	}
 	void next_track() {
-		request_next_track = false;
-		for (unsigned attempt = 0; attempt < 3; ++attempt) {
-			music_track = music_track % 3 + 1;
-			if (load_track(music_folder + "/" + music_prefix + std::to_string(music_track) + ".pcm")) return;
+		for (size_t i=0;i<playlist.size();++i) {
+			const auto& track=playlist[next_index];
+			next_index=(next_index+1)%playlist.size();
+			if (load_track(track,playlist.size()==1)) return;
 		}
+		std::lock_guard<std::mutex> g(lock);
+		music.clear();
+		now_playing.clear();
+		request_next_track=false;
 	}
-	void stop_music() { std::lock_guard<std::mutex> g(lock); music.clear(); music_folder.clear(); }
+	bool radio_free_zerg() {
+		return !muted && device && !score.empty() && load_track("radiofreezerg",false);
+	}
 	void poll() { if (request_next_track) next_track(); }
+
 };
 
 }

@@ -14,6 +14,7 @@ struct CampaignRuntime {
 
  bool active=false,cinematic=false,suppress_deaths=false,use_authored_hangars=false;
  bool honor_game_pause=false,game_paused=false;
+ unsigned speaker=228,radio_serial=0,radio_frames=0;
  unsigned mission=0,next_scenario=0,objective=0,message=0,message_until=0,camera_serial=0;
  // Countdown advances only with simulation ticks, never with menu/loading time.
  uint64_t countdown_frames=0;bool countdown_paused=false,countdown_active=false;
@@ -67,7 +68,12 @@ struct CampaignRuntime {
  }
  void rescue(bwgame::state_functions& f){
   using namespace bwgame;
-  auto transfer=[&](unit_t* u){if(f.trigger_give_unit_to(u,0))f.set_unit_order(u,f.get_order_type(f.u_in_bunker(u)?Orders::BunkerGuard:u->unit_type->human_ai_idle->id));};
+  bool announced=false;
+  auto transfer=[&](unit_t* u){
+   if(!f.trigger_give_unit_to(u,0))return;
+   if(!announced){f.play_sound(32,{},nullptr,true);announced=true;}
+   f.set_unit_order(u,f.get_order_type(f.u_in_bunker(u)?Orders::BunkerGuard:u->unit_type->human_ai_idle->id));
+  };
   for(unsigned p=1;p<8;++p)if(f.st.players[p].controller==player_t::controller_rescue_passive){
    // A rescued resource depot transfers the owner's entire colony. Other
    // rescuable actors transfer individually. Search uses the original 64px

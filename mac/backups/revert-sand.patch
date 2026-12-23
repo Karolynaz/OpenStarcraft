@@ -1,0 +1,144 @@
+--- a/mac/source/hd_effects.h
++++ b/mac/source/hd_effects.h
+@@ -227,61 +227,3 @@
+ 		}
+ 	}
+ }
+-
+-// Thin, wind-driven sheets of sand on Desert. Each world-space cell has
+-// its own gust clock; the loose edges dissolve before the gust resets.
+-void hd_sand() {
+-	auto hash=[](uint32_t x){
+-		x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu;
+-		return x^(x>>16);
+-	};
+-	auto sand=[&](int i){
+-		int k=hd_ground[i];
+-		return (k>=211 && k<=214) || k==236;
+-	};
+-	const int cols=st().game->map_tile_width;
+-	const int xmax=std::min(screen_w,map_w()-cam_x)-2;
+-	const int ymax=std::min(screen_h,map_h()-cam_y)-2;
+-	for(int row=cam_y/76-1;row<=(cam_y+screen_h)/76+1;++row){
+-		for(int col=cam_x/208-2;col<=(cam_x+screen_w)/208+1;++col){
+-			uint32_t seed=hash(uint32_t(row)*65537u+uint32_t(col)+713u);
+-			unsigned period=7200+seed%3800;
+-			unsigned age=(uint64_t(anim_ms)+hash(seed))%period;
+-			if(age>=6500)continue;
+-			float life=age/6500.f;
+-			float fade=surface_fade(life*4)*surface_fade((1-life)*3);
+-			float cx=col*208+int((seed>>8)%134)+life*172-cam_x;
+-			float cy=row*76+int((seed>>16)%60)-life*36-cam_y;
+-			if(cx<-120 || cx>xmax+120 || cy<-44 || cy>ymax+44)continue;
+-			// A broad veil with two finer threads travelling at different speeds.
+-			for(int strand=0;strand<3;++strand){
+-				unsigned h=hash(seed+strand);
+-				float length=strand?38+h%30:84+h%24;
+-				float width=strand?1.6f:5.5f;
+-				float mx=cx+(strand?int(h%56)-28+(life-.5f)*28:0);
+-				float my=cy+(strand==0?0:strand==1?-6:5);
+-				for(int x=std::max(2,int(mx-length));x<=std::min(xmax,int(mx+length));++x){
+-					float dx=x-mx;
+-					float along=1-dx*dx/(length*length);
+-					if(along<=0)continue;
+-					float bend=swell(int(h&255)+int(2*dx)+age/54);
+-					float mid=my-.21f*dx+2.2f*bend;
+-					float opacity=fade*along*along*(strand?.072f:.056f)*(1+.28f*bend);
+-					for(int y=std::max(2,int(mid-width));y<=std::min(ymax,int(mid+width));++y){
+-						int i=y*screen_w+x;
+-						if(!sand(i) || frame8[i]!=hd_ground[i] || !hd_visible(x,y))continue;
+-						int tile=(cam_y+y)/32*cols+(cam_x+x)/32;
+-						if(st().tiles[tile].flags & tile_t::flag_has_creep)continue;
+-						// Follow the sand palette through mixed transition tiles.
+-						int nearby=sand(i-2)+sand(i+2)+sand(i-2*screen_w)+sand(i+2*screen_w);
+-						if(nearby<3)continue;
+-						float across=(y-mid)/width;
+-						float soft=std::max(0.f,1-across*across);
+-						float grain=swell(int(9*dx)+int(17*(y-my))+int(h&255));
+-						rgba[i]=mix(rgba[i],0xffffd18a,opacity*soft*soft*(1+.32f*grain)*(nearby==4?1.f:.5f));
+-					}
+-				}
+-			}
+-		}
+-	}
+-}
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -1126,7 +1126,6 @@
+ 		}
+ 		if(liquid_pass())hd_terrain(pal,hd_effects ? int(anim_ms/15) : 0);
+ 		if(hd_effects)hd_creep(pal);
+-		if(hd_effects && st().game->tileset_index==5)hd_sand();
+ 		if(keys.held(SDLK_LSHIFT,SDL_GetModState())){
+ 			unsigned id;
+ 			if(engine.selected_indices(&id,1))if(auto* u=st().units_container.try_get(id))if(!u->owner && !view->ut_building(u)){
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -347,39 +347,6 @@
+         assert 100 < len(left) < 800
+         for distance in (6, 32):
+             assert sum((x-distance, y) in right for x, y in left) > 25
+-
+-
+-@test
+-def desert_sand():
+-    # Open dunes east of the map, excluding the HUD, pointer and minerals.
+-    root = os.environ.get("OPENBW_DATA", os.path.join(MAC, "../nintendo3ds/local-data/3ds/openbw"))
+-    path = os.path.abspath(os.path.join(root, "campaign/expterran04.chk"))
+-
+-    def patch(filename):
+-        with open(filename, "rb") as f:
+-            bmp = f.read()
+-        offset, = struct.unpack_from("<I", bmp, 10)
+-        assert struct.unpack_from("<ii", bmp, 18) == (640, 480)
+-        return b"".join(bmp[i:i+602*4:4] for y in range(32, 226)
+-                        for i in [offset+4*((479-y)*640+12)+1])
+-
+-    for hd in (0, 1):
+-        with tempfile.TemporaryDirectory() as tmp:
+-            with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\n")
+-            a, b = [os.path.join(tmp, name+".bmp") for name in ("early", "late")]
+-            run(["wait 15", "chat black sheep wall", "wait 10", "camera 3648 3744",
+-                 "wait 20", "shot "+a, "wait 40", "shot "+b],
+-                args=["--map", path, "--race", "t"], env={"OPENBW_TEST_PROFILE": tmp})
+-            first, last = patch(a), patch(b)
+-            if not hd:
+-                assert first == last
+-                static = first
+-            else:
+-                changed = sum(x != y for x, y in zip(first, last))
+-                assert 0.005 < changed/len(first) < 0.25
+-                for frame in (first, last):
+-                    assert all(0 <= x-y < 40 for x, y in zip(frame, static))
+ 
+ 
+ @test
+--- a/mac/effects-audit.md
++++ b/mac/effects-audit.md
+@@ -2,7 +2,7 @@
+ 
+ ## Kas įjungta
+ 
+-„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos, smėlio ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
++„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
+ 
+ [StarEdit techninė apžvalga](https://wiki.staredit.net/wiki/Modding_Files_Overview) aprašo originalų spalvų ciklą. Spalvų grupes parinkau pagal vietinius WPE ir VR4 duomenis. Pasirinktas 100–120 ms žingsnis yra apytikslis. Ciklo kryptis, tempas ir visos grupių ribos nepatvirtintos lyginant kadrus su originaliu klientu.
+ 
+@@ -10,15 +10,11 @@
+ |---|---|---|
+ | Badlands, Jungle | 1–5, 7–13 | Bangelės, pakrančių putos |
+ | Ashworld | 1–5, 6–10, 11–15 | Žarijos ir pašvaistė |
+-| Desert | 1–13 | Smėlio pustymas kopose. Dervai paliktas klasikinis spalvų ciklas |
++| Desert | 1–13 | Dervos telkiniams paliktas spalvų ciklas |
+ | Twilight, Ice | 1–13, 248–254 | Atviro vandens bangos, pakrantės |
+ | Space Platform, Installation | Netaikoma | Netaikoma |
+ 
+ „HD Effects“ bandymų žemėlapyje rytinis telkinys abiem režimais rodo „Ashworld“ tekstūrą. Išjungus HD, šis specialus žemėlapis vis tiek turi papildomų piešimo sąnaudų.
+-
+-## HD smėlis
+-
+-Dykumoje gūsis trunka 6,5 sekundės. Juostos pamažu atsiranda ir išnyksta skirtingu metu. Jos juda žemėlapio koordinatėmis ir seka kopų spalvas pakraščiuose. „desert_sand“ testas lygina kadrus „Brood War“ Terran 4 misijos pietryčiuose, ties (3648, 3744).
+ 
+ ## HD „creep“
+ 

@@ -396,3 +396,5 @@ build/audio-onset-test: tests/audio_onset.cpp tests/fake3ds/3ds.h source/audio.c
 .PHONY: test-audio-onset
 test-audio-onset: build/audio-onset-test
 	ASAN_OPTIONS=detect_leaks=0 ./build/audio-onset-test
+
+build/main.o: ../nintendo3ds/art/orbit.h ../nintendo3ds/art/orbit.rgba5551

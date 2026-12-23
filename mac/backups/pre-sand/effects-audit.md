@@ -1,0 +1,47 @@
+# Vaizdo efektų patikra · Mac ir 3DS
+
+## Kas įjungta
+
+„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
+
+[StarEdit techninė apžvalga](https://wiki.staredit.net/wiki/Modding_Files_Overview) aprašo originalų spalvų ciklą. Spalvų grupes parinkau pagal vietinius WPE ir VR4 duomenis. Pasirinktas 100–120 ms žingsnis yra apytikslis. Ciklo kryptis, tempas ir visos grupių ribos nepatvirtintos lyginant kadrus su originaliu klientu.
+
+| Reljefas | Klasikinės paletės grupės | Papildomi HD efektai |
+|---|---|---|
+| Badlands, Jungle | 1–5, 7–13 | Bangelės, pakrančių putos |
+| Ashworld | 1–5, 6–10, 11–15 | Žarijos ir pašvaistė |
+| Desert | 1–13 | Dervos telkiniams paliktas spalvų ciklas |
+| Twilight, Ice | 1–13, 248–254 | Atviro vandens bangos, pakrantės |
+| Space Platform, Installation | Netaikoma | Netaikoma |
+
+„HD Effects“ bandymų žemėlapyje rytinis telkinys abiem režimais rodo „Ashworld“ tekstūrą. Išjungus HD, šis specialus žemėlapis vis tiek turi papildomų piešimo sąnaudų.
+
+## HD „creep“
+
+Visuose pasauliuose su „creep“ tekstūra jos raštas pasislenka iki 1,90 pikselio horizontaliai ir 1,41 vertikaliai. Bangos juda 15 % lėčiau nei „CreepCalm“ versijoje. Judėjimas skaičiuojamas pagal pasaulio koordinates, kraštuose silpnėja. Nėra papildomo spalvos ar šviesumo ciklo. „HD Effects“ žemėlapyje efektas geriausiai matomas tarp „Gateway“ ir „Hatchery“, žemiau pastatų. Automatinis testas „hd_creep_motion“ lygina du kadrus abiem režimais.
+
+## Klasikiniai efektai abiem režimais
+
+- „Space Platform“ fone piešiami penki [SPK](https://wiki.staredit.net/wiki/Modding_Files_Overview) sluoksniai iš žaidimo archyvo. „space_parallax“ testas tikrina dviejų sluoksnių poslinkius paslinkus kamerą 64 pikseliais. Greičiai parinkti apytiksliai.
+- [Savų haliucinacijų](https://classic.battle.net/scc/protoss/units/templar.shtml) įprastiems vaizdams taikomas mėlynas atspalvis pagal reljefo paletę. Patikrinta su bandomajame žemėlapyje pažymėtu kariu. Atspalvis apytikslis. Kitų žaidėjų perspektyvos ir visi maskuotės perėjimai atskirai netikrinti.
+- „ui/ui.h“ jau įkelia atskiras ugnies ir sprogimų PCX lenteles pagal reljefą ir naudoja „color_shift“. Visų animacijų kadrai su originaliu klientu nelyginti.
+- Pašalinti papildomi HD dūmai, ventiliatoriai, lemputės, liekanos, degimas, kristalų ir pastatų švytėjimas bei ankstesnis „creep“ pulsavimas. Išliko žaidimo duomenyse numatytos animacijos.
+
+Šešėlių, maskuotės perėjimų, iškraipymo, švytėjimo ir Protoss materializacijos piešimas yra „ui/ui.h“. Minimapui įdiegtas perspėjimų mirksėjimas ir puolimo vietos žymėjimas. Šie efektai nėra laikomi trūkstamais vien dėl to, kad jų nėra HD faile.
+
+## Piešimo laikas „Mac“ kompiuteryje
+
+Matavimai prieš įjungiant HD „creep“. 640 × 480, milisekundės vienam kadrui. „terrainbench“ komanda per „--script“ piešia tą pačią sceną 121 kartą kiekvienu režimu. Pateiktos medianos. „Twilight“ naudota trijų matavimų medianų mediana. Neįtrauktas simuliacijos, ekrano atnaujinimo ir laukimo laikas.
+
+| Scena ir kameros centras | Statinis | Klasikinis | HD |
+|---|---:|---:|---:|
+| Twilight · expprotoss03 · 1952,832 | 0,53 | 0,62 | 10,96 |
+| Ice · expzerg02 · 3776,3328 | 0,71 | 0,65 | 7,47 |
+| Ashrigo · 1400,800 | 0,57 | 0,65 | 4,49 |
+| HD Effects · 512,512 | 1,63 | 1,70 | 3,39 |
+
+HD stulpelyje įskaičiuoti visi įjungti efektai. Skirtumai iki kelių šimtųjų milisekundės gali būti matavimo paklaida. Statinis režimas čia naudojamas tik matavimui.
+
+## 3DS
+
+„nintendo3ds/source/graphics.cpp“ funkcija „upload_terrain_tiles“ saugo jau nuspalvintas tekstūras. Vien paletės pakeitimas jų neatnaujins. Paliktas statinis reljefas. Jei vėliau bus bandomas spalvų ciklas, verta atnaujinti tik matomas tekstūras, kurios naudoja kintamus indeksus, ir palyginti kadrų laiką bei įkeltų tekstūrų kiekį. Šie „Mac“ skaičiai nėra 3DS matavimai.

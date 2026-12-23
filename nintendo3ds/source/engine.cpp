@@ -11,6 +11,7 @@
 #include <cmath>
 #include "command_icons.h"
 #include "campaign_runtime.h"
+#include "desktop_orders.h"
 #include "campaign_map.h"
 #include "campaign_ai.h"
 #include <cerrno>
@@ -29,7 +30,15 @@ bool player_sees(const state_functions& f,const unit_t* unit) {
 }
 struct Engine::Impl {
     struct SoundFunctions : state_functions {
+#ifdef OPENBW_MAC_LOBBY
+        detail::DesktopOrders* orders=nullptr;
+        bool prioritize_wounded()const override{return orders && (orders->automation_flags&32);}
+        bool desktop_rally(unit_t* u,const unit_t* source) override {
+            return orders && orders->rally(*this,u,source);
+        }
+#endif
         std::array<SoundEvent,256> events{};
+        unsigned last_rescue=~0u;
         unsigned count=0, dropped=0;bool fog=false, mute=false;
         detail::CampaignRuntime campaign;
         detail::CampaignAI campaign_ai;
@@ -52,10 +61,28 @@ struct Engine::Impl {
             case 30:campaign.cinematic=true;return true;
             case 31:campaign.cinematic=false;return true;
             case 7:{
-                if(!(ra.flags&1)){if(a.sound_index>0 && campaign_sound_base+unsigned(a.sound_index)<audio_sound_limit)play_sound(campaign_sound_base+a.sound_index,{},nullptr,false);campaign.message=a.string_index;campaign.message_until=st.current_frame+std::max(96,a.time_n*24/1000);}
+                // Other transmissions may still own the trigger timer. Publishing
+                // before the wait is accepted repeats the first line every retry.
+                if(st.trigger_waiting[owner])return false;
+                if(!(ra.flags&1)){
+                    campaign.speaker=a.extra_n;
+                    ++campaign.radio_serial;
+                    campaign.radio_frames=std::max(96,a.time_n*24/1000);
+                    campaign.message=a.string_index;
+                    campaign.message_until=st.current_frame+campaign.radio_frames;
+                    if(a.sound_index>0 && campaign_sound_base+unsigned(a.sound_index)<audio_sound_limit){
+                        const auto before=count;
+                        play_sound(campaign_sound_base+a.sound_index,{},nullptr,false);
+                        if(count>before){
+                            auto& ev=events[before];
+                            ev.line=campaign.message;ev.speaker=campaign.speaker;
+                            ev.duration=std::max(1000,a.time_n);ev.serial=campaign.radio_serial;
+                        }
+                    }
+                }
                 auto wait=a;wait.type=4;wait.time_n=std::max(1000,a.time_n);return state_functions::execute_trigger_action(ets,owner,rt,ra,wait);
             }
-            case 9:campaign.message=a.string_index;campaign.message_until=st.current_frame+240;return true;
+            case 9:campaign.speaker=228;++campaign.radio_serial;campaign.radio_frames=240;campaign.message=a.string_index;campaign.message_until=st.current_frame+240;return true;
             case 10:camera();return true;
             case 12:campaign.objective=a.string_index;return true;
             case 8:if(a.sound_index>0 && campaign_sound_base+unsigned(a.sound_index)<audio_sound_limit)play_sound(campaign_sound_base+a.sound_index,{},nullptr,false);return true;
@@ -67,6 +94,10 @@ struct Engine::Impl {
         explicit SoundFunctions(state& st) : state_functions(st) {}
         void play_sound(int id, xy pos, const unit_t* source,bool race) override {
             if(mute || id<0)return;
+            if(id==32 && race){
+                if(last_rescue!=~0u && unsigned(st.current_frame)-last_rescue<24)return;
+                last_rescue=st.current_frame;
+            }
             // Frozen fog memories are silent. Global UI sounds have no map
             // position; native local effects require current player sight.
             if(fog){
@@ -93,16 +124,21 @@ struct Engine::Impl {
     std::unique_ptr<SoundFunctions> sound;
     char message[192] = "Not loaded";
     bool loaded = false,fog=false;
+    detail::DesktopOrders desktop;
     savegame::Writer journal;std::string initial_map,initial_root;Scenario initial_scenario=Scenario::empty;MatchSetup initial_setup;
     std::unique_ptr<savegame::Reader> replay;
     savegame::Rules rules=savegame::Rules::current;
     using Selection=static_vector<unit_id_32,Engine::unit_capacity>;
     Selection selected;
+#ifdef OPENBW_MAC_LOBBY
+    Selection saved_squad;
+#endif
     // The 3DS front end uses slots 0-3; the desktop client uses all ten.
-    std::array<Selection,10> groups;
+    std::array<Selection,Engine::group_count> groups;
     // Only historical journal operations retain the original selection cap.
     unsigned selection_limit=Engine::unit_capacity;
     detail::FogMemory memory;
+    std::array<unsigned char,1700> alert_types{};
     std::array<int,1700> alert_hp;std::array<unsigned,1700> alert_ids{};unsigned alert_frame=0;xy alert{};bool alert_building=false,invincible=false;
     // Desktop announcements: completion state per unit slot, research tally, last attack voice.
     std::array<unsigned,1700> done_ids{},done_types{};int research_total=-1;unsigned attack_voice_frame=0,announced_alert=0;
@@ -236,11 +272,14 @@ void validate_map(const a_vector<uint8_t>& chk, unsigned& width, unsigned& heigh
 }
 }
 
-bool Engine::preview_map(const char* data_root,const char* map_path,MapPreview& out) {
+static bool map_preview_data(const char* data_root,const char* map_path,MapPreview& out,bool metadata_only,std::vector<uint8_t>* saved) {
     out=MapPreview{};
     try {
         a_vector<uint8_t> chk;const a_string path(map_path);
-        if(chk_path(path))read_file(chk,path);
+        if(saved){
+            if(chk_path(path))chk.assign(saved->begin(),saved->end());
+            else {data_loading::mpq_data archive(saved->data(),saved->size());archive(chk,"staredit/scenario.chk");}
+        }else if(chk_path(path))read_file(chk,path);
         else {data_loading::mpq_file<> archive(path);archive(chk,"staredit/scenario.chk");}
         struct Chunk{const uint8_t* p=nullptr;size_t n=0;};Chunk dim,era,owners,units,sprp,strings,strx,terrain;
         size_t at=0;while(at+8<=chk.size()){
@@ -262,7 +301,8 @@ bool Engine::preview_map(const char* data_root,const char* map_path,MapPreview& 
             for(size_t i=off;i<c.n && c.p[i] && n+1<capacity;++i){const auto ch=c.p[i];if(ch=='\n' || ch>=32)dst[n++]=ch<127?char(ch):'?';}dst[n]=0;
         };
         if(sprp.n>=4){string(word(sprp.p),out.title,sizeof out.title);string(word(sprp.p+2),out.description,sizeof out.description);}
-        if(!out.title[0]){const auto slash=path.find_last_of("/\\");std::snprintf(out.title,sizeof out.title,"%s",path.c_str()+(slash==a_string::npos?0:slash+1));}
+        if(!saved && !out.title[0]){const auto slash=path.find_last_of("/\\");std::snprintf(out.title,sizeof out.title,"%s",path.c_str()+(slash==a_string::npos?0:slash+1));}
+        if(metadata_only)return true;
         auto assets=data_loading::data_files_directory(data_root);a_vector<uint8_t> cv5,vx4,vr4,wpe;
         const char* names[]={"badlands","platform","install","ashworld","jungle","desert","ice","twilight"};const a_string name=a_string("tileset/")+names[out.tileset];
         assets(cv5,name+".cv5");assets(vx4,name+".vx4");assets(vr4,name+".vr4");assets(wpe,name+".wpe");if(wpe.size()!=1024)throw std::runtime_error("Invalid preview palette");
@@ -283,6 +323,10 @@ bool Engine::preview_map(const char* data_root,const char* map_path,MapPreview& 
     }catch(const std::exception& e){std::snprintf(out.error,sizeof out.error,"%s",e.what());return false;}
 }
 
+bool Engine::preview_map(const char* data_root,const char* map_path,MapPreview& out,bool metadata_only) {
+    return map_preview_data(data_root,map_path,out,metadata_only,nullptr);
+}
+
 Engine::Engine() : impl_(new Impl) {}
 Engine::~Engine() = default;
 void Engine::unload() {
@@ -298,6 +342,7 @@ void Engine::unload() {
 bool Engine::load(const char* data_root, const char* map_path, Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress) {
     const bool scripted=campaign::scenario(unsigned(scenario)) || (setup && setup->enabled && setup->game_type==2);
     auto rules=scripted?savegame::Rules::staggered_campaign:savegame::Rules::current;
+    if(!scripted && setup && setup->enabled)rules=savegame::Rules::melee_contacts;
     if(scenario==Scenario::bw_zerg_bonus)rules=savegame::Rules::staggered_dark_origin;
     return load_with_rules(data_root,map_path,scenario,setup,progress,rules);
 }
@@ -306,7 +351,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
     impl_->replay.reset();
     impl_->rules=rules;
     impl_->objectives_text={};impl_->transmission_text={};
-    impl_->journal.close();impl_->initial_root=data_root;impl_->alert_hp.fill(-1);impl_->alert_ids.fill(0);impl_->alert_frame=0;impl_->invincible=false;impl_->done_ids.fill(0);impl_->done_types.fill(0);impl_->research_total=-1;impl_->attack_voice_frame=0;impl_->announced_alert=0;impl_->initial_map=map_path;impl_->initial_scenario=scenario;impl_->initial_setup=setup?*setup:MatchSetup{};
+    impl_->desktop={};impl_->journal.close();impl_->initial_root=data_root;impl_->alert_types.fill(255);impl_->alert_hp.fill(-1);impl_->alert_ids.fill(0);impl_->alert_frame=0;impl_->invincible=false;impl_->done_ids.fill(0);impl_->done_types.fill(0);impl_->research_total=-1;impl_->attack_voice_frame=0;impl_->announced_alert=0;impl_->initial_map=map_path;impl_->initial_scenario=scenario;impl_->initial_setup=setup?*setup:MatchSetup{};
     const bool patriots_blood=scenario==Scenario::bw_terran_campaign_7;
     const bool campaign=campaign::scenario(unsigned(scenario));
     const bool custom=!campaign && setup && setup->enabled;
@@ -326,6 +371,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         scenario==Scenario::gas_battle || scenario==Scenario::protoss_ai_battle || scenario==Scenario::protoss_versus_ai || scenario==Scenario::zerg_ai_battle || scenario==Scenario::zerg_versus_ai,scenario_race(scenario)==2,scenario_race(scenario)==0);
     if(ums)impl_->ai.reset(false,false);
     else if(custom)impl_->ai.configure(*setup);
+    impl_->ai.improved_melee(rules==savegame::Rules::melee_contacts || !custom);
     impl_->sound.reset();
     impl_->creep.reset();
     impl_->player.reset();
@@ -378,9 +424,9 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         }
         if(custom && !ums){
             if(setup->races[0]<0 || setup->races[0]>2)throw std::runtime_error("Invalid player race");
-            for(unsigned i=1;i<3;++i)if(setup->races[i]<-1 || setup->races[i]>2)throw std::runtime_error("Invalid AI race");
+            for(unsigned i=1;i<lobby_slots;++i)if(setup->races[i]<-1 || setup->races[i]>2)throw std::runtime_error("Invalid AI race");
             if(setup->game_type>2)throw std::runtime_error("Invalid custom game type");
-            // Compact sparse/native start owners into the three active UI slots.
+            // Compact sparse/native start owners into the active UI slots.
             // Modify start markers only; resources retain their neutral ownership.
             std::array<int,8> remap;remap.fill(-1);unsigned starts=0;
             size_t at=0;while(at+8<=chk.size()){
@@ -392,7 +438,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
                     }
                 }at+=n;
             }
-            unsigned required=1;for(unsigned i=1;i<3;++i)if(setup->races[i]>=0)required=i+1;
+            unsigned required=1;for(unsigned i=1;i<lobby_slots;++i)if(setup->races[i]>=0)required=i+1;
             if(starts<required)throw std::runtime_error("Map has too few start locations for these AI slots");
             at=0;while(at+8<=chk.size()){const auto n=data_loading::value_at<uint32_t,true>(chk.data()+at+4);const bool units=!std::memcmp(chk.data()+at,"UNIT",4);at+=8;
                 if(units)for(size_t j=at;j+36<=at+n;j+=36){auto* u=chk.data()+j;if(data_loading::value_at<uint16_t,true>(u+8)==214)u[16]=uint8_t(remap[u[16]]);}at+=n;
@@ -471,12 +517,13 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
             loader.setup_info.victory_condition = 0;
             loader.setup_info.starting_units = custom?1:0;
             loader.setup_info.resource_type = 1;
-            loader.setup_info.starting_minerals = 50;
+            loader.setup_info.starting_minerals = custom ? int(setup->minerals) : 50;
+            loader.setup_info.swap_start = custom ? setup->start_slot : 0;
             for (unsigned i = 0; i != 12; ++i) {
                 auto& p = player.st().players[i];
-                const bool active=custom?i<3 && setup->races[i]>=0:i<2;
+                const bool active=custom?i<lobby_slots && setup->races[i]>=0:i<2;
                 p.controller = active ? player_t::controller_occupied : player_t::controller_inactive;
-                p.race = static_cast<race_t>(custom && i<3 && setup->races[i]>=0?setup->races[i]:int(scenario_race(scenario)));
+                p.race = static_cast<race_t>(custom && i<lobby_slots && setup->races[i]>=0?setup->races[i]:int(scenario_race(scenario)));
                 loader.setup_info.create_melee_units_for_player[i] = active && melee;
             }
         });
@@ -484,7 +531,26 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         // replay profile, so both executable versions can open their saves.
         if(rules==savegame::Rules::preplaced_hangars && !loader.has_preplaced_hangars)
             impl_->rules=savegame::Rules::authored_hangars;
-        if(custom && !ums)for(unsigned p=0;p<3;++p)for(unsigned q=0;q<3;++q)if(p!=q)player.st().alliances[p][q]=setup->teams[p]==setup->teams[q]?2:0;
+#ifdef OPENBW_MAC_LOBBY
+        // Original scenarios predate the expansion. Unused PUNI indices often
+        // default to available. Apply the limit where both orders and UI read it.
+        if(campaign && !campaign::missions[campaign::index(unsigned(scenario))].brood){
+            for(unsigned side=0;side<8;++side){
+                for(auto type:{UnitTypes::Terran_Medic,UnitTypes::Terran_Valkyrie,UnitTypes::Zerg_Lurker,
+                               UnitTypes::Zerg_Devourer,UnitTypes::Protoss_Corsair,UnitTypes::Protoss_Dark_Templar,
+                               UnitTypes::Protoss_Dark_Archon})
+                    loader.game_st.unit_type_allowed[side][type]=false;
+                for(auto tech:{TechTypes::Restoration,TechTypes::Optical_Flare,TechTypes::Lurker_Aspect,
+                               TechTypes::Disruption_Web,TechTypes::Mind_Control,TechTypes::Maelstrom,TechTypes::Dark_Archon_Meld})
+                    loader.game_st.tech_available[side][tech]=false;
+                for(auto upgrade:{UpgradeTypes::Argus_Jewel,UpgradeTypes::Argus_Talisman,UpgradeTypes::Charon_Boosters,
+                                  UpgradeTypes::Caduceus_Reactor,UpgradeTypes::Chitinous_Plating,UpgradeTypes::Anabolic_Synthesis})
+                    loader.game_st.max_upgrade_levels[side][upgrade]=0;
+            }
+        }
+        if(custom && !ums)for(unsigned p=0;p<lobby_slots;++p)player.st().players[p].color=setup->colors[p];
+#endif
+        if(custom && !ums)for(unsigned p=0;p<lobby_slots;++p)for(unsigned q=0;q<lobby_slots;++q)if(p!=q)player.st().alliances[p][q]=setup->teams[p]==setup->teams[q]?2:0;
         if(scripted)for(const auto& trigger:player.st().game->triggers){
             for(const auto& c:trigger.conditions){if(!c.type)break;if(c.flags&2)continue;if(c.type!=1 && c.type!=5 && c.type!=6 && c.type!=7 && c.type!=16 && c.type!=17 && c.type!=23 && c.type!=2 && c.type!=3 && c.type!=4 && c.type!=11 && c.type!=12 && c.type!=14 && c.type!=15 && c.type!=21 && c.type!=22)throw std::runtime_error("Unsupported campaign trigger condition "+std::to_string(c.type));}
             for(const auto& a:trigger.actions){if(a.flags&2)continue;if(!a.type)break;if(a.type!=1 && a.type!=2 && a.type!=3 && a.type!=4 && a.type!=5 && a.type!=6 && a.type!=7 && a.type!=8 && a.type!=9 && a.type!=10 && a.type!=11 && a.type!=12 && a.type!=13 && a.type!=14 && a.type!=45 && a.type!=54 && a.type!=55 && a.type!=15 && a.type!=16 && a.type!=17 && a.type!=19 && a.type!=21 && a.type!=22 && a.type!=23 && a.type!=24 && a.type!=25 && a.type!=26 && a.type!=27 && a.type!=28 && a.type!=30 && a.type!=31 && a.type!=32 && a.type!=36 && a.type!=37 && a.type!=38 && a.type!=39 && a.type!=41 && a.type!=42 && a.type!=43 && a.type!=44 && a.type!=46 && a.type!=47 && a.type!=48 && a.type!=49 && a.type!=50 && a.type!=51 && a.type!=52 && a.type!=57)throw std::runtime_error("Unsupported campaign trigger action "+std::to_string(a.type));}
@@ -497,10 +563,10 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
                 throw std::runtime_error("Could not place the two probe units");
         }
         if(!ums && (scenario==Scenario::ai_battle || scenario==Scenario::versus_ai || scenario==Scenario::gas_battle || scenario==Scenario::protoss_ai_battle || scenario==Scenario::protoss_versus_ai || scenario==Scenario::zerg_ai_battle || scenario==Scenario::zerg_versus_ai)) {
-            unit_t* bases[3]={nullptr,nullptr,nullptr};
-            for(unsigned p=0;p!=(custom?3u:2u);++p) for(auto* u:ptr(player.st().player_units[p]))
+            unit_t* bases[lobby_slots]{};
+            for(unsigned p=0;p!=(custom?lobby_slots:2u);++p) for(auto* u:ptr(player.st().player_units[p]))
                 if(loader.unit_is(u,(custom?setup->races[p]:int(scenario_race(scenario)))==0?UnitTypes::Zerg_Hatchery:(custom?setup->races[p]:int(scenario_race(scenario)))==2?UnitTypes::Protoss_Nexus:UnitTypes::Terran_Command_Center)) bases[p]=u;
-            if(custom)for(unsigned p=0;p<3;++p)if(setup->races[p]>=0 && !bases[p])throw std::runtime_error("Cannot create a base at the map start location");
+            if(custom)for(unsigned p=0;p<lobby_slots;++p)if(setup->races[p]>=0 && !bases[p])throw std::runtime_error("Cannot create a base at the map start location");
             if(!custom && (!bases[0] || !bases[1] || !loader.is_reachable(bases[0],bases[1])))
                 throw std::runtime_error("AI ground battle needs connected start locations");
         }
@@ -573,7 +639,7 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
             impl_->cursors[i]=std::move(grp);
         }};
         load_cursors(load_asset);
-        if(scripted || scenario_race(scenario)==0 || (custom && (setup->races[1]==0 || setup->races[2]==0))){impl_->creep.reset(new detail::CreepGraphics);impl_->creep->load(player.st(),terrain,impl_->palette,load_asset);}
+        if(scripted || scenario_race(scenario)==0 || (custom && std::find(setup->races.begin(),setup->races.end(),0)!=setup->races.end())){impl_->creep.reset(new detail::CreepGraphics);impl_->creep->load(player.st(),terrain,impl_->palette,load_asset);}
         // UI art is optional for loose-asset installations; core gameplay can
         // retain its text menu if the original command assets were not supplied.
         const unsigned race=ums?unsigned(player.st().players[0].race):scenario_race(scenario);
@@ -608,7 +674,13 @@ bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario
         // generators start damaged; the Psi Disrupter and other missions keep
         // their original HP and native destruction / victory triggers.
         if(scenario==Scenario::bw_zerg_campaign_2)for(auto* u:ptr(player.st().player_units[7]))if(loader.unit_is(u,UnitTypes::Special_Power_Generator) && u->hp>fp8::integer(150))loader.set_unit_hp(u,fp8::integer(150));
+#ifdef OPENBW_MAC_LOBBY
+        // Every campaign can place burrowed defenders in any player slot.
+        if(campaign)for(auto* u:ptr(player.st().visible_units))
+            if(loader.u_burrowed(u) && !loader.u_requires_detector(u))loader.cloak_unit(u);
+#else
         if(scenario==Scenario::bw_zerg_campaign && rules!=savegame::Rules::early_bw_zerg)detail::CampaignRuntime::prepare_burrowed_ambushers(loader);
+#endif
         impl_->loaded = true;
         std::snprintf(impl_->message, sizeof impl_->message, "Loaded %ux%u tiles", width, height);
         return true;
@@ -764,6 +836,10 @@ bool Engine::cheat(Cheat c){
     }
     return false;
 }
+void Engine::enable_desktop_orders(){
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::desktop_orders});
+    impl_->desktop.enabled=true;
+}
 bool Engine::tick() {
     ++view_revision_;
     if(impl_->replay)return replay_step();
@@ -784,7 +860,12 @@ bool Engine::simulate_frame() {
         auto lap=[&](std::uint64_t& total){if(clock){const auto now=clock();total+=now-mark;mark=now;}};
         if(clock)++phases_.ticks;
         if(impl_->sound->campaign.active){impl_->sound->campaign.advance();impl_->sound->campaign.rescue(*impl_->sound);}
+        if(!impl_->sound->campaign.cinematic && !impl_->battle.enabled() && !impl_->ai.enabled(0))
+            impl_->desktop.step(*impl_->sound,impl_->sound->campaign.active);
         lap(phases_.scripts_us);
+#ifdef OPENBW_MAC_LOBBY
+        impl_->sound->orders=&impl_->desktop;
+#endif
         impl_->sound->next_frame();
         lap(phases_.native_us);
         if(impl_->sound->campaign.game_paused)return true;
@@ -805,7 +886,24 @@ bool Engine::simulate_frame() {
         impl_->battle.step(*impl_->player);
         lap(phases_.battle_us);
         if(impl_->invincible){auto& f=impl_->player->funcs();for(auto* u:ptr(impl_->player->st().player_units[0]))if(!f.unit_dead(u) && f.u_completed(u)){f.set_unit_hp(u,u->unit_type->hitpoints);if(u->unit_type->has_shield)f.set_unit_shield_points(u,fp8::integer(u->unit_type->shield_points));}}
-        for(auto* u:ptr(impl_->player->st().player_units[0]))if(u->index<1700){unsigned id=impl_->sound->get_unit_id_32(u).raw_value;int hp=u->hp.raw_value;if(impl_->alert_ids[u->index]==id && impl_->alert_hp[u->index]>hp && u->last_attacking_player!=0 && (!desktop_voices_ || impl_->alert_hp[u->index]-hp>=128)){impl_->alert_frame=frame();impl_->alert=u->sprite->position;impl_->alert_building=impl_->player->funcs().ut_building(u);}impl_->alert_hp[u->index]=hp;impl_->alert_ids[u->index]=id;}
+        for(auto* u:ptr(impl_->player->st().player_units[0])){
+            const unsigned i=u->index;
+            if(i>=impl_->alert_ids.size())continue;
+            const auto id=impl_->sound->get_unit_id_32(u).raw_value;
+            const auto type=unsigned(u->unit_type->id);
+            const int hp=u->hp.raw_value;
+            // Morphing reuses the unit ID and resets HP. Player 8 means no attacker.
+            const auto attacker=unsigned(u->last_attacking_player);
+            if(impl_->alert_ids[i]==id && impl_->alert_types[i]==type && attacker>0 && attacker<8 &&
+               impl_->alert_hp[i]-hp>=(desktop_voices_?128:1)){
+                impl_->alert_frame=frame();
+                impl_->alert=u->sprite->position;
+                impl_->alert_building=impl_->player->funcs().ut_building(u);
+            }
+            impl_->alert_hp[i]=hp;
+            impl_->alert_ids[i]=id;
+            impl_->alert_types[i]=type;
+        }
         if(desktop_voices_)desktop_announcements();
         if(impl_->fog)impl_->memory.update(impl_->player->funcs());
         lap(phases_.fog_us);
@@ -830,18 +928,21 @@ SelectionSummary Engine::selection_summary() const {
     if(!ready())return result;
     if(summary_revision_==view_revision_)return cached_summary_;
     const auto& f=impl_->player->funcs();
-    bool workers_only=true;
+    bool workers_only=true,larvae_only=true,eggs_only=true;
     for(auto id:impl_->selected){
         const auto* u=f.get_unit(id);
         if(!u || f.unit_dead(u))continue;
         if(!f.ut_worker(u))workers_only=false;
+        if(!f.unit_is(u,UnitTypes::Zerg_Larva))larvae_only=false;
+        if(!f.unit_is(u,UnitTypes::Zerg_Egg))eggs_only=false;
         if(impl_->fog && !player_sees(f,u))continue;
         if(result.count++==0){
             result.own=u->owner==0;
             result.production=result.own && (f.ut_building(u) || f.unit_is(u,UnitTypes::Zerg_Larva));
         }
     }
-    result.production=result.production && result.count==1;
+    result.production=result.production && (result.count==1 || larvae_only);
+    result.eggs_only=eggs_only && result.count>0;
     result.workers_only=workers_only && result.count>0;
     cached_summary_=result;
     summary_revision_=view_revision_;
@@ -856,6 +957,9 @@ AlertView Engine::latest_alert() const {
 }
 const std::string& Engine::campaign_objectives() const {
     return impl_->mission_text(impl_->objectives_text,ready()?impl_->sound->campaign.objective:0);
+}
+std::string Engine::campaign_line(unsigned id)const{
+    return ready()?impl_->sound->campaign.text(impl_->player->st(),id):std::string{};
 }
 const std::string& Engine::campaign_transmission() const {
     const unsigned id=ready() && frame()<impl_->sound->campaign.message_until?impl_->sound->campaign.message:0;
@@ -900,6 +1004,7 @@ Snapshot Engine::snapshot(bool count_units,bool include_campaign_text) const {
             s.next_scenario=c.text(impl_->player->st(),c.next_scenario);
             s.objectives=campaign_objectives();
             s.transmission=campaign_transmission();
+            s.speaker=impl_->sound->campaign.speaker;s.radio_serial=impl_->sound->campaign.radio_serial;s.radio_frames=impl_->sound->campaign.radio_frames;
         }
         s.mission_camera_serial=c.camera_serial;
         s.mission_camera_x=c.camera.x;
@@ -908,11 +1013,11 @@ Snapshot Engine::snapshot(bool count_units,bool include_campaign_text) const {
     s.observer=impl_->ai.observer() || impl_->battle.enabled(); s.winner=impl_->battle.enabled()?impl_->battle.winner():impl_->ai.winner();if(s.scripted){int result=impl_->player->st().players[0].victory_state;s.winner=result>=3?0:result==2?1:-1;}
     s.benchmark=impl_->battle.enabled();s.battle_seconds=impl_->battle.seconds();s.end_reason=impl_->battle.reason();
     s.score[0]=impl_->battle.score(0);s.score[1]=impl_->battle.score(1);
-    for(unsigned p=0;p!=3;++p) {
+    for(unsigned p=0;p!=lobby_slots;++p) {
         auto& v=s.players[p];
         v.scouts=impl_->ai.tactics(p).scouts();v.casts=impl_->ai.tactics(p).casts();v.drop_units=impl_->ai.tactics(p).drops();v.difficulty=impl_->ai.difficulty(p);
         v.minerals=st.current_minerals[p]; v.gas=st.current_gas[p];
-        const auto player_race=static_cast<unsigned>(st.players[p].race);
+        const auto player_race=std::min(2u,static_cast<unsigned>(st.players[p].race));
         v.supply=st.supply_used[p][player_race].integer_part(); v.supply_max=std::min(200,st.supply_available[p][player_race].integer_part());
         v.ai=impl_->ai.enabled(p) || (p<2 && impl_->battle.enabled()); v.trained=impl_->ai.trained(p); v.built=impl_->ai.built(p); v.waves=impl_->ai.waves(p); v.lost=p<2 && impl_->battle.enabled()?impl_->battle.lost(p):impl_->ai.lost(p);
         if(count_units || s.winner>=0)for(const auto& u:st.player_units[p]) if(!funcs.unit_dead(&u) && !funcs.ut_turret(&u)) {
@@ -926,6 +1031,32 @@ Snapshot Engine::snapshot(bool count_units,bool include_campaign_text) const {
         for (const auto& u : st.player_units[p]) { (void)u; ++s.units; }
     return s;
 }
+unsigned Engine::request_help(int x,int y){
+    if(!ready() || impl_->ai.observer() || impl_->sound->campaign.active || impl_->ai.winner()>=0)return 0;
+    auto& game=*impl_->player->st().game;
+    if(x<0 || y<0 || x>=game.map_width || y>=game.map_height)return 0;
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::signal,x,y});
+    return impl_->ai.assist(*impl_->player,{x,y});
+}
+bool Engine::set_alliance(unsigned player,bool allied) {
+    if(!ready() || !player || player>=lobby_slots || !impl_->ai.enabled(player) ||
+       impl_->ai.observer() || impl_->battle.enabled() || impl_->sound->campaign.active ||
+       impl_->ai.winner()>=0)return false;
+    auto& st=impl_->player->st();
+    savegame::Writer::Guard record(impl_->journal,{frame(),savegame::alliance,int(player),int(allied)});
+    action_state actions;
+    action_functions f(st,actions);
+    // A bilateral truce leaves all other players' relationships intact.
+    for(unsigned side:{0u,player}){
+        auto row=st.alliances[side];
+        row[side?0:player]=allied?2:0;
+        f.action_set_alliances(side,row);
+    }
+    if(allied)impl_->ai.forget_targets(player);
+    ++view_revision_;
+    return true;
+}
+
 SelectionInfo Engine::selection_info()const {
     SelectionInfo out;if(!ready())return out;const auto* u=impl_->first_selected();if(!u)return out;
     const auto& f=impl_->player->funcs();const auto* t=u->unit_type;const auto& st=impl_->player->st();
@@ -952,11 +1083,16 @@ SelectionInfo Engine::selection_info()const {
     add_upgrade(armor_icon,out.armor_level);if(t->has_shield)add_upgrade(UpgradeTypes::Protoss_Plasma_Shields,out.shield_level);
     if(const auto* w=f.unit_or_subunit_ground_weapon(u)){out.ground_weapon=true;out.ground_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.ground_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_icon(w->icon,out.ground_level);}
     if(const auto* w=f.unit_or_subunit_air_weapon(u)){out.air_weapon=true;out.air_damage=f.weapon_damage_amount(w,u->owner).integer_part();out.air_level=f.player_upgrade_level(u->owner,w->damage_upgrade);add_icon(w->icon,out.air_level);}
-    const unsigned owner=u->owner<3?u->owner:0,race=unsigned(st.players[owner].race);
+    const unsigned owner=u->owner<lobby_slots?u->owner:0,race=unsigned(st.players[owner].race);
     out.supply_used=st.supply_used[owner][race].integer_part();out.supply_total=std::min(200,st.supply_available[owner][race].integer_part());out.supply_provided=t->supply_provided.integer_part();
     out.queue_count=std::min<unsigned>(5,u->build_queue.size());for(unsigned i=0;i<out.queue_count;++i)out.queue[i]=unsigned(u->build_queue[i]->id);
     auto unit_work=[&](WorkKind kind,const unit_type_t* type,int remaining){out.work=kind;out.work_icon=unsigned(type->id);out.work_name=zerg::name(type->id);if(!out.work_name)out.work_name=protoss::name(type->id);if(!out.work_name)out.work_name=terran::name(type->id);out.total=type->build_time;out.remaining=remaining;};
-    if(f.unit_is_morphing_building(u) || (!out.completed && f.unit_race(u)==race_t::zerg && !out.building)){
+    if(f.unit_is(u,UnitTypes::Zerg_Drone) && out.queue_count && f.ut_building(u->build_queue.front())){
+        // A drone carries its destination type while travelling. No production slots.
+        const auto* building=u->build_queue.front();
+        out.queue_count=0;
+        unit_work(WorkKind::construction,building,building->build_time);
+    }else if(f.unit_is_morphing_building(u) || (!out.completed && f.unit_race(u)==race_t::zerg && !out.building)){
         unit_work(WorkKind::morph,u->build_queue.empty()?t:u->build_queue.front(),u->remaining_build_time);
     }else if(!out.completed){unit_work(WorkKind::construction,t,u->remaining_build_time);}
     else if(out.building && f.unit_is_researching(u)){const auto* tech=u->building.researching_type;out.work=WorkKind::research;out.work_icon=tech->icon;out.work_name="Researching";catalogue::techs([&](const terran::Research& entry){if(entry.type==tech->id)out.work_name=entry.name;});out.total=tech->research_time;out.remaining=u->building.upgrade_research_time;}
@@ -991,19 +1127,38 @@ SpriteView Engine::selection_wireframe()const {
 SpriteView Engine::unit_wireframe(unsigned type,int hp,int max_hp,int shields,bool group)const {
     if(type>=228 || !impl_->icons)return {};
     const unsigned shield=shields>0?1:0;
+    const unsigned damage=max_hp>0 && hp<max_hp?std::min(8,1+(max_hp-std::max(0,hp))*8/max_hp):0;
     if(group && type<impl_->icons->group_wireframes.frames.size()){
         const auto& tile=impl_->icons->group_wireframes.frames[type];
         if(tile.size.x && tile.size.y){
-            const unsigned damage=hp<max_hp?std::min(8,1+(max_hp-std::max(0,hp))*8/max_hp):0;
             return {0,0,group_wireframe_image,type+228*(damage+9*shield),11,false,false,0,255};
         }
     }
     if(!impl_->icons->has_wireframes)return {};
-    const unsigned damage=hp>=max_hp?0:hp>max_hp/3?1:2;
-    return {0,0,detail::wireframe_image,type+228*(damage+3*shield),11,false,false,0,255};
+    return {0,0,detail::wireframe_image,type+228*(damage+9*shield),11,false,false,0,255};
 }
 const char* Engine::error() const { return impl_->message; }
 bool Engine::ready() const { return impl_->loaded; }
+#ifdef OPENBW_MAC_LOBBY
+unsigned Engine::action_count() const { return impl_->journal.player_actions(); }
+Engine::CombatScore Engine::combat_score(unsigned player) const {
+    CombatScore score;
+    if(!ready() || player>=8)return score;
+    const auto& f=impl_->player->funcs();
+    const auto& kills=impl_->sound->campaign.kills[player];
+    for(unsigned i=0;i<kills.size();++i) if(kills[i]){
+        const auto* type=f.get_unit_type(bwgame::UnitTypes(i));
+        if(f.ut_building(type)){
+            score.razed+=kills[i];
+            score.building_points+=kills[i]*type->destroy_score;
+        }else{
+            score.kills+=kills[i];
+            score.unit_points+=kills[i]*type->destroy_score;
+        }
+    }
+    return score;
+}
+#endif
 const void* Engine::native_state() const { return impl_->loaded?&impl_->player->st():nullptr; }
 std::size_t Engine::selected_indices(unsigned* output,std::size_t capacity) const {
     if(!ready())return 0;
@@ -1253,8 +1408,8 @@ bool Engine::recall_group(unsigned slot,int* x,int* y) {
 bool Engine::observer_focus(int& x,int& y) const {
     if(!ready()) return false;
     const auto& st=impl_->player->st(); const auto& f=impl_->player->funcs();
-    unsigned active[3]{},n=0;
-    for(unsigned p=0;p<3;++p)if(!st.player_units[p].empty())active[n++]=p;
+    unsigned active[lobby_slots]{},n=0;
+    for(unsigned p=0;p<lobby_slots;++p)if(!st.player_units[p].empty())active[n++]=p;
     if(!n)return false;
     // Visit every live base even during fighting, then spend one slot following
     // action/airlifts. Three-sided matches never omit the third base.
@@ -1267,7 +1422,7 @@ bool Engine::observer_focus(int& x,int& y) const {
     for(unsigned i=0;i<n;++i){unsigned p=active[(i+st.current_frame/(24*8))%n];for(const auto* u:ptr(st.player_units[p])) {
         if(f.unit_dead(u) || f.ut_building(u) || f.ut_worker(u) || f.ut_turret(u) || f.us_hidden(u) || (impl_->fog && !player_sees(f,u)))continue;
         const auto* target=u->order_target.unit;
-        if(target && target->owner<3 && !st.alliances[p][target->owner] && !f.unit_dead(target) && (!impl_->fog || player_sees(f,target))) {
+        if(target && target->owner<lobby_slots && !st.alliances[p][target->owner] && !f.unit_dead(target) && (!impl_->fog || player_sees(f,target))) {
             x=(u->sprite->position.x+target->sprite->position.x)/2;y=(u->sprite->position.y+target->sprite->position.y)/2;return true;
         }
         if(f.u_flying(u) && f.unit_provides_space(u) && !f.loaded_units(u).empty()){x=u->sprite->position.x;y=u->sprite->position.y;return true;}
@@ -1285,6 +1440,10 @@ PlacementView Engine::placement_unit(unsigned id,int x,int y) const {
     view.width=type->placement_size.x;view.height=type->placement_size.y;
     view.x=(x-view.width/2)/32*32;view.y=(y-view.height/2)/32*32;
     const auto* u=impl_->first_selected();
+    if(u && u->owner==0 && u->unit_type==type && f.u_flying(u)){
+        view.valid=f.can_place_building(u,0,type,{view.x+view.width/2,view.y+view.height/2},true,true);
+        return view;
+    }
     if(f.unit_is_refinery(type)) {
         bool found=false;
         for(auto* g:ptr(impl_->player->st().visible_units))if(f.unit_is(g,UnitTypes::Resource_Vespene_Geyser) && !f.unit_dead(g) && (!impl_->fog || player_sees(f,g))) {
@@ -1297,7 +1456,7 @@ PlacementView Engine::placement_unit(unsigned id,int x,int y) const {
         if(!found)return view;
     }
     view.valid=!impl_->ai.enabled(0) && !impl_->battle.enabled() && u && u->owner==0 && !f.unit_dead(u) &&
-        ((f.unit_is_nydus(u) && f.unit_is(type,UnitTypes::Zerg_Nydus_Canal) && !u->building.nydus.exit && f.u_completed(u)) || (f.unit_can_build(u,type) && f.has_available_resources_for(0,type))) && x>=view.width/2 && y>=view.height/2 &&
+        ((f.unit_is_nydus(u) && f.unit_is(type,UnitTypes::Zerg_Nydus_Canal) && !u->building.nydus.exit && f.u_completed(u)) || (f.unit_can_build(u,type,nullptr,impl_->desktop.enabled) && f.has_available_resources_for(0,type))) && x>=view.width/2 && y>=view.height/2 &&
         f.can_place_building(u,0,type,{view.x+view.width/2,view.y+view.height/2},!impl_->fog,!impl_->fog);
     return view;
 }
@@ -1350,13 +1509,32 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         static_vector<unit_t*,12> batch,engage;
         // Desktop right-click on open ground: armed units attack-move so they
         // stop to fight what they meet instead of walking past it.
+        bool reposition=false;
+        if(impl_->desktop.enabled && command==Command::context_engage && !target && !queue){
+            for(auto id:impl_->selected)if(auto* member=funcs.get_unit(id)){
+                auto order=member->order_type->id;
+                if(order==Orders::AttackUnit || order==Orders::MoveToAttack || order==Orders::AttackFixedRange ||
+                   order==Orders::CarrierAttack || order==Orders::ReaverAttack || member->ground_weapon_cooldown || member->air_weapon_cooldown){
+                    reposition=true;break;
+                }
+            }
+        }
         auto engages=[&](unit_t* m){
+            if(reposition)return false;
             if(command!=Command::context_engage || target || funcs.ut_worker(m) || funcs.ut_building(m)) return false;
             const auto* t=m->unit_type;
             if(!t->ground_weapon && !t->air_weapon && !funcs.unit_is_carrier(m) && !funcs.unit_is_reaver(m)) return false;
             const auto* o=funcs.get_default_order(funcs.default_action(m),m,{x,y},nullptr,nullptr);
             return o && o->id==Orders::Move;
         };
+#ifdef OPENBW_MAC_LOBBY
+        detail::DesktopOrders::Formation formation;
+        formation.rear_tanks=(impl_->desktop.automation_flags&64)!=0;
+        if(!target && !queue && !reposition && impl_->desktop.squad_movement==2 &&
+           command==Command::context_engage)
+            formation.prepare(funcs,impl_->selected,{x,y});
+        unsigned lane=0;
+#endif
         auto issue_engage=[&]() {
             if(engage.empty()) return;
             commands.action_select(0,engage);
@@ -1376,10 +1554,20 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         };
         for(auto id:impl_->selected) if(auto* member=funcs.get_unit(id)) {
             if(member->owner!=0 || funcs.unit_dead(member)) continue;
+#ifdef OPENBW_MAC_LOBBY
+            if(formation.columns && (engages(member) || funcs.unit_is(member,UnitTypes::Terran_Medic))){
+                auto dest=formation.destination(funcs,member,{x,y},lane++);
+                commands.action_select(0,member);
+                accepted=commands.action_order(0,commands.get_order_type(Orders::AttackMove),dest,nullptr,nullptr,false) || accepted;
+                continue;
+            }
+#endif
             if(engages(member)){engage.push_back(member); if(engage.size()==12) issue_engage(); continue;}
             batch.push_back(member); if(batch.size()==12) issue();
         }
         issue();issue_engage();
+        if(accepted && !queue && impl_->desktop.enabled)
+            for(auto id:impl_->selected)impl_->desktop.cancel(id.raw_value);
         if (command != Command::context && command != Command::context_engage)
             message=command==Command::stop ? "Stop" : command==Command::primary ? "Siege mode toggled" : "Attack-move to cursor";
         break;
@@ -1407,7 +1595,13 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         message = "SCV moving to construction site"; break;
     }
     case Command::cancel:
-        if(funcs.unit_race(u)==race_t::zerg && (!funcs.u_completed(u) || funcs.unit_is_morphing_building(u) || u->order_type->id==Orders::ZergUnitMorph)) accepted=commands.action_cancel_morph(0);
+        if(funcs.unit_is(u,UnitTypes::Zerg_Egg)){
+            for(auto uid:impl_->selected){
+                auto* egg=funcs.get_unit(uid);
+                if(egg && !egg->owner && funcs.unit_is(egg,UnitTypes::Zerg_Egg) && commands.action_select(0,egg))
+                    accepted=commands.action_cancel_morph(0) || accepted;
+            }
+        }else if(funcs.unit_race(u)==race_t::zerg && (!funcs.u_completed(u) || funcs.unit_is_morphing_building(u) || u->order_type->id==Orders::ZergUnitMorph)) accepted=commands.action_cancel_morph(0);
         else if (!funcs.u_completed(u) && funcs.ut_building(u)) accepted = commands.action_cancel_building_unit(0);
         else accepted = commands.action_cancel_build_queue(0, 254);
         message = "Construction / last queued unit cancelled"; break;
@@ -1426,6 +1620,21 @@ unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsig
     if(!u || u->owner!=0)return 0;
     const auto& f=player->funcs();unsigned n=0;
     auto add=[&](const char* name,OptionKind kind,unsigned id,bool target,bool enabled,int minerals=0,int gas=0) {
+        if(sound->campaign.active){
+            // Scenario locks are permanent. Keep temporary shortages and unmet
+            // prerequisites on the card so their tooltips still explain them.
+            if(kind==OptionKind::train || kind==OptionKind::morph || kind==OptionKind::build || kind==OptionKind::addon){
+                if(!f.game_st.unit_type_allowed[0][UnitTypes(id)])return;
+                state_functions::production_requirements missing;
+                f.unit_can_build(u,f.get_unit_type(UnitTypes(id)),&missing);
+                for(auto b:missing.buildings)if(!f.game_st.unit_type_allowed[0][b])return;
+                if(missing.addon!=UnitTypes::None && !f.game_st.unit_type_allowed[0][missing.addon])return;
+                if(missing.research!=TechTypes::None && !f.player_tech_available(0,missing.research))return;
+            }
+            if(kind==OptionKind::research && !f.player_tech_available(0,TechTypes(id)))return;
+            if(kind==OptionKind::upgrade && !f.player_max_upgrade_level(0,UpgradeTypes(id)))return;
+            if(kind==OptionKind::merge && !f.game_st.unit_type_allowed[0][id?UnitTypes::Protoss_Dark_Archon:UnitTypes::Protoss_Archon])return;
+        }
         if(n>=capacity)return;auto& o=output[n++];o.icon=~0u;o.code=option_code(kind,id);o.target=target;o.enabled=enabled;
         auto order_icon=[&](Orders order){const auto* type=f.get_order_type(order);if(type->highlight>=0)o.icon=unsigned(type->highlight);else if(unsigned(type->tech_type)<44)o.icon=unsigned(f.get_tech_type(type->tech_type)->icon);};
         switch(kind){
@@ -1454,8 +1663,8 @@ unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsig
         unsigned index=0;catalogue::buildings([&](const terran::Product& b){
             if(b.parent!=u->unit_type->id)return;
             const auto* t=f.get_unit_type(b.type);if(f.ut_addon(t))return;
-            if((page==OptionPage::basic)==(index++<9))add(b.name,OptionKind::build,unsigned(b.type),true,f.unit_can_build(u,t) && f.has_available_resources_for(0,t),t->mineral_cost,t->gas_cost);
-        });if(page==OptionPage::advanced && f.unit_is(u,UnitTypes::Zerg_Drone))add(f.u_burrowed(u)?"Unburrow":"Burrow",OptionKind::burrow,0,false,f.unit_can_use_tech(u,f.get_tech_type(TechTypes::Burrowing)));return n;
+            if((page==OptionPage::basic)==(index++<(f.unit_is(u,UnitTypes::Zerg_Drone)?6u:8u)))add(b.name,OptionKind::build,unsigned(b.type),true,f.unit_can_build(u,t,nullptr,desktop.enabled) && f.has_available_resources_for(0,t),t->mineral_cost,t->gas_cost);
+        });if(!desktop.enabled && page==OptionPage::advanced && f.unit_is(u,UnitTypes::Zerg_Drone))add(f.u_burrowed(u)?"Unburrow":"Burrow",OptionKind::burrow,0,false,f.unit_can_use_tech(u,f.get_tech_type(TechTypes::Burrowing)));return n;
     }
     if(f.unit_is_hatchery(u))add("Select Larva",OptionKind::larvae,0,false,true);
     if(f.ut_building(u) || f.unit_is_carrier(u) || f.unit_is_reaver(u)) {
@@ -1572,21 +1781,55 @@ bool Engine::perform(unsigned code,int x,int y) {
     auto& p=*impl_->player;auto& f=p.funcs();action_state state;action_functions a(p.st(),state);a.action_select(0,u);bool ok=false;
     if(kind==OptionKind::rally){
         if(!f.ut_building(u) || !f.unit_is_factory(u) || !f.u_grounded_building(u))return fail("Select a building that trains units");
-        auto* target=hit_unit(f,x,y,false,impl_->fog);if(target==u)target=nullptr;
-        ok=a.action_order(0,f.get_order_type(target?Orders::RallyPointUnit:Orders::RallyPointTile),{x,y},target,nullptr,false);
-        impl_->command_message=ok?"Rally point set":"Cannot set the rally point here";return ok;
+        auto* target=hit_unit(f,x,y,false,impl_->fog);
+        // RallyPointUnit with no target resets the rally to the producer itself.
+        const bool clear=target==u;
+        ok=a.action_order(0,f.get_order_type(target?Orders::RallyPointUnit:Orders::RallyPointTile),{x,y},clear?nullptr:target,nullptr,false);
+        impl_->command_message=ok?(clear?"Rally point cleared":"Rally point set"):"Cannot set the rally point here";return ok;
     }
     if(kind==OptionKind::larvae) {
         if(!f.unit_is_hatchery(u))return fail("Select Hatchery / Lair / Hive");
-        for(auto* larva:ptr(p.st().player_units[0]))if(f.unit_is(larva,UnitTypes::Zerg_Larva) && larva->connected_unit==u && !f.unit_dead(larva)) {impl_->selected.clear();impl_->selected.push_back(f.get_unit_id_32(larva));impl_->command_message="Larva selected: Y / L+Y morph menus";return true;}
-        return fail("No available Larva");
+        Impl::Selection larvae;
+        for(auto* larva:ptr(p.st().player_units[0])){
+            if(larva->connected_unit!=u || !f.unit_is(larva,UnitTypes::Zerg_Larva) ||
+               f.unit_dead(larva) || f.us_hidden(larva) || !larva->build_queue.empty())continue;
+            larvae.push_back(f.get_unit_id_32(larva));
+        }
+        if(larvae.empty())return fail("No available Larva");
+        impl_->selected=larvae;
+        impl_->command_message="Larvae selected";
+        return true;
     } else if(kind==OptionKind::morph) {
         const auto* type=f.get_unit_type(static_cast<UnitTypes>(id));bool allowed=false;
         catalogue::units([&](const terran::Product& r){if(unsigned(r.type)==id && r.parent==u->unit_type->id)allowed=true;});
         catalogue::buildings([&](const terran::Product& r){if(unsigned(r.type)==id && r.parent==u->unit_type->id)allowed=true;});
         if(!allowed || f.unit_race(u)!=race_t::zerg)return fail("Invalid Zerg morph recipe");
         if(!f.unit_can_build(u,type) || !f.has_available_resources_for(0,type) || !f.has_available_supply_for(0,type))return fail("Morph needs prerequisites, resources or supply");
-        ok=f.ut_building(u)?a.action_morph_building(0,type):a.action_morph(0,type);
+        if(f.unit_is(u,UnitTypes::Zerg_Larva)){
+            // Costs are deducted on enqueue, but supply is charged when the egg forms.
+            const auto need=f.production_supply(type);
+            const auto race=size_t(race_t::zerg);
+            auto free_supply=std::min(p.st().supply_available[0][race],fp1::integer(200))-p.st().supply_used[0][race];
+            Impl::Selection started;
+            bool larvae_only=true;
+            for(auto uid:selection.saved){
+                auto* larva=f.get_unit(uid);
+                if(!larva || f.unit_dead(larva))continue;
+                if(larva->owner || !f.unit_is(larva,UnitTypes::Zerg_Larva)){larvae_only=false;continue;}
+                if(!larva->build_queue.empty())continue;
+                if((need>fp1::zero() && free_supply<need) || !f.has_available_resources_for(0,type))continue;
+                if(a.action_select(0,larva) && a.action_morph(0,type)){
+                    started.push_back(uid);
+                    free_supply-=need;
+                }
+            }
+            ok=!started.empty();
+            // Keep the eggs selected for cancellation, without dropping unrelated units in mixed groups.
+            if(ok && larvae_only){
+                impl_->selected=started;
+                selection.restore=false;
+            }
+        }else ok=f.ut_building(u)?a.action_morph_building(0,type):a.action_morph(0,type);
     } else if(kind==OptionKind::nydus){
         if(!f.unit_is_nydus(u))return fail("Select Nydus Canal");const auto place=placement_unit(unsigned(UnitTypes::Zerg_Nydus_Canal),x,y);
         if(!place.valid)return fail("Nydus exit needs free creep");ok=a.action_build(0,a.get_order_type(Orders::BuildNydusExit),u->unit_type,{size_t(place.x/32),size_t(place.y/32)});
@@ -1596,7 +1839,7 @@ bool Engine::perform(unsigned code,int x,int y) {
         if(kind==OptionKind::train) {recipe=nullptr;catalogue::units([&](const terran::Product& r){if(unsigned(r.type)==id && r.parent==u->unit_type->id)recipe=&r;});}
         if(!recipe)return fail("This unit cannot make that product");
         const auto* type=f.get_unit_type(recipe->type);
-        if(!f.unit_can_build(u,type))return fail("Requires prerequisites, addon, or free queue");
+        if(!f.unit_can_build(u,type,nullptr,queue && impl_->desktop.enabled && kind==OptionKind::build))return fail("Requires prerequisites, addon, or free queue");
         if(!f.has_available_resources_for(0,type))return fail("Not enough minerals / gas");
         if(kind==OptionKind::train) {
             if(!f.has_available_supply_for(0,type))return fail("Build more Supply Depots");
@@ -1615,6 +1858,18 @@ bool Engine::perform(unsigned code,int x,int y) {
             else ok=a.action_build(0,order,type,{size_t(tile.x),size_t(tile.y)});
         } else {
             const auto place=placement_unit(id,x,y);if(!place.valid)return fail("Invalid placement / occupied terrain");
+            if(impl_->desktop.enabled && (f.unit_is(u,UnitTypes::Terran_SCV)
+#ifdef OPENBW_MAC_LOBBY
+                || f.unit_is(u,UnitTypes::Protoss_Probe)
+#endif
+                )){
+                auto worker=f.get_unit_id_32(u).raw_value;
+                if(queue && detail::DesktopOrders::building(u->order_type->id)){
+                    if(!impl_->desktop.enqueue(worker,id,xy(place.x,place.y)+type->placement_size/2))return fail("Duplicate site or queue full");
+                    impl_->command_message="Queued construction";return true;
+                }
+                impl_->desktop.cancel(worker);
+            }
             ok=a.action_build(0,a.get_order_type(f.unit_race(type)==race_t::protoss?Orders::PlaceProtossBuilding:f.unit_race(type)==race_t::zerg?Orders::DroneStartBuild:Orders::PlaceBuilding),type,{size_t(place.x/32),size_t(place.y/32)});
         }
     } else if(kind==OptionKind::research) {
@@ -1626,6 +1881,7 @@ bool Engine::perform(unsigned code,int x,int y) {
         if(!allowed)return fail("This building cannot perform that upgrade");
         ok=a.action_upgrade(0,a.get_upgrade_type(static_cast<UpgradeTypes>(id)));
     } else if(kind==OptionKind::merge) {
+        if(!f.game_st.unit_type_allowed[0][id?UnitTypes::Protoss_Dark_Archon:UnitTypes::Protoss_Archon])return fail("Merge unavailable in this mission");
         const auto type=id?UnitTypes::Protoss_Dark_Templar:UnitTypes::Protoss_High_Templar;
         if(!f.unit_is(u,type))return fail("Select the matching Templar");
         unit_t* other=nullptr;int distance=0x7fffffff;
@@ -1649,6 +1905,13 @@ bool Engine::perform(unsigned code,int x,int y) {
     } else {
         // Apply immediate abilities to each native single-unit selection. Group
         // movement stays in the existing batches of twelve.
+#ifdef OPENBW_MAC_LOBBY
+        detail::DesktopOrders::Formation formation;
+        formation.rear_tanks=(impl_->desktop.automation_flags&64)!=0;
+        if(impl_->desktop.squad_movement==2 && !queue && kind==OptionKind::order && id==unsigned(Orders::AttackMove))
+            formation.prepare(f,impl_->selected,{x,y});
+        unsigned lane=0;
+#endif
         for(auto uid:impl_->selected)if(auto* member=f.get_unit(uid)) {
             if(member->owner!=0 || f.unit_dead(member) || f.us_hidden(member))continue;
             a.action_select(0,member);
@@ -1668,7 +1931,11 @@ bool Engine::perform(unsigned code,int x,int y) {
                 if(order==Orders::ReturnMinerals){ok=a.action_return_cargo(0,queue)||ok;continue;}
                 const bool ground=order==Orders::CastDarkSwarm || order==Orders::CastPlague || order==Orders::CastEnsnare || order==Orders::CastPsionicStorm || order==Orders::CastStasisField || order==Orders::CastRecall || order==Orders::CastMaelstrom || order==Orders::CastDisruptionWeb || order==Orders::PlaceMine || order==Orders::CastEMPShockwave || order==Orders::CastScannerSweep || order==Orders::NukePaint || order==Orders::AttackMove || order==Orders::Move || order==Orders::Patrol || order==Orders::MoveUnload;
                 auto* target=ground?nullptr:hit_unit(f,x,y,false,impl_->fog);
-                ok=a.action_order(0,a.get_order_type(static_cast<Orders>(id)),{x,y},target,nullptr,queue)||ok;
+                xy destination(x,y);
+#ifdef OPENBW_MAC_LOBBY
+                if(formation.columns && !target)destination=formation.destination(f,member,destination,lane++);
+#endif
+                ok=a.action_order(0,a.get_order_type(static_cast<Orders>(id)),destination,target,nullptr,queue)||ok;
             }
         }
     }
@@ -1738,6 +2005,159 @@ std::size_t Engine::visible_markers(UnitMarker* output,std::size_t capacity) con
         output[i]={unit->sprite->position.x,unit->sprite->position.y,unsigned(unit->owner),selected};
     });
 }
+#ifdef OPENBW_MAC_LOBBY
+// Use generation-tagged IDs so overlapping sprites and recycled slots are safe.
+// Only real orders and permanent selection changes belong in the replay journal.
+const Engine::UnitPolicy* Engine::policy(unsigned id)const{
+    if(!ready())return nullptr;
+    auto* u=impl_->player->funcs().get_unit(unit_id_32(id));
+    if(!u || u->index>=impl_->desktop.policies.size())return nullptr;
+    auto& p=impl_->desktop.policies[u->index];
+    return p.id==id?&p:nullptr;
+}
+unsigned Engine::tasks(unsigned id)const{
+    unsigned n=0;
+    for(auto& s:impl_->desktop.sites)if(s.worker==id)++n;
+    return n;
+}
+bool Engine::control(unsigned op,unsigned id,int x,int y){
+    if(!ready())return false;
+    auto& f=impl_->player->funcs();
+    auto& d=impl_->desktop;
+    if(op==automation){
+        if(d.automation_flags==id)return true;
+        d.automation_flags=id;
+        if(!(id&8))d.losses.fill(0);
+    }else{
+        auto* u=f.get_unit(unit_id_32(id));
+        if(!u || u->owner || f.unit_dead(u) || u->index>=d.policies.size())return false;
+        auto& p=d.policies[u->index];
+        if(p.id!=id){p={};p.id=id;}
+        if(op==rally_path || op==worker_path){
+            bool append=x<0;
+            int wx=append?~x:x;
+            if(!f.unit_is_factory(u)||!f.u_grounded_building(u)||!f.is_in_map_bounds(xy(wx,y)))return false;
+            auto* t=hit_unit(f,wx,y,false,impl_->fog);
+            bool workers=f.unit_is_hatchery(u) && (d.automation_flags&1) &&
+                (op==worker_path || (t && (f.unit_is_mineral_field(t)||f.unit_is_refinery(t))));
+            auto& path=workers?p.workers:p.army;
+            if(!append || t==u)path.count=0;
+            if(t!=u){
+                if(path.count>=8)return false;
+                path.points[path.count++]={wx,y,f.get_unit_id_32(t).raw_value};
+            }
+            if(!workers){
+                u->building.rally.unit=t;
+                u->building.rally.pos=xy(wx,y);
+            }
+        }else if(op==drop_one){
+            if(!f.u_loaded(u) || !u->connected_unit || u->connected_unit->owner)return false;
+            p.unload_until=f.unit_unload(u)?0:frame()+96;
+        }else if(op==toggle_spell)p.spell=unsigned(x);
+        else if(op==repeat_train)p.repeat=unsigned(x);
+        else if(op==swap_queue){
+            if(x<1 || y<1 || unsigned(x)>=u->build_queue.size() || unsigned(y)>=u->build_queue.size())return false;
+            std::swap(u->build_queue[x],u->build_queue[y]);
+        }else return false;
+    }
+    ++view_revision_;
+    savegame::Writer::Guard entry(impl_->journal,{frame(),savegame::desktop_control,int(op),int(id),x,y});
+    return true;
+}
+unsigned Engine::group_size(unsigned slot) const {
+    if(!ready() || slot>=10)return 0;
+    auto& f=impl_->player->funcs();
+    unsigned count=0;
+    for(auto id:impl_->groups[slot])if(auto* u=f.get_unit(id))if(!u->owner && !f.unit_dead(u))++count;
+    return count;
+}
+// Record exact generations, so replaying a box selection never depends on UI settings.
+bool Engine::desktop_edit(unsigned op,unsigned value){
+    if(!ready())return false;
+    auto& f=impl_->player->funcs();
+    auto& sel=impl_->selected;
+    auto erase=[](auto& list,auto match){
+        list.resize(std::remove_if(list.begin(),list.end(),match)-list.begin());
+    };
+    if(op==movement_mode){
+        if(value>2)return false;
+        if(impl_->desktop.squad_movement==value)return true;
+        impl_->desktop.squad_movement=value;
+    }else if(op==append_id || op==remove_id){
+        unit_id_32 id(value);
+        auto* u=f.get_unit(id);
+        if(!u || u->owner || f.unit_dead(u) || f.us_hidden(u) || f.ut_turret(u))return false;
+        if(op==remove_id)erase(sel,[&](auto v){return v==id;});
+        else if(sel.size()<impl_->selection_limit && std::find(sel.begin(),sel.end(),id)==sel.end())sel.push_back(id);
+    }else if((op==add_group || op==steal_group) && value<10){
+        auto& dest=impl_->groups[value];
+        if(op==steal_group){
+            for(unsigned i=0;i<10;++i)erase(impl_->groups[i],[&](auto v){
+                return i==value || std::find(sel.begin(),sel.end(),v)!=sel.end();
+            });
+        }
+        erase(dest,[&](auto v){auto* u=f.get_unit(v);return !u || f.unit_dead(u);});
+        for(auto id:sel)if(auto* u=f.get_unit(id))
+            if(!u->owner && !f.unit_dead(u) && dest.size()<impl_->selection_limit &&
+               std::find(dest.begin(),dest.end(),id)==dest.end())dest.push_back(id);
+    }else return false;
+    ++view_revision_;
+    savegame::Writer::Guard entry(impl_->journal,{frame(),savegame::desktop_edit,int(op),int(value)});
+    return true;
+}
+bool Engine::select_member(unsigned id, bool temporary, bool record, bool hold_march,bool same_type) {
+    if(!ready())return false;
+    auto& squad=impl_->selected;
+    auto& saved=impl_->saved_squad;
+    if(!id){
+        if(saved.empty())return false;
+        // A solo move/attack halts the rest of a march. Leave gathering,
+        // casting, combat and other ongoing jobs untouched.
+        if(hold_march && squad.size()==1 && !impl_->ai.enabled(0) && !impl_->battle.enabled()){
+            auto& p=*impl_->player;
+            auto& f=p.funcs();
+            action_state state;
+            action_functions actions(p.st(),state);
+            for(auto uid:saved){
+                if(uid==squad.front())continue;
+                auto* u=f.get_unit(uid);
+                if(!u || u->owner || f.unit_dead(u) || f.us_hidden(u))continue;
+                auto order=u->order_type->id;
+                if(order!=Orders::Move && order!=Orders::AttackMove)continue;
+                actions.action_select(0,u);
+                if(actions.action_order(0,f.get_order_type(Orders::HoldPosition),u->sprite->position,nullptr,nullptr,false))
+                    impl_->desktop.cancel(uid.raw_value);
+            }
+        }
+        squad=saved;
+        saved.clear();
+    }else{
+        if(!saved.empty())return false;
+        auto it=std::find_if(squad.begin(),squad.end(),[&](auto uid){return uid.raw_value==id;});
+        if(it==squad.end())return false;
+        const auto uid=*it;
+        auto& f=impl_->player->funcs();
+        auto* u=f.get_unit(uid);
+        if(!u || u->owner || f.unit_dead(u) || f.us_hidden(u))return false;
+        if(temporary)saved=squad;
+        if(same_type){
+            squad.resize(std::remove_if(squad.begin(),squad.end(),[&](auto v){
+                auto* peer=f.get_unit(v);
+                return !peer || peer->owner || f.unit_dead(peer) || f.us_hidden(peer) || peer->unit_type!=u->unit_type;
+            })-squad.begin());
+        }else{
+            squad.clear();
+            squad.push_back(uid);
+        }
+    }
+    summary_revision_=~view_revision_;
+    if(record){
+        ++view_revision_;
+        savegame::Writer::Guard entry(impl_->journal,{frame(),savegame::member,int(id),int(temporary),int(hold_march),int(same_type)});
+    }
+    return true;
+}
+#endif
 std::size_t Engine::selected_units(UnitView* output,std::size_t capacity) const {
     if(!ready())return 0;
     const auto& funcs=impl_->player->funcs();
@@ -1746,7 +2166,12 @@ std::size_t Engine::selected_units(UnitView* output,std::size_t capacity) const 
         if(n==capacity)break;
         const auto* unit=funcs.get_unit(id);
         if(!unit || funcs.unit_dead(unit) || funcs.us_hidden(unit) || (impl_->fog && !player_sees(funcs,unit)))continue;
-        output[n++]=impl_->unit_view(unit,true);
+        output[n]=impl_->unit_view(unit,true);
+#ifdef OPENBW_MAC_LOBBY
+        output[n].member_id=id.raw_value;
+        output[n].member_name=unit_name(unit);
+#endif
+        ++n;
     }
     return n;
 }
@@ -1804,7 +2229,7 @@ CursorKind Engine::cursor_kind(int x,int y,bool targeting) const {
     if(impl_->cursor_revision!=view_revision_ || impl_->cursor_x!=x || impl_->cursor_y!=y){
         const auto* unit=hit_unit(impl_->player->funcs(),x,y,false,impl_->fog);
         impl_->cursor=!unit?CursorKind::arrow:unit->owner==0?CursorKind::own:
-            unit->owner<3?CursorKind::enemy:CursorKind::neutral;
+            unit->owner<lobby_slots && !impl_->player->st().alliances[0][unit->owner]?CursorKind::enemy:CursorKind::neutral;
         impl_->cursor_revision=view_revision_;
         impl_->cursor_x=x;impl_->cursor_y=y;
     }
@@ -1832,7 +2257,7 @@ SpriteInfo Engine::sprite_info(unsigned image,unsigned frame) const {
     if(image==65384)return {60,56,frame<110*17};
     if(image==selection_bar_image)return {256,3,frame<6};
     if(!ready())return {};
-    if(image==detail::wireframe_image)return impl_->icons && impl_->icons->has_wireframes && frame<228*6?SpriteInfo{64,64,true}:SpriteInfo{};
+    if(image==detail::wireframe_image)return impl_->icons && impl_->icons->has_wireframes && frame<228*18?SpriteInfo{64,64,true}:SpriteInfo{};
     if(image==group_wireframe_image)return impl_->icons && frame<228*18 &&
         frame%228<impl_->icons->group_wireframes.frames.size()?SpriteInfo{32,32,true}:SpriteInfo{};
     if(image==detail::resource_icon_image)return impl_->icons && impl_->icons->has_resources && frame<7?SpriteInfo{14,14,true}:SpriteInfo{};

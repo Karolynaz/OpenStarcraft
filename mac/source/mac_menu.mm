@@ -47,7 +47,7 @@ void install_menu_bar() {
 	[game addItem:[NSMenuItem separatorItem]];
 	add(game, @"Save Game…", MenuCommand::save, @"s", cmd);
 	add(game, @"Load Game…", MenuCommand::load, @"o", cmd);
-	add(game, @"Watch Replay…", MenuCommand::replays, @"r", cmd | NSEventModifierFlagShift);
+	add(game, @"Watch Replays…", MenuCommand::replays, @"r", cmd | NSEventModifierFlagShift);
 	[game addItem:[NSMenuItem separatorItem]];
 	add(game, @"Faster", MenuCommand::faster, @"+", cmd);
 	add(game, @"Slower", MenuCommand::slower, @"-", cmd);

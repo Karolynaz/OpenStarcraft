@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
 
     const auto nexus = type(UnitTypes::Protoss_Nexus);
     const auto probe = type(UnitTypes::Protoss_Probe);
-    const auto reaver = type(UnitTypes::Protoss_Reaver);
+    const auto carrier = type(UnitTypes::Protoss_Carrier);
     const auto dragoon = type(UnitTypes::Protoss_Dragoon);
     const auto zealot = type(UnitTypes::Protoss_Zealot);
     const auto pylon = type(UnitTypes::Protoss_Pylon);
@@ -42,8 +42,8 @@ int main(int argc, char** argv) {
     const auto gateway = type(UnitTypes::Protoss_Gateway);
     const auto cannon = type(UnitTypes::Protoss_Photon_Cannon);
     const auto cybernetics = type(UnitTypes::Protoss_Cybernetics_Core);
-    const auto robotics = type(UnitTypes::Protoss_Robotics_Facility);
-    const auto support = type(UnitTypes::Protoss_Robotics_Support_Bay);
+    const auto stargate = type(UnitTypes::Protoss_Stargate);
+    const auto beacon = type(UnitTypes::Protoss_Fleet_Beacon);
     const auto gantrithor = type(UnitTypes::Hero_Gantrithor);
     const auto hyperion = type(UnitTypes::Hero_Hyperion);
     const auto zeratul = type(UnitTypes::Hero_Zeratul);
@@ -51,6 +51,7 @@ int main(int argc, char** argv) {
 
     unsigned pending = 0, pending_at = 0, before = 0;
     int home_x = 0, home_y = 0;
+    constexpr unsigned fleet_size = 4;
     bool attack = false;
     for (unsigned frame = 0; frame < 120000 && engine.snapshot().winner < 0; ++frame) {
         assert(engine.tick());
@@ -81,22 +82,28 @@ int main(int argc, char** argv) {
         const UnitView* expansion = nullptr;
         for (const auto& unit : owned)
             if (unit.type == nexus && unit.y < 4500) expansion = &unit;
-        const unsigned army = engine.count_units(0, dragoon) + engine.count_units(0, reaver) +
+        const unsigned army = engine.count_units(0, dragoon) + engine.count_units(0, carrier) +
                               engine.count_units(0, zealot);
-        if (army >= 17 && engine.count_units(0, reaver) >= 3) attack = true;
-        if (frame % 240 == 0) {
+        // Save enough minerals for interceptors before committing the fleet.
+        unsigned ready = 0;
+        for (const auto& unit : owned)
+            if (unit.type == carrier && unit.fighters >= 7) ++ready;
+        if (ready >= fleet_size) attack = true;
+        if (frame % 144 == 0) {
             for (const auto& unit : owned) {
                 if (!engine.select(unit.x, unit.y)) continue;
                 if (unit.type == hyperion && unit.y < 1700) {
                     if (unit.y > 340) engine.move_selected(6072, 80);
-                } else if (unit.type == gantrithor) {
-                    if (attack && overmind && overmind->hp < 3100 && unit.fighters >= 6 &&
-                        unit.hp > 600 && unit.shields > 125) {
-                        if (unit.y > 4680 && unit.x > 4100) engine.move_selected(3980, 4650);
-                        else if (unit.x > 3200) engine.move_selected(3110, 3980);
+                } else if (unit.type == gantrithor || unit.type == carrier) {
+                    const bool flagship = unit.type == gantrithor;
+                    if (attack && overmind && (!flagship || unit.hp > 550)) {
+                        // Approach from the south, skirting the eastern air defences.
+                        if (unit.x > 2200 && unit.y > 4350) engine.move_selected(2050, 4900);
                         else engine.command(Command::context, overmind->x, overmind->y);
-                    } else if (unit.y < 5150) {
-                        engine.move_selected(5480, 5504);
+                    } else if (flagship && unit.y < 5150) {
+                        // Retreat along the approach route instead of crossing the base.
+                        if (attack) engine.move_selected(1930, 5410);
+                        else engine.move_selected(5480, 5504);
                     }
                 } else if (unit.type == dark_templar || unit.type == zeratul) {
                     if (unit.type == dark_templar && attack && overmind)
@@ -104,7 +111,7 @@ int main(int argc, char** argv) {
                     else if (unit.y < 5020)
                         engine.move_selected(5290, 5550);
                 } else if (attack && overmind &&
-                           (unit.type == zealot || unit.type == dragoon || unit.type == reaver)) {
+                           (unit.type == zealot || unit.type == dragoon)) {
                     if (unit.x > 5000 && unit.y > 4350) engine.command(Command::attack, 5372, 4200);
                     else if (unit.x > 3580) engine.command(Command::attack, 3430, 3990);
                     else if (distance(unit, overmind->x, overmind->y) < 360)
@@ -139,7 +146,7 @@ int main(int argc, char** argv) {
             if (target && engine.select(worker.x, worker.y))
                 engine.command(Command::context, target->x, target->y);
         }
-        if (frame % 480 == 0 && workers.size() >= 9) {
+        if (frame % 480 == 0 && workers.size() >= 9 && state.gas < 1400) {
             const UnitView* gas = nullptr;
             for (const auto& unit : owned)
                 if (unit.type == assimilator) gas = &unit;
@@ -173,10 +180,9 @@ int main(int argc, char** argv) {
         }
         if (!wanted && !engine.count_units(0, gateway, false)) wanted = gateway;
         if (!wanted && !engine.count_units(0, cybernetics, false)) wanted = cybernetics;
-        if (!wanted && engine.count_units(0, gateway, false) < 2) wanted = gateway;
-        if (!wanted && !engine.count_units(0, robotics, false)) wanted = robotics;
-        if (!wanted && !engine.count_units(0, support, false)) wanted = support;
-        if (!wanted && army >= 8 && !expansion && engine.count_units(0, nexus, false) < 2 &&
+        if (!wanted && engine.count_units(0, stargate, false) < 2) wanted = stargate;
+        if (!wanted && !engine.count_units(0, beacon, false)) wanted = beacon;
+        if (!wanted && frame > 4800 && !expansion && engine.count_units(0, nexus, false) < 2 &&
             state.minerals >= 400) {
             wanted = nexus;
             anchor_x = 5760;
@@ -222,16 +228,20 @@ int main(int argc, char** argv) {
             const auto train = [&](unsigned product) {
                 return engine.perform(option_code(OptionKind::train, product));
             };
-            if (unit.type == gantrithor && unit.fighters < 8)
+            if (unit.type == beacon)
+                engine.perform(option_code(OptionKind::upgrade, unsigned(UpgradeTypes::Carrier_Capacity)));
+            else if (unit.type == cybernetics)
+                engine.perform(option_code(OptionKind::upgrade, unsigned(UpgradeTypes::Protoss_Air_Weapons)));
+            else if (unit.type == gantrithor && unit.fighters < 8)
                 train(type(UnitTypes::Protoss_Interceptor));
             else if (unit.type == nexus && engine.count_units(0, probe) < 26 &&
                      (expansion || engine.count_units(0, probe) < 16))
                 train(probe);
-            else if (unit.type == robotics && engine.count_units(0, reaver) < 6)
-                train(reaver);
-            else if (unit.type == reaver && unit.fighters < 5)
-                train(type(UnitTypes::Protoss_Scarab));
-            else if (unit.type == gateway && army < 28 && state.minerals > 250) {
+            else if (unit.type == stargate && engine.count_units(0, carrier) < fleet_size)
+                train(carrier);
+            else if (unit.type == carrier && unit.fighters < 8)
+                train(type(UnitTypes::Protoss_Interceptor));
+            else if (unit.type == gateway && army < 1 && state.minerals > 250) {
                 const auto product = engine.count_units(0, dragoon) < 16 ? dragoon : zealot;
                 if (!train(product) && product == dragoon) train(zealot);
             }

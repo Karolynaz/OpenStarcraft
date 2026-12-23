@@ -1,0 +1,562 @@
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -173,7 +173,7 @@
+ 	uint64_t last_click_ms = 0;
+ 	int last_click_x = 0, last_click_y = 0;
+ 	std::array<uint64_t, 10> group_tap{};
+-	bool hd_effects=true, weather_effects=true;
++	bool hd_effects=true;
+ 	bool showcase() const { return st().game->scenario_name=="HD Effects" && map_w()==1024 && map_h()==1024; }
+ 	uint32_t anim_ms = 0;
+ 	struct Spot { int x = 0, y = 0; bool set = false; };
+@@ -834,7 +834,7 @@
+ 			cycle_palette(indices,set,anim_ms);
+ 			for(auto& k:frame8)k=indices[k];
+ 		}
+-		if(hd_effects || weather_effects || showcase())hd_ground=frame8;
++		if(hd_effects || showcase())hd_ground=frame8;
+ 		v.mark_illusions(watching ? -1 : v.local_player);
+ 		draw_acknowledgement();
+ 		v.draw_sprites(d, screen_w);
+@@ -883,7 +883,6 @@
+ 		return showcase() || (hd_effects && (set==0 || set==3 || set==4 || set==6 || set==7));
+ 	}
+ 	#include "hd_effects.h"
+-	#include "weather.h"
+ 
+ 	// SPK stores five lists of positions with absolute offsets to shared indexed bitmaps.
+ 	struct Star { int layer,x,y,w,h; size_t pixels; };
+@@ -1191,12 +1190,12 @@
+ 		if(hd_effects){
+ 			int set=st().game->tileset_index;
+ 			if(set==0 || set==1 || set==4 || set==6 || set==7)hd_foliage(pal);
++			if(set==3 || showcase())hd_airborne_ash(showcase());
+ 			hd_mineral_glow(pal);
+ 		}
+ 		if(hd_effects && (st().game->tileset_index==5 || st().game->tileset_index==6))
+ 			hd_drift(st().game->tileset_index==6);
+ 		if(hd_effects && st().game->tileset_index==6)hd_ice(pal);
+-		if(weather_effects)draw_weather(pal);
+ 		if(keys.held(SDLK_LSHIFT,SDL_GetModState())){
+ 			unsigned id;
+ 			if(for_recipient(false,[&]{return engine.selected_indices(&id,1)!=0;}))if(auto* u=st().units_container.try_get(id))if(!u->owner && !view->ut_building(u)){
+--- a/mac/source/main.cpp
++++ b/mac/source/main.cpp
+@@ -266,7 +266,6 @@
+ 			else if (op == "wait" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) wait_frames = unsigned(a);
+ 			else if (op == "menu" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) app.activate(a);
+ 			else if (op == "terrainbench" && g) {
+-				unsigned start_ms=0; std::sscanf(line.c_str(),"%*s %u",&start_ms);
+ 				// Same camera and game state, no simulation, frame limiter or presentation.
+ 				const auto saved_ms=g->anim_ms;
+ 				const bool saved_hd=g->hd_effects;
+@@ -274,7 +273,7 @@
+ 					g->hd_effects=mode==2;
+ 					std::array<double,121> samples{};
+ 					for(unsigned i=0;i<samples.size();++i){
+-						g->anim_ms=start_ms+i*17;
++						g->anim_ms=i*17;
+ 						auto start=std::chrono::steady_clock::now();
+ 						g->render(frame.data(),false,mode!=0);
+ 						samples[i]=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
+--- a/mac/source/menus.h
++++ b/mac/source/menus.h
+@@ -192,7 +192,7 @@
+ 
+ 	// ---- Persistence --------------------------------------------------------
+ 	std::string username = "Player", draft;
+-	bool editing_name = false, auto_replay=false, hd_effects=true, weather_effects=true;
++	bool editing_name = false, auto_replay=false, hd_effects=true;
+ 	void load_settings() {
+ 		std::ifstream f(user_dir + "settings.txt");
+ 		std::string k; int v;
+@@ -201,7 +201,6 @@
+ 			if (!(f >> v)) break;
+ 			if (k=="keys") key_scroll=std::max(0,std::min(6,v));
+ 			if (k=="mouse") mouse_scroll=std::max(0,std::min(6,v));
+-			if (k == "weather_effects") weather_effects=v!=0;
+ 			if (k == "hd_effects") hd_effects=v!=0;
+ 			if (k == "auto_replay") auto_replay=v!=0;
+ 			if (k == "wide") screen_w = v ? wide_w : classic_w;
+@@ -215,7 +214,7 @@
+ 	}
+ 	void save_settings() {
+ 		std::ofstream f(user_dir + "settings.txt");
+-		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\nweather_effects " << weather_effects << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
++		f << "keys " << key_scroll << "\nmouse " << mouse_scroll << "\nspeed " << speed_index << "\nmusic " << music_level << "\nsound " << sound_level << "\nscale " << scale_mode << "\nlang " << language << "\nwide " << (screen_w == wide_w) << "\nauto_replay " << auto_replay << "\nhd_effects " << hd_effects << "\nname " << username << "\n";
+ 	}
+ 	void apply_volume() { audio.music_volume = muted ? 0.f : music_level / 10.f * 0.7f; audio.effects_volume = muted ? 0.f : sound_level / 10.f; }
+ 	void load_progress() {
+@@ -617,7 +616,7 @@
+ 	}
+ 	struct Preferences {
+ 		int speed,keys,mouse,music,sound,lang,scale;
+-		bool wide,full,auto_replay,hd_effects,weather_effects;
++		bool wide,full,auto_replay,hd_effects;
+ 		std::string name;
+ 	} original;
+ 	bool fullscreen_now() { return window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN); }
+@@ -627,7 +626,7 @@
+ 	int key_scroll=3, mouse_scroll=3;
+ 	void show_options(Screen back) {
+ 		if(screen!=Screen::options){pending_keys=assets.hotkeys_mac;key_top=0;binding=-1;}
+-		if (screen!=Screen::options) original={speed_index,key_scroll,mouse_scroll,music_level,sound_level,language,scale_mode,screen_w==wide_w,fullscreen_now(),auto_replay,hd_effects,weather_effects,username};
++		if (screen!=Screen::options) original={speed_index,key_scroll,mouse_scroll,music_level,sound_level,language,scale_mode,screen_w==wide_w,fullscreen_now(),auto_replay,hd_effects,username};
+ 		const int keep=screen==Screen::options?selected:0;
+ 		if (screen!=Screen::options && screen!=Screen::replays) option_tab=0;
+ 		slider_drag=-1;
+@@ -638,14 +637,14 @@
+ 		int y=100;
+ 		auto field=[&](std::string label,std::string value="") {
+ 			add(label,value,65-inset(),y,screen_w-130,option_tab<2?74:36);
+-			y+=option_tab<2?90:option_tab==2?44:54;
++			y+=option_tab<2?90:54;
+ 		};
+ 		if (option_tab==0) {
+ 			field("Game Speed"); field("Key Scroll Speed"); field("Mouse Scroll Speed");
+ 		} else if (option_tab==1) {
+ 			field("Music"); field("Sound Effects");
+ 		} else if (option_tab==2) {
+-			field("Fullscreen"); field("Widescreen","16:9"); field("Scaling",scale_name(scale_mode)); field("HD Effects"); field("Weather Effects");
++			field("Fullscreen"); field("Widescreen","16:9"); field("Scaling",scale_name(scale_mode)); field("HD Effects");
+ 		} else if(option_tab==hotkey_tab)key_items(list);
+ 		else {
+ 			field("Language",language?"Lietuvių":"English");
+@@ -689,7 +688,6 @@
+ 			binding=key_ids[index];
+ 			return;
+ 		} else if (is_slider(index)) slider(index)=(slider(index)+1)%(slider_max()+1);
+-		else if (label=="Weather Effects") weather_effects=!weather_effects;
+ 		else if (label=="HD Effects") hd_effects=!hd_effects;
+ 		else if (label=="Fullscreen") toggle_fullscreen();
+ 		else if (label=="Scaling") scale_mode=(scale_mode+1)%3;
+@@ -704,7 +702,7 @@
+ 		} else if (label=="Cancel") {
+ 			speed_index=original.speed; key_scroll=original.keys; mouse_scroll=original.mouse;
+ 			music_level=original.music; sound_level=original.sound; language=original.lang;
+-			weather_effects=original.weather_effects; hd_effects=original.hd_effects; scale_mode=original.scale; auto_replay=original.auto_replay; username=original.name; set_wide(original.wide);
++			hd_effects=original.hd_effects; scale_mode=original.scale; auto_replay=original.auto_replay; username=original.name; set_wide(original.wide);
+ 			if (fullscreen_now()!=original.full) toggle_fullscreen();
+ 			apply_volume(); back(); return;
+ 		}
+@@ -716,7 +714,7 @@
+ 		else if (label=="Set default") {
+ 			if(option_tab==hotkey_tab){pending_keys=MacHotkeys{};show_options(back_to);return;}
+ 			speed_index=6; key_scroll=mouse_scroll=3;
+-			weather_effects=true; hd_effects=true; auto_replay=false; music_level=6; sound_level=8; language=0; scale_mode=1;
++			hd_effects=true; auto_replay=false; music_level=6; sound_level=8; language=0; scale_mode=1;
+ 			set_wide(false);
+ 			if (window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN)) toggle_fullscreen();
+ 		} else { back(); return; }
+@@ -1495,7 +1493,6 @@
+ 		}
+ 				if (!game || !engine) return;
+ 		game->hd_effects=hd_effects;
+-		game->weather_effects=weather_effects;
+ 		game->anim_ms = elapsed_ms;
+ 		if (screen != Screen::game) return;
+ 		const uint8_t* keys = SDL_GetKeyboardState(nullptr);
+@@ -1782,9 +1779,9 @@
+ 				plain_text(cv,field_font,option_tab?"off":"slow",x,y+52,light);
+ 				plain_text(cv,field_font,option_tab?"max":"fast",r-26,y+52,light);
+ 			} else {
+-				bool check=b.label=="Weather Effects" || b.label=="HD Effects" || b.label=="Auto-save replays" || b.label=="Fullscreen" || b.label=="Widescreen";
++				bool check=b.label=="HD Effects" || b.label=="Auto-save replays" || b.label=="Fullscreen" || b.label=="Widescreen";
+ 				if (check) {
+-					bool on=b.label=="Weather Effects"?weather_effects:b.label=="HD Effects"?hd_effects:b.label=="Auto-save replays"?auto_replay:b.label=="Fullscreen"?window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN):screen_w==wide_w;
++					bool on=b.label=="HD Effects"?hd_effects:b.label=="Auto-save replays"?auto_replay:b.label=="Fullscreen"?window() && (SDL_GetWindowFlags(window())&SDL_WINDOW_FULLSCREEN):screen_w==wide_w;
+ 					cv.polyline(chamfer_rect(x,y+9,x+18,y+27,2),hot?bright:red,2,1,true);
+ 					if (on) cv.fill_rect(x+4,y+13,x+14,y+23,0xfffff34cu);
+ 				} else panel(x,y,r,b.y1,hot);
+diff --git a/mac/source/weather.h b/mac/source/weather.h
+deleted file mode 100644
+--- a/mac/source/weather.h
++++ /dev/null
+@@ -1,230 +0,0 @@
+-// Presentation only. Coordinates, time and visual seeds are independent of
+-// the simulation RNG. The showcase runs through a front in under a minute.
+-struct Weather {
+-	float clouds=0, mist=0, storm=0, wind=0, flash=0;
+-};
+-Weather weather_at(int set,bool demo) const {
+-	Weather w;
+-	unsigned period=demo?48000:set==0?265000:185000;
+-	unsigned cycle=anim_ms/period;
+-	unsigned seed=terrain_hash(741u+cycle+set*79u);
+-	float seconds=(anim_ms%period)*.001f;
+-	float t=seconds/(demo?1.f:3.f+(seed%120)*.01f);
+-	auto window=[&](float a,float b,float c,float d){
+-		return surface_fade((t-a)/(b-a))*surface_fade((d-t)/(d-c));
+-	};
+-	w.clouds=window(0,6,25,36);
+-	w.storm=window(6,13,19,28)*(.78f+.22f*swell(int(seconds*9)));
+-	if(demo || set==4 || set==7)w.mist=window(2,10,26,34);
+-	if(set==0 && !demo)w.storm*=.42f;
+-	w.wind=w.storm*(.74f+.26f*swell(int(seconds*28)));
+-	if((demo || set==4) && w.storm>.4f){
+-		// Distant sheet lightning, one soft flash, never a strobe.
+-		float delta=seconds-(15+(seed%300)*.01f)*(demo?1.f:3.f+(seed%120)*.01f);
+-		w.flash=surface_fade(1+delta/.14f)*surface_fade(1-delta/.62f);
+-	}
+-	return w;
+-}
+-static float sky_noise(float x,float y){
+-	int ix=int(std::floor(x)),iy=int(std::floor(y));
+-	float u=surface_fade(x-ix),v=surface_fade(y-iy);
+-	auto value=[](int a,int b){
+-		return (terrain_hash(unsigned(a)*2654435761u+unsigned(b)*1013904223u)&65535)/65535.f;
+-	};
+-	return (1-v)*((1-u)*value(ix,iy)+u*value(ix+1,iy))+
+-		v*((1-u)*value(ix,iy+1)+u*value(ix+1,iy+1));
+-}
+-struct SkySample { float shade,veil; };
+-void sky_layer(int set,const Weather& w,float sec){
+-	if(w.clouds<=0 && w.mist<=0)return;
+-	bool dust=set==5,snow=set==6;
+-	uint32_t tint=dust?0xffd5aa74:snow?0xffd2e6fa:set==7?0xff948fb9:0xff9bbac0;
+-	// Interpolate the slow, soft fields on a map-aligned grid. No per-pixel
+-	// noise generation or seams when the camera crosses a terrain tile.
+-	constexpr int step=8;
+-	std::array<SkySample,wide_w/step+3> prev{},next{};
+-	int left=cam_x%step,top=cam_y%step;
+-	int nx=(screen_w+left+step-1)/step;
+-	for(int y=-top;y<screen_h;y+=step){
+-		for(int j=0;j<=nx;++j){
+-			float x=cam_x-left+j*step,v=cam_y+y+step;
+-			auto sample=[&](float wy){
+-				float a=x-sec*18,b=wy+sec*4;
+-				float n=.55f*sky_noise(a/212,b/148)+.30f*sky_noise((a+b*.35f)/94,b/73)
+-					+.15f*sky_noise(a/43,b/37);
+-				float shade=w.clouds*(.026f+.094f*surface_fade((n-.30f)*2.65f));
+-				float veil=0;
+-				if(w.mist>0 || ((dust || snow) && w.storm>0)){
+-					float u=x-sec*(dust?68:snow?47:14);
+-					float z=wy+x*.16f+19*sky_noise(u/110,wy/80);
+-					float bank=.67f*sky_noise(u/174,z/54)+.33f*sky_noise(u/96,z/22);
+-					veil=surface_fade((bank-.26f)*1.8f)*(w.mist*(set==7?.185f:.12f)+
+-						(dust?.25f:snow?.16f:0.f)*w.storm);
+-				}
+-				return SkySample{shade,veil};
+-			};
+-			if(y==-top)prev[j]=sample(v-step);
+-			next[j]=sample(v);
+-		}
+-		for(int py=std::max(0,y);py<std::min(screen_h,y+step);++py){
+-			float f=float(py-y)/step;
+-			auto row=[&](int j){return SkySample{prev[j].shade*(1-f)+next[j].shade*f,
+-				prev[j].veil*(1-f)+next[j].veil*f};};
+-			SkySample l=row(0);
+-			for(int j=0;j<nx;++j){
+-				auto r=row(j+1);
+-				int x=j*step-left;
+-				for(int px=std::max(0,x);px<std::min(screen_w,x+step);++px){
+-					int i=py*screen_w+px;
+-					if((py>=290 && !map_pixel(px,py)) || !(rgba[i]&0xffffff) || frame8[i]==117)continue;
+-					float s=float(px-x)/step;
+-					float veil=l.veil+(r.veil-l.veil)*s;
+-					float light=(1-l.shade-(r.shade-l.shade)*s)*(1-veil);
+-					auto c=rgba[i];
+-					auto channel=[&](int shift){
+-						float result=((c>>shift)&255)*light+((tint>>shift)&255)*veil;
+-						return unsigned(result+(255-result)*w.flash*.14f+.5f)<<shift;
+-					};
+-					rgba[i]=0xff000000u|channel(16)|channel(8)|channel(0);
+-				}
+-				l=r;
+-			}
+-		}
+-		prev.swap(next);
+-	}
+-}
+-void weather_dot(int x,int y,uint32_t color,float alpha){
+-	if(alpha<=0 || !hd_visible(x,y))return;
+-	auto i=y*screen_w+x;
+-	if(frame8[i]!=117)rgba[i]=mix(rgba[i],color,alpha);
+-}
+-void weather_point(float x,float y,uint32_t color,float alpha){
+-	int u=int(std::floor(x)),v=int(std::floor(y));
+-	float fx=x-u,fy=y-v;
+-	weather_dot(u,v,color,alpha*(1-fx)*(1-fy));
+-	weather_dot(u+1,v,color,alpha*fx*(1-fy));
+-	weather_dot(u,v+1,color,alpha*(1-fx)*fy);
+-	weather_dot(u+1,v+1,color,alpha*fx*fy);
+-}
+-void precipitation(int set,const Weather& w,const uint32_t* pal,bool demo){
+-	const bool dust=set==5,snow=set==6,space=set==1;
+-	if(!space && w.storm<=0)return;
+-	int span=space?82:dust?42:snow?32:34;
+-	// Each cell owns a landing point. Rain and its splash share the same
+-	// trajectory, even while the screen scrolls.
+-	for(int row=cam_y/span-1;row<=(cam_y+screen_h+210)/span;++row){
+-		for(int col=cam_x/span-2;col<=(cam_x+screen_w+260)/span;++col){
+-			unsigned seed=terrain_hash(unsigned(row)*65537u+unsigned(col)+7351u);
+-			unsigned period=space?9000+seed%6400:snow?3000+seed%2600:dust?1600+seed%1300:720+seed%720;
+-			uint64_t local=uint64_t(anim_ms)+terrain_hash(seed);
+-			unsigned h=terrain_hash(seed+unsigned(local/period));
+-			float t=float(local%period)/period;
+-			float depth=.55f+.45f*((h>>8)&255)/255.f;
+-			int x=col*span+int(h%span)-cam_x,y=row*span+int((h>>16)%span)-cam_y;
+-			float fade=surface_fade(t*6)*surface_fade((1-t)*5);
+-			if(space){
+-				float px=x-85*(1-t),py=y-28*(1-t)+3*swell(int(h&255)+int(250*t));
+-				if(hd_visible(int(px),int(py)) && !frame8[int(py)*screen_w+int(px)])
+-					weather_point(px,py,0xffa4cbee,fade*depth*.49f);
+-				continue;
+-			}
+-			if(snow || dust){
+-				float drift=swell(int(h&255)+int(340*t));
+-				float dx=(1-t)*(dust?235:126)+drift*(dust?3:12);
+-				float dy=dust?-.23f*dx+drift*4:(1-t)*147;
+-				float px=x-dx-20*w.wind,py=y-dy;
+-				float alpha=fade*w.storm*depth;
+-				if(snow){
+-					weather_point(px,py,0xffdeeeff,alpha*.90f);
+-					if(depth>.83f){
+-						weather_point(px+1,py,0xffc6dbec,alpha*.43f);
+-						weather_point(px,py+1,0xffc6dbec,alpha*.35f);
+-					}
+-				}else for(int k=0;k<8;++k)
+-					weather_point(px-k,py+.23f*k,0xffe6c594,alpha*(8-k)*.017f);
+-				continue;
+-			}
+-			const float fall=.59f;
+-			float slope=.18f+w.wind*.23f;
+-			if(t<fall){
+-				float distance=(1-t/fall)*175;
+-				float alpha=depth*w.storm*surface_fade(t*9);
+-				int length=4+int(depth*6);
+-				for(int k=0;k<length;++k)weather_point(x-slope*(distance+k),y-distance-k,
+-					0xffb7d5e9,alpha*.35f*(1-float(k)/length));
+-				continue;
+-			}
+-			if(!hd_visible(x,y))continue;
+-			int i=y*screen_w+x,k=hd_ground[i];
+-			if(frame8[i]!=k)continue;
+-			int tile=(cam_y+y)/32*st().game->map_tile_width+(cam_x+x)/32;
+-			auto group=st().game->gfx_tiles[tile].group_index();
+-			bool water=(!demo || x+cam_x<512) && water_color(set,group,k,(pal[k]>>16)&255,pal[k]&255);
+-			float age=(t-fall)/(1-fall);
+-			if(water){
+-				float radius=1+age*5;
+-				for(int a=0;a<256;a+=16){
+-					int xx=x+int(std::round(swell(a)*radius)),yy=y+int(std::round(.55f*swell(a+64)*radius));
+-					if(!hd_visible(xx,yy))continue;
+-					int p=yy*screen_w+xx,q=hd_ground[p];
+-					int g=st().game->gfx_tiles[(cam_y+yy)/32*st().game->map_tile_width+(cam_x+xx)/32].group_index();
+-					if(frame8[p]==q && water_color(set,g,q,(pal[q]>>16)&255,pal[q]&255))
+-						weather_dot(xx,yy,0xff94bddc,.18f*w.storm*(1-age));
+-				}
+-			}else if(age<.32f){
+-				float u=age/.32f;
+-				for(int sign:{-1,1})weather_point(x+sign*(.5f+2*u),y-6*u*(1-u),0xffbfdaea,w.storm*(1-u)*.3f);
+-			}
+-		}
+-	}
+-}
+-
+-// Layered, expanding puffs from floor grates or hot lava. A fixed source
+-// stays attached to its tile as the puff curls away and becomes transparent.
+-void weather_plumes(bool steam,bool demo){
+-	const auto& game=*st().game;
+-	for(int ty=std::max(0,cam_y/32-1);ty<game.map_tile_height && ty*32<cam_y+screen_h+100;++ty){
+-		for(int tx=std::max(0,cam_x/32-2);tx<game.map_tile_width && tx*32<cam_x+screen_w+48;++tx){
+-			int tile=ty*game.map_tile_width+tx;
+-			unsigned seed=terrain_hash(tile+418u);
+-			if(seed%(steam?9:demo?3:12)!=0)continue;
+-			auto g=game.gfx_tiles[tile].group_index();
+-			if(steam?(g!=2 && g!=3):demo?(tx<16 || (g!=6 && g!=7)):(g!=14 && g!=15))continue;
+-			if(st().tiles[tile].flags&tile_t::flag_has_creep)continue;
+-			int x=tx*32+16-cam_x,y=ty*32+16-cam_y;
+-			if(!hd_visible(x,y))continue;
+-			int period=steam?6900+seed%6100:4500+seed%2100;
+-			int age=(uint64_t(anim_ms)+seed)%period;
+-			for(int n=0;n<6;++n){
+-				float t=(age-n*(steam?145:325))/(steam?2140.f:3750.f);
+-				if(t<=0 || t>=1)continue;
+-				float alpha=surface_fade(t*7)*surface_fade((1-t)*1.5f)*(steam?.122f:.088f);
+-				float cx=x+t*(steam?9:28)+t*7*swell(int(seed&255)+int(230*t)+n*11);
+-				float cy=y-t*(steam?45:61);
+-				float rx=3+t*(steam?12:22),ry=rx*1.25f;
+-				for(int j=int(cy-ry);j<=cy+ry;++j)for(int i=int(cx-rx);i<=cx+rx;++i){
+-					float u=(i-cx)/rx,v=(j-cy)/ry;
+-					float core=1-u*u-v*v;
+-					if(core<=0 || !hd_visible(i,j))continue;
+-					int p=j*screen_w+i;
+-					if(frame8[p]!=hd_ground[p])continue;
+-					float curl=.83f+.17f*swell(int(u*89+v*113+t*300));
+-					rgba[p]=mix(rgba[p],steam?0xffbed5de:0xff907669,alpha*core*core*curl);
+-				}
+-			}
+-		}
+-	}
+-}
+-void draw_weather(const uint32_t* pal){
+-	int set=st().game->tileset_index;
+-	bool demo=showcase();
+-	if(set==2){weather_plumes(true,false);return;}
+-	if(set==3 || demo){
+-		weather_plumes(false,demo);
+-		hd_airborne_ash(demo);
+-		if(!demo)return;
+-	}
+-	auto w=weather_at(set,demo);
+-	if(set!=1)sky_layer(set,w,anim_ms*.001f);
+-	precipitation(set,w,pal,demo);
+-}
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -333,7 +333,7 @@
+     # both inlets must animate, and the lava must not revert to blue water.
+     with tempfile.TemporaryDirectory() as tmp:
+         with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-            settings.write("hd_effects 0\nweather_effects 0\n")
++            settings.write("hd_effects 0\n")
+         script = ["wait 15"]
+         paths = [os.path.join(tmp, f"shore{i}.bmp") for i in range(5)]
+         for path in paths:
+@@ -393,40 +393,13 @@
+ 
+ 
+ @test
+-def weather_worlds():
+-    root = os.environ.get("OPENBW_DATA", os.path.join(MAC, "../nintendo3ds/local-data/3ds/openbw"))
+-    scenes = [("protoss07", 352, 1664), ("terran04", 2240, 3072),
+-              ("expprotoss04", 1600, 880), ("expterran04", 3648, 3744),
+-              ("zerg03", 1664, 1536), ("expprotoss03", 1952, 832),
+-              ("expterran02", 5632, 688), ("terran01", 1120, 608)]
+-    for name, x, y in scenes:
+-        path = os.path.abspath(os.path.join(root, "campaign", name + ".chk"))
+-        frames = []
+-        for enabled in (0, 1):
+-            with tempfile.TemporaryDirectory(dir=os.path.join(MAC, "build")) as tmp:
+-                with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                    settings.write(f"hd_effects 0\nweather_effects {enabled}\n")
+-                shot = os.path.join(tmp, "front.bmp")
+-                run(["wait 15", "chat black sheep wall", "wait 10", f"camera {x} {y}",
+-                     f"shot {os.path.relpath(shot, MAC)} 55000"],
+-                    args=["--map", path, "--race", "t"], env={"OPENBW_TEST_PROFILE": tmp})
+-                with open(shot, "rb") as f:
+-                    bmp = f.read()
+-                offset, = struct.unpack_from("<I", bmp, 10)
+-                frames.append((terrain_channel(shot, 1), bmp[offset:offset+640*4*80]))
+-        changed = sum(a != b for a, b in zip(frames[0][0], frames[1][0]))
+-        assert changed > 5, (name, changed)
+-        assert frames[0][1] == frames[1][1], name
+-
+-
+-@test
+ def mineral_glow():
+     # Three distinct mineral frames on the showcase map. Avoid adjacent creep.
+     times = (0, 2612, 3253, 3402, 5100, 8250)
+     for hd in (0, 1):
+         with tempfile.TemporaryDirectory(dir=os.path.join(MAC, "build")) as tmp:
+             with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\nweather_effects 0\n")
++                settings.write(f"hd_effects {hd}\n")
+             shots = [os.path.join(tmp, f"{ms}.bmp") for ms in times]
+             script = ["wait 10", "camera 512 512"]
+             for ms, shot in zip(times, shots):
+@@ -455,7 +428,7 @@
+             frames = []
+             for hd in (0, 1):
+                 with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                    settings.write(f"hd_effects {hd}\nweather_effects {hd if mission == 'zerg03' else 0}\n")
++                    settings.write(f"hd_effects {hd}\n")
+                 shots = [os.path.join(tmp, f"{ms}.bmp") for ms in times]
+                 script = ["wait 15", "chat black sheep wall", "wait 10", camera]
+                 for ms, shot in zip(times, shots):
+@@ -500,7 +473,7 @@
+     for hd in (0, 1):
+         with tempfile.TemporaryDirectory() as tmp:
+             with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\nweather_effects 0\n")
++                settings.write(f"hd_effects {hd}\n")
+             shots = [os.path.join(tmp, f"ice{i}.bmp") for i in range(5)]
+             script = ["wait 15", "chat black sheep wall", "wait 10", camera]
+             for shot in shots:
+@@ -526,7 +499,7 @@
+     for hd in (0, 1):
+         with tempfile.TemporaryDirectory() as tmp:
+             with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\nweather_effects 0\n")
++                settings.write(f"hd_effects {hd}\n")
+             a, b = [os.path.join(tmp, name+".bmp") for name in ("early", "late")]
+             run(["wait 15", "chat black sheep wall", "wait 10", "camera 3648 3744",
+                  "wait 20", "shot "+a, "wait 40", "shot "+b],
+@@ -557,7 +530,7 @@
+     for hd in (0, 1):
+         with tempfile.TemporaryDirectory() as tmp:
+             with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\nweather_effects 0\n")
++                settings.write(f"hd_effects {hd}\n")
+             a, b = [os.path.join(tmp, name+".bmp") for name in ("early", "late")]
+             run(["wait 15", "shot "+a, "wait 30", "shot "+b],
+                 args=["--map", "HD Effects.chk", "--race", "t"],
+@@ -581,14 +554,13 @@
+         out = run(["key space", "wait 40", "menu 7", "wait 48", "key h", "key d",
+                    "wait 8", "key Return", "wait 45", "hp 109", "hp 131", "hp 156",
+                    "key F10", "click 320 210", "wait 32", "click 360 59", "wait 30",
+-                   "click 320 249", "click 320 294", "click 330 420", "wait 25", "key Escape", "wait 25",
++                   "click 320 278", "click 330 420", "wait 25", "key Escape", "wait 25",
+                    "screen"], args=[], env=env)
+         for unit in (109, 131, 156):
+             assert lines(out, "hp type=%d " % unit), out
+         assert "screen 9 " in out, out
+         with open(os.path.join(tmp, "settings.txt")) as settings:
+-            prefs = settings.read()
+-            assert "hd_effects 0" in prefs and "weather_effects 0" in prefs
++            assert "hd_effects 0" in settings.read()
+ 
+ 
+ @test
+@@ -955,7 +927,7 @@
+     for hd in (0, 1):
+         with tempfile.TemporaryDirectory() as tmp:
+             with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\nweather_effects 0\n")
++                settings.write(f"hd_effects {hd}\n")
+             paths = [os.path.join(tmp, f"order{i}.bmp") for i in range(5)]
+             run(["wait 5", CAMERA, "click 344 216", "rclick 90 200", "shot "+paths[0],
+                  "wait 3", "shot "+paths[1], "rclick 320 150", "shot "+paths[2],
+--- a/mac/effects-audit.md
++++ b/mac/effects-audit.md
+@@ -2,14 +2,14 @@
+ 
+ ## Kas įjungta
+ 
+-„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos, ledo, sniego, smėlio, augmenijos ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
++„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos, ledo, sniego, smėlio, augmenijos, pelenų ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
+ 
+ [StarEdit techninė apžvalga](https://wiki.staredit.net/wiki/Modding_Files_Overview) aprašo originalų spalvų ciklą. Spalvų grupes parinkau pagal vietinius WPE ir VR4 duomenis. Pasirinktas 100–120 ms žingsnis yra apytikslis. Ciklo kryptis, tempas ir visos grupių ribos nepatvirtintos lyginant kadrus su originaliu klientu.
+ 
+ | Reljefas | Klasikinės paletės grupės | Papildomi HD efektai |
+ |---|---|---|
+ | Badlands, Jungle | 1–5, 7–13 | Bangelės, pakrančių putos, vėjas pievose ir lajose |
+-| Ashworld | 1–5, 6–10, 11–15 | Žarijos ir pašvaistė |
++| Ashworld | 1–5, 6–10, 11–15 | Žarijos, pašvaistė ir sklandantys pelenai |
+ | Desert | 1–13 | Smėlio pustymas kopose. Dervai paliktas klasikinis spalvų ciklas |
+ | Ice | 1–13, 248–254 | Atviro vandens bangos, pakrantės, ledo atspindžiai, sniego pustymas ir medžių judėjimas |
+ | Twilight | 1–13, 248–254 | Atviro vandens bangos, pakrantės ir medžių judėjimas |
+@@ -63,22 +63,3 @@
+ ## 3DS
+ 
+ „nintendo3ds/source/graphics.cpp“ funkcija „upload_terrain_tiles“ saugo jau nuspalvintas tekstūras. Vien paletės pakeitimas jų neatnaujins. Paliktas statinis reljefas. Jei vėliau bus bandomas spalvų ciklas, verta atnaujinti tik matomas tekstūras, kurios naudoja kintamus indeksus, ir palyginti kadrų laiką bei įkeltų tekstūrų kiekį. Šie „Mac“ skaičiai nėra 3DS matavimai.
+-
+-## Orai
+-
+-„Graphics → Weather Effects“ įjungta pagal nutylėjimą ir veikia nepriklausomai nuo „HD Effects“. Norint palikti vien klasikinius efektus, reikia išjungti abu jungiklius. Orai nekeičia žaidimo simuliacijos, matomumo taisyklių ar išsaugotų partijų.
+-
+-| Aplinka | Vaizdas |
+-|---|---|
+-| Badlands | Debesų šešėliai ir retas silpnas lietus |
+-| Jungle | Šešėliai, rūkas, liūtis ir tolimas žaibo blyksnis |
+-| Twilight | Violetinis rūkas, debesų šešėliai ir lietus |
+-| Desert | Debesų šešėliai ir smėlio audra |
+-| Ice | Debesų šešėliai, snygis ir pūga |
+-| Ashworld | Ore sklandantys pelenai ir virš lavos kylantys dūmai |
+-| Space Platform | Lėtai judančios dulkės žvaigždžių fone |
+-| Installation | Garų kamuolėliai virš grindų grotelių |
+-
+-„HD Effects.chk“ orų ciklas trunka 48 sekundes. Įprastuose lauko žemėlapiuose ciklas trunka 185 sekundes, o „Badlands“ aplinkoje 265 sekundes. Kritulių stiprumas ir trukmė kinta. Lašai ant žemės palieka purslus, vandenyje pasklinda ratilai. Garsas nekeičiamas.
+-
+-Testas „weather_worlds“ lygina visų aštuonių aplinkų kadrus išjungus HD efektus. „terrainbench 55000“ matuoja piešimo trukmę nuo 55-os animacijos sekundės.

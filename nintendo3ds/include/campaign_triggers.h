@@ -21,7 +21,13 @@ bool test_trigger_condition(const trigger::condition& c,int owner)const override
  return state_functions::test_trigger_condition(c,owner);
 }
 void on_combat_kill(unit_t* victim,int killer_owner)override{
- if(campaign.active && killer_owner>=0 && killer_owner<12 && unsigned(victim->unit_type->id)<228)++campaign.kills[killer_owner][unsigned(victim->unit_type->id)];
+#ifdef OPENBW_MAC_LOBBY
+ if(orders)orders->combat_loss(victim);
+#endif
+#ifndef OPENBW_MAC_LOBBY
+ if(!campaign.active)return;
+#endif
+ if(killer_owner>=0 && killer_owner<12 && unsigned(victim->unit_type->id)<228)++campaign.kills[killer_owner][unsigned(victim->unit_type->id)];
 }
 bool on_neutral_aggression(unit_t* unit,unit_t* target)override{
  if(!campaign.active || unit->owner>=8)return false;
@@ -104,7 +110,7 @@ bool campaign_action(execute_trigger_struct& ets,int owner,running_trigger& rt,r
    if(a.type==22 || a.type==23)kill_unit(u);
    else if(a.type==24 || a.type==25){bool old=campaign.suppress_deaths;campaign.suppress_deaths=true;hide_unit(u);kill_unit(u);campaign.suppress_deaths=old;}
    else if(a.type==43)u_set_status_flag(u,unit_t::status_flag_invincible,a.num_n==4?true:a.num_n==5?false:!u_invincible(u));
-   else if(a.type==48){unsigned destination=a.group2_n==13?unsigned(owner):a.group2_n;if(destination>=12)throw std::runtime_error("Campaign give destination bounds");trigger_give_unit_to(u,destination);}
+   else if(a.type==48){unsigned destination=a.group2_n==13?unsigned(owner):a.group2_n;if(destination>=12)throw std::runtime_error("Campaign give destination bounds");if(trigger_give_unit_to(u,destination) && destination==0)play_sound(32,{},nullptr,true);}
    else if(a.type==39){const auto& dst=location(a.group2_n);xy pos=(dst.area.from+dst.area.to)/2;auto place=find_unit_placement(u,pos,{pos-xy(256,256),pos+xy(256,256)},true);if(place.first)move_unit(u,place.second);}
    else if(a.type==49)set_unit_hp(u,std::max(fp8::from_raw(1),u->unit_type->hitpoints*std::max(0,std::min(100,a.group2_n))/100));
    else if(a.type==50)set_unit_energy(u,unit_max_energy(u)*std::max(0,std::min(100,a.group2_n))/100);

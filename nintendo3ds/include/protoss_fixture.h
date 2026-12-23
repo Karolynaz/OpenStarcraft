@@ -16,6 +16,8 @@ inline void setup_protoss(game_load_functions& f,bool lab){
    }
    f.create_initial_unit(f.get_unit_type(UnitTypes::Resource_Vespene_Geyser),{600,1800},11);
    for(unsigned j=0;j<8;++j)f.create_initial_unit(f.get_unit_type(UnitTypes::Protoss_Probe),{256+int(j)*36,1600},p);
+   f.create_initial_unit(f.get_unit_type(UnitTypes::Hero_Gantrithor),{270,1300},p);
+   f.create_initial_unit(f.get_unit_type(UnitTypes::Hero_Warbringer),{560,1300},p);
    unsigned target=0;for(auto type:{UnitTypes::Terran_Battlecruiser,UnitTypes::Terran_Ghost,UnitTypes::Protoss_Zealot,UnitTypes::Terran_Siege_Tank_Tank_Mode}){
     auto* enemy=f.create_initial_unit(f.get_unit_type(type),{1850,1450+int(target++)*150},1);
     if(f.ut_has_energy(enemy))enemy->energy=fp8::integer(200);f.set_unit_order(enemy,f.get_order_type(Orders::HoldPosition));

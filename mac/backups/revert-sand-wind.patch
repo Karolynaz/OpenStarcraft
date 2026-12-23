@@ -1,0 +1,70 @@
+--- a/mac/source/hd_effects.h
++++ b/mac/source/hd_effects.h
+@@ -228,27 +228,13 @@
+ 	}
+ }
+ 
+-static uint32_t sand_hash(uint32_t x) {
+-	x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu;
+-	return x^(x>>16);
+-}
+-
+-struct SandWind { uint64_t time_ms; float strength; };
+-static SandWind sand_wind(uint32_t ms) {
+-	// One smooth gust per window, with a different onset and duration.
+-	// Integrate the speed boost so the sand never jumps or slides back.
+-	const uint32_t window=ms/12000, seed=sand_hash(window+713u);
+-	const double start=2800+seed%4001, duration=3400+(seed>>16)%1601;
+-	const double t=std::max(0.,std::min(1.,(ms%12000-start)/duration));
+-	constexpr double tau=6.283185307179586;
+-	const double extra=t-std::sin(tau*t)/tau;
+-	const double boost=(1.-std::cos(tau*t))*1000./duration;
+-	return {uint64_t(ms)+window*1000ull+uint64_t(extra*1000.+.5),float(boost)};
+-}
+-
+-// All sheets share the wind but keep their own positions and lifetimes.
++// Thin, wind-driven sheets of sand on Desert. Each world-space cell has
++// its own gust clock; the loose edges dissolve before the gust resets.
+ void hd_sand() {
+-	const auto wind=sand_wind(anim_ms);
++	auto hash=[](uint32_t x){
++		x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu;
++		return x^(x>>16);
++	};
+ 	auto sand=[&](int i){
+ 		int k=hd_ground[i];
+ 		return (k>=211 && k<=214) || k==236;
+@@ -258,18 +244,18 @@
+ 	const int ymax=std::min(screen_h,map_h()-cam_y)-2;
+ 	for(int row=cam_y/76-1;row<=(cam_y+screen_h)/76+1;++row){
+ 		for(int col=cam_x/208-2;col<=(cam_x+screen_w)/208+1;++col){
+-			uint32_t seed=sand_hash(uint32_t(row)*65537u+uint32_t(col)+713u);
++			uint32_t seed=hash(uint32_t(row)*65537u+uint32_t(col)+713u);
+ 			unsigned period=7200+seed%3800;
+-			unsigned age=(wind.time_ms+sand_hash(seed))%period;
++			unsigned age=(uint64_t(anim_ms)+hash(seed))%period;
+ 			if(age>=6500)continue;
+ 			float life=age/6500.f;
+-			float fade=surface_fade(life*4)*surface_fade((1-life)*3)*(1.f+.42f*wind.strength);
++			float fade=surface_fade(life*4)*surface_fade((1-life)*3);
+ 			float cx=col*208+int((seed>>8)%134)+life*172-cam_x;
+ 			float cy=row*76+int((seed>>16)%60)-life*36-cam_y;
+ 			if(cx<-120 || cx>xmax+120 || cy<-44 || cy>ymax+44)continue;
+ 			// A broad veil with two finer threads travelling at different speeds.
+ 			for(int strand=0;strand<3;++strand){
+-				unsigned h=sand_hash(seed+strand);
++				unsigned h=hash(seed+strand);
+ 				float length=strand?38+h%30:84+h%24;
+ 				float width=strand?1.6f:5.5f;
+ 				float mx=cx+(strand?int(h%56)-28+(life-.5f)*28:0);
+--- a/mac/effects-audit.md
++++ b/mac/effects-audit.md
+@@ -18,7 +18,7 @@
+ 
+ ## HD smėlis
+ 
+-Dykumoje gūsis trunka 3,4–5 sekundes. Tarp gūsių viršūnių praeina maždaug 8–16 sekundžių. Vėjas tolygiai pagreitėja iki 1,4–1,59 pradinio greičio ir vėl nurimsta. Smėlio juostos tuo metu tampa 17–25 % ryškesnės. Juostos pamažu atsiranda ir išnyksta skirtingu metu. Jos juda žemėlapio koordinatėmis ir seka kopų spalvas pakraščiuose. „desert_sand“ testas lygina kadrus „Brood War“ Terran 4 misijos pietryčiuose, ties (3648, 3744).
++Dykumoje gūsis trunka 6,5 sekundės. Juostos pamažu atsiranda ir išnyksta skirtingu metu. Jos juda žemėlapio koordinatėmis ir seka kopų spalvas pakraščiuose. „desert_sand“ testas lygina kadrus „Brood War“ Terran 4 misijos pietryčiuose, ties (3648, 3744).
+ 
+ ## HD „creep“
+ 

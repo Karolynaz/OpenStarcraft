@@ -1,0 +1,198 @@
+--- a/mac/source/hd_effects.h
++++ b/mac/source/hd_effects.h
+@@ -228,7 +228,7 @@
+ 	}
+ }
+ 
+-static uint32_t terrain_hash(uint32_t x) {
++static uint32_t sand_hash(uint32_t x) {
+ 	x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu;
+ 	return x^(x>>16);
+ }
+@@ -237,7 +237,7 @@
+ static SandWind sand_wind(uint32_t ms) {
+ 	// One smooth gust per window, with a different onset and duration.
+ 	// Integrate the speed boost so the sand never jumps or slides back.
+-	const uint32_t window=ms/12000, seed=terrain_hash(window+713u);
++	const uint32_t window=ms/12000, seed=sand_hash(window+713u);
+ 	const double start=2800+seed%4001, duration=3400+(seed>>16)%1601;
+ 	const double t=std::max(0.,std::min(1.,(ms%12000-start)/duration));
+ 	constexpr double tau=6.283185307179586;
+@@ -258,9 +258,9 @@
+ 	const int ymax=std::min(screen_h,map_h()-cam_y)-2;
+ 	for(int row=cam_y/76-1;row<=(cam_y+screen_h)/76+1;++row){
+ 		for(int col=cam_x/208-2;col<=(cam_x+screen_w)/208+1;++col){
+-			uint32_t seed=terrain_hash(uint32_t(row)*65537u+uint32_t(col)+713u);
++			uint32_t seed=sand_hash(uint32_t(row)*65537u+uint32_t(col)+713u);
+ 			unsigned period=7200+seed%3800;
+-			unsigned age=(wind.time_ms+terrain_hash(seed))%period;
++			unsigned age=(wind.time_ms+sand_hash(seed))%period;
+ 			if(age>=6500)continue;
+ 			float life=age/6500.f;
+ 			float fade=surface_fade(life*4)*surface_fade((1-life)*3)*(1.f+.42f*wind.strength);
+@@ -269,7 +269,7 @@
+ 			if(cx<-120 || cx>xmax+120 || cy<-44 || cy>ymax+44)continue;
+ 			// A broad veil with two finer threads travelling at different speeds.
+ 			for(int strand=0;strand<3;++strand){
+-				unsigned h=terrain_hash(seed+strand);
++				unsigned h=sand_hash(seed+strand);
+ 				float length=strand?38+h%30:84+h%24;
+ 				float width=strand?1.6f:5.5f;
+ 				float mx=cx+(strand?int(h%56)-28+(life-.5f)*28:0);
+@@ -299,57 +299,3 @@
+ 		}
+ 	}
+ }
+-
+-// Small glints on the pale ridges of frozen ground. The phase and the next
+-// highlight are deterministic in map space, independent of scrolling and FPS.
+-void hd_ice(const uint32_t* pal) {
+-	const int cols=st().game->map_tile_width;
+-	const int right=std::min(screen_w,map_w()-cam_x);
+-	const int bottom=std::min(screen_h,map_h()-cam_y);
+-	auto frozen=[&](int x,int y){
+-		int tile=(cam_y+y)/32*cols+(cam_x+x)/32;
+-		auto group=st().game->gfx_tiles[tile].group_index();
+-		return (group==6 || group==7) && !(st().tiles[tile].flags & tile_t::flag_has_creep);
+-	};
+-	for(int row=cam_y/64;row*64<cam_y+bottom;++row){
+-		for(int col=cam_x/64;col*64<cam_x+right;++col){
+-			uint32_t seed=terrain_hash(937u+row*65537u+col);
+-			// Randomise the onset inside each window, leaving a quiet gap.
+-			unsigned period=8000+seed%4200;
+-			uint64_t local=uint64_t(anim_ms)+terrain_hash(seed);
+-			uint32_t h=terrain_hash(seed+uint32_t(local/period));
+-			int age=int(local%period)-int(h%(period-3000));
+-			int duration=1050+int((h>>16)%700);
+-			if(age<0 || age>=duration)continue;
+-			int cx=col*64+12+int(terrain_hash(h)%40)-cam_x;
+-			int cy=row*64+12+int(terrain_hash(h+1)%40)-cam_y;
+-			if(cx<8 || cy<8 || cx>=right-8 || cy>=bottom-8 || !frozen(cx,cy))continue;
+-
+-			// Find the nearest bright facet using the untouched terrain only.
+-			int x=cx,y=cy,best=0;
+-			for(int j=-7;j<=7;++j)for(int k=-7;k<=7;++k){
+-				int index=hd_ground[(cy+j)*screen_w+cx+k];
+-				int light=pal[index]&255;
+-				if(light<100 || light>168)continue;
+-				int score=100+light-2*(j*j+k*k);
+-				if(score>best){best=score;x=cx+k;y=cy+j;}
+-			}
+-			if(!best || x<7 || y<4 || x>=right-7 || y>=bottom-4 ||
+-			   !frozen(x,y) || !hd_visible(x,y))continue;
+-			int center=y*screen_w+x;
+-			if(frame8[center]!=hd_ground[center])continue;
+-			float t=float(age)/duration;
+-			float strength=surface_fade(t/.42f)*surface_fade((1-t)/.58f);
+-			float slope=(h&1)?.26f:-.26f;
+-			for(int j=-3;j<=3;++j)for(int k=-6;k<=6;++k){
+-				int i=center+j*screen_w+k;
+-				if(frame8[i]!=hd_ground[i] || !frozen(x+k,y+j) || !hd_visible(x+k,y+j))continue;
+-				float u=k-(t-.42f)*4.f,v=j-slope*k;
+-				float streak=std::max(0.f,1-u*u/36.f-v*v*.65f);
+-				float core=std::max(0.f,1-u*u*.4f-v*v*.65f);
+-				float alpha=strength*(.17f*streak*streak+.44f*core*core);
+-				rgba[i]=mix(rgba[i],0xffe1f7ff,alpha);
+-			}
+-		}
+-	}
+-}
+--- a/mac/source/game_screen.h
++++ b/mac/source/game_screen.h
+@@ -1127,7 +1127,6 @@
+ 		if(liquid_pass())hd_terrain(pal,hd_effects ? int(anim_ms/15) : 0);
+ 		if(hd_effects)hd_creep(pal);
+ 		if(hd_effects && st().game->tileset_index==5)hd_sand();
+-		if(hd_effects && st().game->tileset_index==6)hd_ice(pal);
+ 		if(keys.held(SDLK_LSHIFT,SDL_GetModState())){
+ 			unsigned id;
+ 			if(engine.selected_indices(&id,1))if(auto* u=st().units_container.try_get(id))if(!u->owner && !view->ut_building(u)){
+--- a/mac/tests/run_tests.py
++++ b/mac/tests/run_tests.py
+@@ -349,45 +349,19 @@
+             assert sum((x-distance, y) in right for x, y in left) > 25
+ 
+ 
+-def terrain_channel(filename, channel):
+-    with open(filename, "rb") as f:
+-        bmp = f.read()
+-    offset, = struct.unpack_from("<I", bmp, 10)
+-    assert struct.unpack_from("<ii", bmp, 18) == (640, 480)
+-    return b"".join(bmp[i:i+602*4:4] for y in range(32, 226)
+-                    for i in [offset+4*((479-y)*640+12)+channel])
+-
+-
+-@test
+-def ice_reflections():
+-    # Clear ice in the northeast of The Quest for Uraj.
+-    root = os.environ.get("OPENBW_DATA", os.path.join(MAC, "../nintendo3ds/local-data/3ds/openbw"))
+-    path = os.path.abspath(os.path.join(root, "campaign/expprotoss04.chk"))
+-    for hd in (0, 1):
+-        with tempfile.TemporaryDirectory() as tmp:
+-            with open(os.path.join(tmp, "settings.txt"), "w") as settings:
+-                settings.write(f"hd_effects {hd}\n")
+-            shots = [os.path.join(tmp, f"ice{i}.bmp") for i in range(5)]
+-            script = ["wait 15", "chat black sheep wall", "wait 10", "camera 2432 320"]
+-            for shot in shots:
+-                script.extend(["wait 20", "shot "+shot])
+-            run(script, args=["--map", path, "--race", "t"], env={"OPENBW_TEST_PROFILE": tmp})
+-            frames = [terrain_channel(shot, 0) for shot in shots]
+-            if not hd:
+-                static = frames[0]
+-                assert len(set(frames)) == 1
+-            else:
+-                assert len(set(frames)) >= 3
+-                for frame in frames:
+-                    assert all(x >= y for x, y in zip(frame, static))
+-                    assert sum(x != y for x, y in zip(frame, static)) < len(frame)*0.005
+-
+-
+ @test
+ def desert_sand():
+     # Open dunes east of the map, excluding the HUD, pointer and minerals.
+     root = os.environ.get("OPENBW_DATA", os.path.join(MAC, "../nintendo3ds/local-data/3ds/openbw"))
+     path = os.path.abspath(os.path.join(root, "campaign/expterran04.chk"))
++
++    def patch(filename):
++        with open(filename, "rb") as f:
++            bmp = f.read()
++        offset, = struct.unpack_from("<I", bmp, 10)
++        assert struct.unpack_from("<ii", bmp, 18) == (640, 480)
++        return b"".join(bmp[i:i+602*4:4] for y in range(32, 226)
++                        for i in [offset+4*((479-y)*640+12)+1])
+ 
+     for hd in (0, 1):
+         with tempfile.TemporaryDirectory() as tmp:
+@@ -397,7 +371,7 @@
+             run(["wait 15", "chat black sheep wall", "wait 10", "camera 3648 3744",
+                  "wait 20", "shot "+a, "wait 40", "shot "+b],
+                 args=["--map", path, "--race", "t"], env={"OPENBW_TEST_PROFILE": tmp})
+-            first, last = terrain_channel(a, 1), terrain_channel(b, 1)
++            first, last = patch(a), patch(b)
+             if not hd:
+                 assert first == last
+                 static = first
+--- a/mac/effects-audit.md
++++ b/mac/effects-audit.md
+@@ -2,7 +2,7 @@
+ 
+ ## Kas įjungta
+ 
+-„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos, ledo, smėlio ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
++„Graphics → HD Effects“ išjungus, „Mac“ keičia originalios WPE paletės spalvų indeksus tik reljefe, prieš piešdamas vienetus, rūką ir sąsają. Įjungus, ant šio pagrindo piešiami papildomi vandens, lavos, smėlio ir „creep“ efektai. Žemėlapio ir išsaugoto žaidimo duomenys nesikeičia.
+ 
+ [StarEdit techninė apžvalga](https://wiki.staredit.net/wiki/Modding_Files_Overview) aprašo originalų spalvų ciklą. Spalvų grupes parinkau pagal vietinius WPE ir VR4 duomenis. Pasirinktas 100–120 ms žingsnis yra apytikslis. Ciklo kryptis, tempas ir visos grupių ribos nepatvirtintos lyginant kadrus su originaliu klientu.
+ 
+@@ -11,11 +11,8 @@
+ | Badlands, Jungle | 1–5, 7–13 | Bangelės, pakrančių putos |
+ | Ashworld | 1–5, 6–10, 11–15 | Žarijos ir pašvaistė |
+ | Desert | 1–13 | Smėlio pustymas kopose. Dervai paliktas klasikinis spalvų ciklas |
+-| Ice | 1–13, 248–254 | Atviro vandens bangos, pakrantės ir ledo atspindžiai |
+-| Twilight | 1–13, 248–254 | Atviro vandens bangos, pakrantės |
++| Twilight, Ice | 1–13, 248–254 | Atviro vandens bangos, pakrantės |
+ | Space Platform, Installation | Netaikoma | Netaikoma |
+-
+-Melsvo ledo briaunos (6 ir 7 grupės) sužimba 1,05–1,75 s. Kiekvienas 64 × 64 taškų plotas turi savo 8–12,2 s ciklą. Blyksnio vieta ir pradžios laikas cikle kinta. Patikrai tinka „The Quest for Uraj“ šiaurės rytai (2432, 320).
+ 
+ „HD Effects“ bandymų žemėlapyje rytinis telkinys abiem režimais rodo „Ashworld“ tekstūrą. Išjungus HD, šis specialus žemėlapis vis tiek turi papildomų piešimo sąnaudų.
+ 
