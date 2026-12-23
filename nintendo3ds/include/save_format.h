@@ -1,4 +1,5 @@
 #pragma once
+#include "campaign_catalogue.h"
 #include "skirmish.h"
 #include <array>
 #include <algorithm>
@@ -17,30 +18,44 @@ namespace savegame {
 constexpr unsigned header_size=256,record_size=24,max_map=2*1024*1024,max_events=1000000,max_frames=24*60*60*12;
 constexpr unsigned legacy_version = 1;
 constexpr unsigned format_version = 2;
-// Increase when an existing map and command journal would replay differently.
-// Platform, presentation, and catalogue additions do not change this value.
+// Rule profiles keep the version used by older command journals. A gameplay
+// change that can alter replay needs a new profile and a new version.
 constexpr unsigned simulation_version = 1;
 constexpr unsigned simulation_field = 31;
 constexpr unsigned rules_field = 40;
+constexpr unsigned snapshot_size_field = 41;
+constexpr unsigned snapshot_version_field = 42;
+constexpr unsigned legacy_snapshot_version = 1;
+constexpr unsigned snapshot_version = 2;
+constexpr unsigned max_snapshot_size = 12 * 1024 * 1024;
+inline bool valid_snapshot_version(unsigned version) {
+ return version == legacy_snapshot_version || version == snapshot_version;
+}
 constexpr unsigned early_bw_zerg_scenario = 21;
-enum class Rules : unsigned { current, early_bw_zerg };
+enum class Rules : unsigned { current, early_bw_zerg, authored_hangars, preplaced_hangars, dark_origin_pause };
 inline unsigned rules_version(Rules rules) {
- // Older executables must reject a migrated save that needs historical rules.
+ // An executable must reject a save when it cannot replay its rule profile.
+ if(rules == Rules::dark_origin_pause)return 5;
+ if(rules == Rules::preplaced_hangars)return 4;
+ if(rules == Rules::authored_hangars)return 3;
  return rules == Rules::early_bw_zerg ? 2 : simulation_version;
 }
 inline bool valid_rules(Rules rules, unsigned scenario) {
- return rules == Rules::current || (rules == Rules::early_bw_zerg && scenario == early_bw_zerg_scenario);
+ return rules == Rules::current || rules == Rules::authored_hangars || rules == Rules::preplaced_hangars ||
+        (rules == Rules::dark_origin_pause && scenario == campaign::dark_origin_scenario) ||
+        (rules == Rules::early_bw_zerg && scenario == early_bw_zerg_scenario);
 }
 static_assert(sizeof(float) == 4 && std::numeric_limits<float>::is_iec559,
               "Save view requires IEEE-754 binary32");
 
-enum Op:unsigned {select=1,clear,activate,army,workers,store,recall,command,perform,move,cancel,fog,surrender,elapsed,rectangle,similar,last=similar};
+enum Op:unsigned {select=1,clear,activate,army,workers,store,recall,command,perform,move,cancel,fog,surrender,elapsed,rectangle,similar,deselect_passengers,rectangle_all,similar_all,army_all,workers_all,last=workers_all};
 inline uint32_t get(const unsigned char* p){return uint32_t(p[0])|uint32_t(p[1])<<8|uint32_t(p[2])<<16|uint32_t(p[3])<<24;}
 inline void put(unsigned char* p,uint32_t v){for(unsigned i=0;i<4;++i)p[i]=v>>(8*i);}
 inline uint32_t hash(uint32_t h,const void* data,size_t n){auto* p=static_cast<const unsigned char*>(data);while(n--){h^=*p++;h*=16777619u;}return h;}
 struct Header {
  std::array<unsigned char,header_size> bytes{};
  unsigned field(unsigned i)const{return get(bytes.data()+8+i*4);}void field(unsigned i,unsigned v){put(bytes.data()+8+i*4,v);}
+ size_t journal_bytes() const {return field(3)+size_t(field(2))*record_size;}
  bool supported_format() const {
   return std::memcmp(bytes.data(), "OB3SAVE1", 8) == 0 &&
          (field(0) == legacy_version || field(0) == format_version);
@@ -94,7 +109,7 @@ class Writer {
  ~Writer(){close();}void close(){if(file_)std::fclose(file_);file_=nullptr;events=depth=0;failed=false;}
  bool active()const{return file_ && !failed;}bool flush(){if(!active())return false;if(std::fflush(file_)){failed=true;return false;}return true;}
  bool open(const char* name,const Header& h,FILE* map){close();header=h;path=name;file_=std::fopen(name,"wb+");if(!file_)return false;failed=std::fwrite(h.bytes.data(),1,header_size,file_)!=header_size || !copy(map,file_,h.field(3));if(failed){close();return false;}return true;}
- bool clone(const char* save,const char* session,const Header& h){close();FILE* in=std::fopen(save,"rb");if(!in)return false;file_=std::fopen(session,"wb+");bool ok=file_ && copy(in,file_,header_size+h.field(3)+size_t(h.field(2))*record_size);std::fclose(in);if(!ok){close();return false;}header=h;events=h.field(2);path=session;return true;}
+ bool clone(const char* save,const char* session,const Header& h){close();FILE* in=std::fopen(save,"rb");if(!in)return false;file_=std::fopen(session,"wb+");bool ok=file_ && copy(in,file_,header_size+h.journal_bytes());std::fclose(in);if(!ok){close();return false;}header=h;events=h.field(2);path=session;return true;}
  void append(const Record& r){if(!active())return;if(events>=max_events || r.frame>max_frames){failed=true;return;}unsigned char b[record_size];encode(r,b);if(std::fwrite(b,1,sizeof b,file_)!=sizeof b)failed=true;else ++events;}
  struct Guard {Writer& w;Guard(Writer& writer,Record r):w(writer){if(w.depth++==0)w.append(r);}~Guard(){--w.depth;}};
 };
