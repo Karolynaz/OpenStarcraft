@@ -31,5 +31,36 @@ int main() {
     assert(c.camera_x==0 && c.camera_y==8 && c.cursor_x==73 && c.cursor_y==82);
     c.follow(800,800,1);
     assert(c.camera_x==600 && c.camera_y==680 && c.cursor_x==73 && c.cursor_y==82);
-    std::puts("Stick cursor / edge scroll / minimap-only touch PASS");
+    // Zoom modes, 3D slider hysteresis, screen center preservation, and world mapping.
+    assert(port3ds::Controls::zoom_scale_for(0, 1.0f, 0.75f) == 1.0f);
+    assert(port3ds::Controls::zoom_scale_for(1, 0.0f, 1.0f) == 0.80f);
+    assert(port3ds::Controls::zoom_scale_for(2, 0.0f, 1.0f) == 0.75f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.30f, 1.0f) == 1.0f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.36f, 1.0f) == 0.80f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.30f, 0.80f) == 0.80f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.24f, 0.80f) == 1.0f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.75f, 0.80f) == 0.75f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.65f, 0.75f) == 0.75f);
+    assert(port3ds::Controls::zoom_scale_for(3, 0.60f, 0.75f) == 0.80f);
+    c.focus(512, 512);
+    c.set_zoom(0.75f);
+    assert(std::abs((c.camera_x + c.view_width() * 0.5f) - 512.0f) < 1.0f);
+    assert(std::abs((c.camera_y + c.view_height() * 0.5f) - 512.0f) < 1.0f);
+    c.cursor_x = 0; c.cursor_y = 0;
+    assert(std::abs(c.world_x() - int(c.camera_x)) <= 1);
+    c.cursor_x = 300; c.cursor_y = 180;
+    assert(std::abs(c.world_x() - int(c.camera_x + 400)) <= 2);
+    assert(std::abs(c.world_y() - int(c.camera_y + 240)) <= 2);
+    assert(c.minimap_touch(301, 225));
+    assert(std::abs(c.camera_x - (1024.0f - c.view_width())) < 0.01f);
+    assert(std::abs(c.camera_y - (1024.0f - c.view_height())) < 0.01f);
+    c.set_zoom(1.0f);
+    c.map_size(64, 64);
+    c.focus(512, 512);
+    c.stick(156, 0, 0.25f, 2.0f, 1.0f);
+    assert(std::abs(c.cursor_x - 310.0f) < 0.01f);
+    c.cursor_x = 0; c.camera_x = 300.0f;
+    c.stick(-156, 0, 0.5f, 1.0f, 1.5f);
+    assert(std::abs(c.camera_x - 165.0f) < 0.01f);
+    std::puts("Stick cursor / edge scroll / minimap-only touch / zoom / speeds PASS");
 }

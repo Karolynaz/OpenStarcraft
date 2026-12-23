@@ -30,6 +30,24 @@ int main() {
         effects(root,true);assert(!audio.load(path,true));assert(!audio.stats().ready && fake::allocations==0);
         effects(root);assert(audio.load(path,true));
         effects(root,false,true);assert(audio.load(path,true));audio.update(events,1,0,0,false);assert(audio.stats().played==1);
+        {
+            const signed char sample[64]={0,10,20,30,40,50,60,70};
+            assert(audio.register_pcm(118,reinterpret_cast<const char*>(sample),64));
+            assert(!audio.register_pcm(118,reinterpret_cast<const char*>(sample),64));
+            assert(audio.contains(118));
+            port3ds::SoundEvent alert[]={{118,0,0}};
+            audio.update(alert,1,0,0,false);
+            auto st=audio.stats();assert(st.played==2 && st.missing==0);
+        }
+        audio.unload();assert(!audio.stats().ready && fake::allocations==0);
+        effects(root,false,false);assert(audio.load(path,true));
+        {
+            const signed char sample[64]={0,10,20,30,40,50,60,70};
+            assert(audio.register_pcm(118,reinterpret_cast<const char*>(sample),64));
+            port3ds::SoundEvent alert[]={{118,0,0}};
+            audio.update(alert,1,0,0,false);
+            assert(audio.stats().played==1 && audio.stats().missing==0);
+        }
         audio.unload();assert(!audio.stats().ready && fake::allocations==0);
         assert(audio.load(path,true,"protoss"));audio.unload();assert(fake::allocations==0);assert(audio.load(path,true));
         // A missing/empty music file must stop cleanly, rather than spin at EOF.

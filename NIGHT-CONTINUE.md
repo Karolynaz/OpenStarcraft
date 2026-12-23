@@ -3015,3 +3015,883 @@ gameplay at about 05:35 on the in-game clock. The modern opening fixture
 passed for seven protected hives, 88 undetected ambushers and eight linked
 Nydus entrances. CIA and 3DS contain identical NCCH data with valid
 ExeFS/RomFS hashes. Compatibility code is commit 5a91119.
+
+## 2026-11-15 — Brood War Terran 7, Patriot's Blood
+
+The opening originally stalled after the door explosion. The port's Enmy
+opcode always targeted player zero. The opening uses it to make two computer
+slots fight. For this mission, Enmy/Ally now change relations between the
+script owner and the owners represented at the trigger location. Other
+campaigns keep their prior simulation behavior for replay compatibility.
+The original map, trigger conditions, unit health and difficulty are intact.
+
+- `make -C nintendo3ds test-campaign-bw-terran-seventh` passed under ASan
+  with normal fog. The opening emits sound events and hands the player Duran,
+  two medics and surviving marines. Duran accepts the normal context command.
+- A separate host/ASan route reached Stukov, played the ensuing dialogue
+  sequence, started the 901-second timer at simulation frame 56802 and
+  displayed the new objective. The route lost at frame 67734. A separate
+  attempt reached the timer-expiry defeat at frame 78482. No victory route
+  has been verified. Continue from the reactor objective with enough combat
+  units to clear the Zerg before pushing to the override terminal.
+- Rechecked the existing Brood War Terran 6 victory and exact replay at frame
+  6987 and Brood War Protoss 4 victory and exact replay at frame 40327 with
+  the final scoped change. The 3DS target built and passed the ARMv6K/VFPv2
+  check. Terran 7 stayed out of the campaign menu, so there is no new emulator
+  result or packaged release for it.
+
+Private host routes and logs are in `nintendo3ds/local-data/patriots-blood-validation/`.
+
+## 2026-11-15 — Brood War Terran 8, To Chain the Beast
+
+Added the Terran 8 engine scenario for host testing. The original map uses
+existing campaign behavior, with no changes to its units, triggers or
+difficulty. `make -C nintendo3ds test-campaign-bw-terran-eighth` passed under
+ASan with fog. It verified the starting resources and four beacons, Marines
+entering the scripted bunkers, the Torrasque spawning at frame 21612 and
+the original base-loss defeat at frame 26434. The 3DS target built and
+passed the ARMv6K/VFPv2 check.
+
+In a separate ASan test of the ending, a private copy placed four medics
+near the beacons and removed defending units of selected types. Normal
+move commands and the original triggers then reached the ending dialogue
+and victory at frame 3143. On the unmodified map, public commands paid for
+the production chain, loaded four medics, escorted them with a Science
+Vessel, cast Defensive Matrix and unloaded near the Overmind. The
+defenders killed the landing party before it could capture the beacons.
+Next, clear the plateau defenses before landing, then confirm the full
+victory and replay on the original map. This mission remains outside the
+campaign menu. The mission has no new emulator result or packaged release.
+
+Private routes, fixture generator and tool logs are in
+`nintendo3ds/local-data/to-chain-the-beast-validation/`.
+
+### Original map victory and campaign release
+
+Registered Brood War Terran 8 as campaign scenario 60. Continue reaches
+it after Emperor's Flight while Patriot's Blood is being verified. The
+frontend integration test passed. The mission uses the original map,
+briefing and objectives. The pre-briefing story is a newly written
+summary because the original assets have no story block for this mission.
+
+Two host/ASan routes on the unmodified owned map used normal player
+commands, paid for Terran production and escorted four medics with a
+distributed Battlecruiser fleet. The original beacon, dialogue and
+victory triggers completed at frame 57878 with normal fog, and at frame
+56466 with fog disabled. Both completed saves replayed to the same frame
+and digest. The original garrison, Torrasque and base-loss defeat
+regression passed. All 22 original dialogue WAVs passed byte-exact
+playback through the bounded host mixer, with zero I/O errors.
+
+The ARMv6K/VFPv2 build passed with the existing 36 MiB heap and 8 MiB
+linear configuration. Private CIA and 3DS are in
+`nintendo3ds/out/to-chain-the-beast/`, with the data in its `SD/`
+folder. Both executable packages were checked. No physical SD was
+written. The ASan route, logs and completed save are in
+`nintendo3ds/local-data/to-chain-the-beast-validation/`.
+
+The first emulator check caught a missing story-art bank. Generated the
+Terran 8 bank from the approved scene for its original location card.
+Packaging now reports missing story art before copying files. The
+missing-bank fixture and the pixel/crop check for all 44 story banks
+passed. The frontend ASan test also verified that Terran 8 completion
+persists across a fresh frontend instance.
+
+Azahar with the original 3DS model, an isolated virtual SD and owned DSP
+firmware passed the title-to-story-to-briefing-to-gameplay check from the
+final package. Story music and briefing audio initialized. The briefing
+played one voice with no missing files or I/O errors before Start. The
+original map, graphics and mission audio initialized, and gameplay was
+rendered. The emulator check covers the opening. Both victories and
+the defeat were verified separately on the host. Patriot's Blood still
+needs a full victory route before it joins campaign progression.
+
+## Patriot's Blood — reactor route and ending verification
+
+On the unchanged mission map with normal fog, host ASan runs using public
+engine commands passed Stukov's scene and the reactor timer, used the
+automatic gun corridor, and reached the tunnels beyond Door78. One route
+reached (3930, 3304) at frame 76512 with an 8 HP Medic. Zerglings killed
+the last soldier and the original defeat was recorded at frame 76536.
+The override target is near (3892, 3012); the two positions are separated
+by a wall and the walkable route extends farther west. A second route
+passed Door78 and lost at frame 76567. No whole-map victory was verified.
+
+The existing `test-campaign-bw-terran-seventh` target now also checks the
+original override trigger, both ending voice event IDs in order, and
+victory at frame 834. This ASan test adds one Marine outside the terminal
+on a temporary map copy and issues an ordinary context command. The
+shipped map and its original triggers are unmodified. The original-map
+opening, Duran handover and the isolated ending regression passed.
+
+Resume from the private `reactor-route.cpp` with `MODE=81` and
+`reactor-route.txt` in `nintendo3ds/local-data/patriots-blood-validation/`.
+The original last wave overwhelms a five-Marine escort on the tested
+route. Try clearing it before the run through Door78, or preserving
+more infantry before the wave. Patriot's Blood remains outside the
+campaign catalogue. There is no new package or emulator result for it.
+
+## 2026-11-17 — Campaign target feedback
+
+Context command feedback now uses the default order resolved by OpenBW.
+On the original Patriot's Blood map, the same context command against a
+visible player-five Zergling displayed “Move / interact / rally” before
+the change and “Attack target” after it. The command still uses the same
+native dispatcher.
+
+Twenty-four additional host ASan route variations on the original map
+tested alternate infantry positions, healing, and earlier direct orders
+to the override terminal. All ended in defeat, so the prior route through
+Door78 is still the farthest confirmed approach. The private validation
+directory contains the route results and the before/after command check.
+The seventh-mission opening and isolated ending checks and the eighth
+mission's garrison, Torrasque, and defeat check passed on the new host
+build. The 3DS ELF and 3DSX built and passed the ARMv6K/VFPv2 check.
+
+## 2026-11-18 — Patriot's Blood completed and enabled
+
+An ASan playthrough using public engine commands on the original normalized
+map with fog reached the terminal from the south and won at frame 77269.
+The terminal shutdown and both authored ending transmissions ran. The
+completed save replayed to the same frame, state digest and victory.
+The private validation directory contains the route driver, waypoints
+(`MODE=250`), log, and completed save. The opening and isolated override
+tests also passed against the release engine.
+
+The campaign and result screen now advance from Emperor's Flight through
+Patriot's Blood to To Chain the Beast. ASan frontend checks verified the
+sequence, defeat handling, and persisted completion across frontend reload.
+
+The private test build is in `nintendo3ds/out/patriots-blood/` as CIA and
+3DS plus the separate `SD/3ds/openbw/` data. The packaged map matches the
+tested map byte for byte. Both executables passed package verification,
+and the ELF passed the ARMv6K/VFPv2 check. All 80 mission dialogue WAVs
+passed byte-exact playback through the bounded host mixer.
+
+Azahar in original 3DS mode opened the story, played a briefing voice
+without missing assets or I/O errors, loaded the map, initialized
+graphics and audio, and rendered the opening with the first Marine
+dialogue. The complete victory and save replay were verified on the
+host. The emulator run covered the opening. No physical SD was written.
+
+## 2026-11-22 — Brood War campaign compatibility
+
+The owned Countdown map calls the one-shot HaHe script after the temple
+countdown is armed. The AI interpreter formerly rejected opcode 90.
+The retail script uses it without operands and stops immediately afterward.
+The VM now accepts it without changing orders, and its ASan regression
+checks repeated calls and decoding the following instruction.
+
+An isolated test enabled the two arrival switches in a temporary copy of
+the Countdown map. The previous build stopped on opcode 90. The fixed build
+ran through to the mission's defeat result. This test bypasses the arrival
+route and does not establish a full-map victory. All 18 pending normalized
+Brood War map variants ran 6,000 frames in a host diagnostic using an
+existing campaign identity. No installed map or scenario ID changed.
+
+On the original Braxis map the test reached the Dark Templar reinforcement
+and landed the shuttle in the central sector. The central approach still
+needs a route that keeps the squad alive long enough to destroy the
+generator. The final ARMv6K/VFPv2 build and the Patriot's Blood and
+To Chain the Beast host regressions passed. No new entry was enabled,
+and no CIA or SD update was made for this checkpoint.
+
+## 2026-11-22 — Braxis reinforcements and transport orders
+
+On the original Battle of Braxis map, a host ASan route destroyed three of
+five generators, kept Artanis alive and reached the scripted Reaver
+reinforcements and dialogue at frame 6950. The route uses normal engine
+commands with fog disabled for repeatable navigation. It temporarily uses
+the Uraj scenario identity to exercise campaign rules. The mission
+remains outside the catalogue pending a completed original playthrough.
+The host drained 16 authored voice requests during this route. Playback
+through the console audio device was outside this test.
+
+Create Unit with Properties now reads the authored hangar count. Both
+Braxis Reavers received ten Scarabs from the original trigger. The save
+replayed to the same frame and digest and matched for another 96 frames.
+The pre-change save replayed under its original rules with empty Reavers.
+The Quest for Uraj still reached the original victory at frame 50929 and
+Kerrigan-loss defeat at frame 2166. Its loaded transport and completed win
+both replayed exactly. The test now starts the ferry when the Robotics
+Facility and Support Bay are ready.
+
+The transport command card has a targeted unload action alongside in-place
+unloading. The public command test carried Dragoons by Shuttle to the
+specified point and unloaded at frame 121. A native test rejected in-place
+orders on empty and disabled transports and accepted one on an enabled,
+loaded Shuttle. The 3DS ELF and 3DSX built and passed the ARMv6K/VFPv2 check.
+
+ASan verified all 45 catalogue openings, including Boot Camp, and
+their save restoration and extended simulation. Separate full routes
+replayed exactly after victory in Emperor's Flight (6987), Reign of
+Fire (26266), and The Kel-Morian Combine (33071). The Reign of Fire
+route required the SCV to carry the Psi Emitter and rescue the Drones.
+
+The private `nintendo3ds/local-data/bw-braxis-nov22/` checkpoint holds the
+route, saves and test logs. The landing near (290, 1880) on the west
+coast got both Reavers ashore. The inland approach and approaches from
+the eastern edge left two northern generators intact. Braxis's authored
+tech settings leave Mind Control unresearched. The pre-change completed
+Patriot's Blood save also reopened and replayed exactly after re-saving.
+
+The original Countdown map accepted normal production and Probe boarding
+orders. The eastern Shuttle approaches lost the transport before it could
+deliver the Probe to the temple. The separate countdown-trigger test above
+remains the only evidence for the timed phase. No CIA was generated or
+copied to physical SD.
+
+## 2026-11-22 — Return to Char and The Insurgent completed
+
+The original map titles identify expprotoss06 as Return to Char,
+expprotoss07 as The Insurgent, and expprotoss08 as Countdown. Earlier
+diagnostics in this file referred to expprotoss06 as Countdown. The map
+actually tested in those diagnostics was Return to Char. The final
+catalogue and package use the original mission titles and map keys.
+Return to Char and The Insurgent have stable scenario IDs 61 and 62.
+
+Return to Char won at frame 13107 on the privately exported original
+normalized map with normal fog. A paid nine-Shuttle fleet delivered
+the Probe to the Khalis crystal area, the original triggers emitted
+two gameplay voice events, and the completed save restored the exact
+digest and result. The Insurgent won at frame 41764 using a paid
+Scout fleet. The host driver had fog disabled for repeatable routing.
+It observed two of the three opposing Ascended Archon units removed,
+Kerrigan's arrival and scripted removal, and 24 gameplay voice events.
+The completed save restored the exact digest and result. Two subsequent
+normal-fog routes stalled with dwindling minerals and did not win. Both original
+loss triggers fired at frame 2 in isolated human-force absence fixtures.
+
+The full host ASan openings test passed for 47 menu entries including
+Boot Camp. It checks each original map's opening, frontend route,
+initial trigger simulation, save/replay, and extended simulation.
+The older broad loss-fixture suite still stops at Emperor's Flight
+because removing the initial human units leaves its special loss
+condition unresolved. That fixture is separate from the two new
+mission checks. The frontend test covers Return to Char advancing to
+The Insurgent with and without an authored next-map filename.
+All 11 and 24 exported dialogue WAVs, respectively, passed
+byte-exact playback through the bounded host mixer.
+
+The source reads starter Scarab and Interceptor counts for preplaced
+Reavers and Carriers using their authored UNIT state and masked UPRP
+count. Helpers are created after the map units and links, preserving
+authored unit creation order. The original Homeland Reavers both start
+with five Scarabs, and an ASan run won at frame 31877. The new save
+profile restores the digest exactly and stays in sync for 96 further
+frames. An old Homeland save retains its original empty hangars under
+profile 3. Maps unaffected by the preplaced-hangar change retain their
+existing replay profile. The pending BW Zerg 5 and 7 maps also loaded
+their authored Reaver and Carrier hangars in isolated host checks.
+Azahar loaded the new Homeland profile-4 save through the game's Load
+menu and reached graphics and audio initialization.
+
+The final private test package is in `nintendo3ds/out/brood-war-protoss/`
+as CIA and 3DS (about 1 MiB each), with the private game data in
+`SD/3ds/openbw/`. It contains neither saves nor gameplay logs. Both
+packaged normalized CHKs matched the tested originals byte for byte.
+The ELF passed the ARMv6K/VFPv2 check. Azahar in original 3DS mode
+launched each final packaged mission through the campaign menu, played
+a briefing line with no missing asset or I/O errors, and completed
+terrain, graphics, and audio initialization. Both launches retained
+123904 bytes of free linear memory with the original 36 MiB heap and
+8 MiB linear allocation limits. The emulator checks covered the
+openings. No physical SD was written.
+
+The verification logs and completed saves are in ignored private
+`nintendo3ds/local-data/brood-war-protoss-nov22/`. The Battle of Braxis
+remains at three of five generators. A new northeast landing unloaded
+two Reavers and damaged both anti-air towers, but did not reach the
+fourth generator. The final Countdown map (expprotoss08), with Artanis
+and Zeratul, is still outside the catalogue pending a full win.
+
+## 2026-11-22 — Countdown completed and enabled
+
+A follow-up playthrough on the original expprotoss08 map crossed the
+northern air corridor using eight paid Scouts and a Shuttle. Artanis
+and Zeratul independently triggered their authored arrivals. The
+temple survived the 900-second countdown and both scripted waves.
+The final ASan regression, using catalogue scenario 63, ordinary
+player commands, and normal fog, won at frame 31882, observed
+seven authored gameplay voice requests, and replayed the completed
+save to the same result and digest. A separate 24-Scout route won
+at frame 41864. A lower-escort approach started the countdown but
+lost at frame 11317. No fixture overrides were used in those routes.
+
+The frontend verifies The Insurgent advancing to Countdown. The
+package in the preceding section was superseded in place to include
+Countdown. Its privately exported CHK matches the audited original
+byte for byte. The map verifier checks all 48 files. All 15 Countdown
+dialogue WAVs played byte-exact through the bounded host mixer, and
+the final ELF passed the ARMv6K/VFPv2 check. The full host ASan
+openings suite passed for all 48 catalogue entries with the new map.
+An isolated Azahar profile launched Countdown through the campaign
+menu, played its briefing voice without missing data or I/O errors,
+and loaded terrain, graphics, and audio. It used the 2 MiB audio
+cache for the 192x192 map and reported 451584 bytes of free linear
+memory after startup. The private verification folder also contains
+the Countdown victory save and route logs.
+Braxis and the remaining Brood War missions are still in progress.
+
+## 2026-11-22 — Braxis generator-priority routes
+
+The current host ASan engine restored the three-generator checkpoint.
+Ten north and northwest routes used public MoveUnload and context
+commands, prioritizing a generator over nearby defenders. Both
+remaining generators retained their original 800 HP through frame
+15500 in all ten runs. The driver and logs are in the private
+`nintendo3ds/local-data/bw-braxis-nov22/generator-priority/` folder.
+The previous 48-entry test package is still current.
+
+## 2026-11-22 — Braxis console checkpoint
+
+Braxis is now an explicit campaign entry between The Quest for Uraj
+and Return to Char, using stable scenario ID 64. No earlier scenario
+ID moved. Its owned campaign map matches the audited extract, and its
+own sound bank passed a byte-exact host mixer check for ten original
+dialogue files. The 3DS package in `nintendo3ds/out/braxis-sd/` keeps
+the CIA small and the game data in the separate SD directory.
+
+The checkpoint was rebuilt by replaying the exact prior command
+journal on the original unmodified Braxis map under scenario 64.
+At frame 6950, three generators have been destroyed, Artanis is alive,
+and both reinforced Reavers carry ten Scarabs. The checkpoint enables
+normal fog and opens the camera on the southwest reinforcements.
+ASan verified the new save's digest and a further 96 frames after
+reload. Azahar loaded it via Load Game in original 3DS mode and
+initialized terrain, graphics, and audio. Braxis's remaining two
+generators still need to be cleared in a full playthrough.
+
+The physical 3DS SD received the newest installer at
+`cias/StarCraft-3DS-brood-war-protoss.cia`, the separately packaged
+data under `3ds/openbw/`, and the checkpoint in free slot 1 as
+`3ds/openbw/saves/slot1.ob3`. Read-back matched both binaries and the
+full asset tree by content. The prior normal session file was retained.
+The ASan opening and replay suite passed all 49 catalogue entries.
+
+## 2026-11-22 — Emperor's Fall: Ground Zero
+
+Ground Zero (expterran05a, stable scenario 65) is now in the campaign.
+The authored Physics Labs route from Assault on Korhal resolves to
+Ground Zero. The original victory routes to Emperor's Flight. The
+briefing and story asset tools now preserve branch suffixes such as
+`05a` when looking up the original location card.
+
+A host playthrough boarded five Siege Tanks in three Dropships, took
+the eastern air corridor, and unloaded by Mengsk's command center.
+The attack triggered the original ending. Before the fix, the
+authored Remove Unit action on a refinery crashed the engine at frame
+7309. Native cleanup morphed the hidden refinery into a neutral
+geyser and then freed its new sprite while the entry remained in
+the hidden update list. Immediate refinery cleanup now restores the
+geyser and retains its sprite. The same commands reached a genuine
+victory at frame 10492. The original map, dialogue and trigger data
+were unchanged. The final ASan test observed 42 gameplay voice
+requests, verified the next-map name, and restored the exact
+victory digest. Replaying those inputs with normal fog also won at
+frame 10492 and restored the exact digest.
+
+The package is private under `nintendo3ds/out/ground-zero/` as CIA
+and 3DS with the separate `SD/3ds/openbw/` data. The 3DS ELF passed
+the ARMv6K/VFPv2 check. Host ASan verified all 50 catalogue openings,
+save/replay and extended simulation. All 27 exported Ground Zero
+dialogue files played byte-exact through a bounded host mixer. In
+Azahar the story and briefing started and the 192x128 original
+map reached terrain, graphics and audio readiness. The Braxis
+checkpoint previously copied to the physical card also restored
+on the new engine and continued for 96 frames. No physical SD was
+written in this pass.
+
+Three new Korhal defense attempts on the original D/F variants ended
+in defeat. Birds of War reached a stable opening with Lockdown and
+SCV repair. A paid Wraith fleet lowered the objective command center
+to 1164 HP, but could not finish it. A paid tank/transport route
+loaded five tanks but did not land them by the objective. The
+Drawing of the Web confirmed Duran reaching one beacon before he
+was killed. These maps remain pending. Evidence is in the ignored
+`nintendo3ds/local-data/ground-zero-nov22/` folder.
+
+Azahar also loaded the normal-fog checkpoint just before the broken
+ending, ran the intervening triggered removal and dialogue, and reached
+the visible Victory screen. Its virtual SD marked `expterran05a=1`
+and persisted `next=expterran06`. The victory screenshot and log are
+in the same private verification directory.
+
+## 2026-11-23 — Emperor's Fall: Birds of War
+
+Birds of War (expterran05b, stable scenario 66) is now in the campaign.
+Assault on Korhal follows its authored Terran05a/Terran05b route.
+Either Emperor's Fall victory advances to Emperor's Flight, including
+when older progress lacks the saved next-map key. Exact branch picks
+and completed-branch replay entries still use their individual IDs.
+Frontend tests cover both routes and resume after either victory.
+
+Five Host ASan approach combinations won on the original map. The final route held
+off the initial air attack with Lockdown and SCV repairs, produced
+four Siege Tanks and loaded them into two paid Dropships, then landed
+on the eastern ground approach. It won at frame 16549, with 36
+gameplay voice events and the authored Terran06.scx transition.
+The same commands won with normal fog and the final save restored
+the exact digest. Earlier Braxis and Ground Zero saves still reload.
+
+The private CIA and 3DS package is in `nintendo3ds/out/birds-of-war/`
+with separate data under `SD/3ds/openbw/`. The packaged mission
+matches the audited original normalized CHK byte for byte. The game
+uses the owned card background shared with Ground Zero. All 24
+voice WAVs passed a byte-exact test with the 2 MiB streaming mixer.
+The 3DS ELF passed ARMv6K/VFPv2. Azahar started the saved Birds of
+War route through the Terran campaign card. It played the briefing
+voice without missing assets or I/O errors, then loaded terrain,
+graphics and audio with 451584 free linear bytes. A second Azahar run
+loaded the frame 16300 save through Load Game, reached the Victory
+screen, and persisted expterran05b=1 and next=expterran06. The host ASan
+suite passed original-map opening and routing coverage for 51 entries.
+The physical SD was left alone. Evidence is in ignored
+`nintendo3ds/local-data/birds-of-war-nov23/`.
+
+Several additional original Korhal Zerg D/F attempts added more
+Hatcheries and tried a northern mineral expansion. Further Hive and
+air-tech attempts also ended in defeat. Korhal remains the next Zerg
+chapter to complete.
+
+## 2026-11-23 — True Colors opening and Korhal follow-up
+
+On the original True Colors map, the opening Lurkers reached their
+authored locations and the ambush trigger made the guards hostile. The
+computer Lurkers remained above ground, so the fight never completed and
+the opening switches never handed the base to the player. Scenario 67
+now issues native burrow orders only to the intro Lurkers that are idle
+and can engage a nearby hostile ground unit, until the authored handoff
+switch is set. The original combat, trigger orders and ownership changes
+then play out.
+
+The dedicated ASan test loaded the original map with normal fog. The
+player received two Hatcheries and three surviving Lurkers at frame 384.
+The opening emitted three authored voice requests and moved the camera
+to the new base. A Drone gathered minerals through the normal context
+command, and the save matched its replay digest at restore and for the
+following 96 frames. The 51 existing campaign entries passed the full
+ASan opening and route test. The native executable passed ARMv6K/VFPv2.
+Azahar in original 3DS mode loaded the checkpoint through Load Game,
+rendered the newly controlled base and initialized audio with 582656
+bytes of linear memory free. The emulator check used the checkpoint
+after the opening, and the host test covered the opening dialogue events.
+
+No victory was verified for True Colors or The Liberation of Korhal.
+The best extended True Colors air route reduced 222 enemy buildings to
+73 and then stalled after exhausting accessible minerals. Korhal D and
+F runs tested early attacks, additional Hatcheries, Defilers and
+northern expansion. The normal-fog F run that survived 155000 frames
+did not progress after losing sight of viable opponents. Scenario 67 is
+available to the simulation and journal tests pending a full playthrough
+and integration of the previous chapter. Private logs and the test
+checkpoint are in `nintendo3ds/local-data/true-colors-nov23/`.
+
+## 2026-11-24 — Remaining Brood War Zerg chapters staged
+
+The original Korhal F map reached its authored victory at frame 56065
+through paid units and native player commands with the observer fog
+setting. The route established the northeastern economy, expanded into
+the middle, triggered four gameplay voice cues and advanced to
+Zerg05.scx. Its resulting journal restored the exact digest. The
+normal-fog run eventually lost sight of the remaining opponents and
+stalled. Two web routes activated two authored beacons before Duran
+died. Those experiments were started before the request to defer tests.
+
+There are now 64 catalogue entries including all six Korhal variants,
+True Colors through Omega, and the owned Dark Origin bonus map. Stable
+IDs from previous builds were retained. Main progression skips the
+bonus unless The Reckoning selects it. Unlocking it on a later replay
+persists without changing the current main chapter. The bonus follows
+the Zerg episode but uses the Protoss briefing and controls. All three
+Brood War episode conclusions now use the completion dialog. Static
+review found that Dark Origin changes its shuttle to rescue before
+issuing more authored movement orders. Its intro shuttle retains those
+scripted moves. A dedicated opening and save test was added for that
+sequence.
+
+The complete private asset root is
+`nintendo3ds/local-data/bw-zerg-finish-nov24/assets/openbw/`.
+The normalized CHKs were exported from the owned archives. All 13
+added entries have briefing and mission voice banks and presentation
+assets. Stock owned location art supplies the new story backgrounds
+where an extended canvas was unavailable. Dark Origin reuses The
+Reckoning's owned location background and uses its own authored mission
+briefing. All three original Brood War ending films were identified in
+the owned disc and converted for bounded playback after the respective
+finales. The physical SD was left untouched.
+
+Per the user's direction, run the new integrated tests in the next
+five-hour usage window. Start with catalogue assets, frontend progression,
+the 64 original opening/replay checks, the True Colors and Dark Origin
+opening tests, and the final ARM build. The private
+`bw-zerg-finish-nov24/run-first-validation.zsh` runs these checks.
+Use the native 3DS memory settings
+to check the new largest maps in Azahar. Re-run Korhal F with scenario 73
+using `routes/korhal-f-campaign.cpp`, then verify normal-fog progression,
+finish the remaining original playthroughs, and exercise the authored
+defeat paths and both endings of The Reckoning. The earlier win, journals
+and route drivers are under `bw-zerg-finish-nov24/`. Registration and
+extraction alone do not establish full playthroughs.
+
+## 2026-11-24 — Post-reset validation of build src-de7af2da7329d223
+
+The deferred validation ran in the next five-hour window. Owned map
+verification, frontend transitions, the True Colors and Dark Origin
+opening and save tests, native ARMv6K validation, and all 64 ASan
+campaign starts completed successfully. Dark Origin reached its
+authored handoff at frame 335, played the two introduction cues and
+restored the same save digest. The original Korhal F victory was
+reproduced under final scenario 73 at frame 56065 with observer fog
+disabled and four voice cues. It routed to True Colors and the
+victory save restored the same digest.
+
+Azahar entered Dark Origin and Omega through the release frontend
+with original 3DS memory limits. The final audio setup left 123904
+and 451584 bytes of linear memory free, respectively. A previously
+verified Countdown victory save loaded in the same build and opened
+the Protoss ending film. The film and post-skip screens are in
+`nintendo3ds/local-data/bw-zerg-finish-nov24/logs/`.
+
+Full playthrough validation is still in progress. The normal-fog
+Dark Origin route reached three authored checkpoints and triggered
+defeat on losing Zeratul before the last checkpoint. The To Slay the
+Beast observer route unloaded Dark Templar by the Overmind and reduced
+it to 1326 HP. This did not reach the post-Overmind stage. These
+playthroughs leave original maps and difficulty intact. The logs and
+private route drivers are under `bw-zerg-finish-nov24/`.
+
+The Reckoning reached its authored victory under normal fog at frame
+30481, emitted 16 gameplay voice events and selected Bonus.scx. The
+full journal restored the same final digest. Azahar loaded that save,
+showed Victory, and opened the Dark Origin story and briefing.
+The normal-fog countdown regression also reached the original defeat
+at frame 43678 and replayed with the same digest. Its Make target is
+`build/campaign-bw-zerg-reckoning-test`. Tests that deliberately held
+the Protoss attack did not win before the deadline. The Omega route
+was exercised by the frontend test and remains to be won separately.
+
+Dark Origin exposed a simulation bug at the final beacon. Its
+authored Pause Game trigger only changed the presentation flag,
+allowing enemies to kill Zeratul while the final transmissions ran.
+Native trigger waits now advance independently of unit simulation
+during the authored game pauses in Dark Origin. A new journal profile
+preserves previous saved-game rules. Both original-map normal-fog
+routes won with 30 campaign audio events and the authored next map
+Zerg10.scx at frames 17112 and 17143. Both victory journals replayed
+with identical state digests. The preserved journal in the final
+dialogue is `routes/dark-origin-win-final-cutscene.ob3`. The new 3DS
+binaries are in the private `roms/` directory, build
+`src-b8eafc762cc4552b`.
+
+On a private modified deployment fixture, To Slay the Beast advanced
+through the authored Overmind destruction, dialogue and victory at
+frame 2794. The retail deployment still has no full playthrough
+recorded. The latest unmodified-map flight landed Dark Templar by the
+Overmind and reduced it to 993 HP. Omega's normal-fog run cleared
+the Protoss and eastern Terran factions and stalled with the western
+Terran faction remaining. The physical SD was left untouched.
+
+Build src-b8eafc762cc4552b passed the repeated 64-map ASan opening
+suite and the ARMv6K/VFPv2 check. The new Dark Origin checkpoint test
+held Zeratul's HP, shields and position through the frozen final
+transmission, played its remaining 12 audio cues and won at frame
+17112. A real journal from the previous build still restored and
+reached its exact frame-335 introduction handoff. In original 3DS
+mode, Azahar restored the mid-dialogue checkpoint through Load Game,
+finished the final transmission, presented the victory panel and
+opened the Omega story and briefing. Its audio-ready Dark Origin
+stage had 123904 linear bytes free. Evidence is in
+`logs/azahar-dark-origin-win.log` and `verify-pause/openings.log`.
+
+The latest normal-fog True Colors probes drove the visible enemy
+building count down to five in one run and zero in another. Neither
+reached victory. Fog-off end snapshots from duplicate runs are used
+only for identifying remaining authored targets. Keep any final
+claim limited to the result of the original normal-fog match.
+
+Omega reached the original victory at frame 62113 under normal fog.
+The route eliminated all three opposing factions, produced four
+campaign audio events and restored the final save with the same
+digest. The replay driver and original-map save are
+`routes/omega-west-remnant.cpp` and
+`routes/omega-west-remnant-29600.ob3`. The 3DS finale verification
+runs the same save through Load Game.
+
+True Colors reached the original victory at frame 214945 under
+normal fog with 26 audio events. The large exploratory route
+exceeded the journal's one-million-command limit, so that first
+full victory did not yield a save. A repeat that skips redundant
+selection operations is validating the same full route and save.
+
+The shorter command journal reproduced the True Colors victory at the
+same frame and restored the same digest. The verified save is
+`routes/true-colors-winner.journal.ob3`, produced by
+`routes/true-colors-recorded.cpp`. The former failed save was caused
+by redundant selections in the pilot, and the game's journal limit
+stayed intact.
+
+The Reckoning's regular route also won under normal fog after letting
+the timer cross the secret-boundary threshold. Four attempts selected
+the authored Zerg10.scx route and restored matching final digests. The
+earliest completed at frame 40657 with 15 audio events. Its journal
+is `routes/reckoning-late-4.journal.ob3`.
+
+The Drawing of the Web completed its five beacon ownership changes,
+dialogue and result trigger in a private altered-deployment fixture.
+The retail deployment still lacks a full playthrough. The first
+Omega emulator attempt hit the runner's 240-second budget during
+the 62113-frame save replay. A separate longer attempt is running.
+
+The Liberation of Korhal variant B won under normal fog at frame
+30769, emitted four audio events and selected Zerg05.scx. Normal-fog
+victory and matching digest are in `routes/korhal-b-13.journal.ob3`.
+F has a verified observer-fog-disabled win. The other four variants
+passed the opening and route suite. Extended runs for A, C, D and E
+either lost or still had hostile buildings. No full wins were claimed
+for those deployments.
+
+Azahar finished the long Omega replay in original 3DS mode after
+roughly six minutes of native core loading and presented Victory.
+The Continue action opened `brood-war-zerg-ending`. The screen
+captures are `logs/ending-film-78.png` and `logs/ending-menu-78.png`.
+The audio-ready state left 451584 free linear bytes. The proof used
+the original Omega win, not the diagnostic maps.
+
+## 2026-11-24 — Checkpoint before the second usage reset
+
+To Slay the Beast reached victory on three unmodified-map normal-fog
+runs (37111, 37204 and 37328 frames). Dark Templar landed on the
+southern shore and went north overland. The real post-Overmind
+sequence emitted 18 audio events and all three final journals
+restored the same digest. The fastest save is
+`routes/slay-aim-33500-725.journal.ob3`. The active Azahar check
+in `logs/azahar-slay-win.log` is verifying the next briefing.
+The retail map has an empty next-scenario field. The frontend
+regression verifies its catalogue fallback to The Reckoning and
+the same fallback across Zerg chapters 5 to 8.
+
+Azahar entered Fury of the Swarm, The Drawing of the Web and To
+Slay the Beast from the latest game menu and played briefing voice
+for each with zero missing or I/O errors. All three loaded graphics
+and audio in original 3DS mode, with 451584, 123904 and 451584 bytes
+of linear memory remaining, respectively. Korhal B's real
+victory journal also loaded and advanced to the True Colors
+briefing. The generic portable-save, observer continuation,
+and targeted campaign transport regression tests passed.
+
+Remaining full-route proofs are Fury of the Swarm and The Drawing
+of the Web, plus the alternate Korhal deployments A, C, D and E.
+F has a full observer-fog-disabled proof and B has a normal-fog
+proof. In Fury the original scientist phase and defeat have been
+exercised. A restricted private fixture also reached the unchanged
+authored victory when all 30 scientists were killed. The original
+player starting island is disconnected from the scientist side.
+Ferry probes did not establish a western economy. In The Drawing
+of the Web retail play reached two beacons. The altered-deployment
+fixture reached all five, ran the authored finale and won.
+The northern eastern beacon pocket is disconnected from the west
+except via a long southern ground detour. Consider a paid Overlord
+ferry already staged before Duran enters the second beacon area.
+
+Current binaries remain src-b8eafc762cc4552b. All original/user
+data and experimental journals remain under the ignored private
+directory. The physical SD and Git index were untouched. Continue
+from these results after the requested account window refresh.
+
+## 2026-11-24 — Results after the second usage reset
+
+Azahar restored the real To Slay the Beast victory, presented the
+result screen and opened The Reckoning's story and briefing in the
+current build. The log is `logs/azahar-slay-win.log`.
+
+Fury of the Swarm won on the original map with normal fog at frame
+45141. The native orders built a Guardian fleet and used Mutalisks
+to reach the original objectives. The scientist-stage transition
+and four campaign audio events ran, and the victory save restored
+the same digest. The replay and driver are
+`routes/fury-guardians-14.journal.ob3` and `routes/fury-guardians.cpp`.
+The corresponding native next-briefing check is in
+`logs/azahar-fury-win.log`. A separate normal-fog scientist-stage
+checkpoint at frame 21001 verified exact continuation.
+
+For The Drawing of the Web, the owned CHK disables Ventral Sacs
+for the human player. Its original transport restriction remains
+in force. The normal-fog ground detour with an escort captured the
+two east beacons then reached the western middle beacon (three
+total). A separate playable checkpoint at frame 24241 retains
+the two established beacons and restored the same digest.
+Its journal is `routes/web-two-beacons-checkpoint.journal.ob3`.
+Further ground routes use the southern land connection and
+recover Duran's health and cloak energy before the north beacon.
+
+### Original Web victories and Korhal D
+
+The Drawing of the Web reached the authored Victory in normal fog at
+frames 40513 and 41233 on the original map. The Duran ground route
+recovered health and cloak energy in the northwestern hills. After
+the fifth beacon transferred, Duran left the detection and combat zone
+to the southwest or sheltered south of the beacon. Each winning run
+emitted 13 mission audio events and restored the exact victory digest.
+See private `logs/web-winning-279-1.log`,
+`logs/web-winning-279-5.log` and `logs/web-winning-290-2.log` for three
+successful variants. Native verification uses the third journal.
+The retail mission does not specify a next-map field. The frontend
+catalogue fallback is To Slay the Beast.
+
+The Liberation of Korhal D reached the original victory at frame
+25681 in normal fog and advanced via `Zerg05.scx`, emitting four
+mission audio events. Its victory journal restored the exact digest.
+See `logs/korhal-late-d-45000.log`. This supplements the earlier
+normal-fog win on B and the observer-fog-disabled win on F. Host
+opening and scenario routing checks cover all six deployments.
+
+### Braxis full route and native handoffs
+
+The Battle of Braxis reached the original victory on the unchanged
+map with fog enabled from frame zero. All five generators fell at
+frames 1317, 4845, 6611, 11436 and 12651. Artanis survived and the
+victory fired at frame 12812 after 25 authored mission sound events.
+Hallucinated Shuttles covered the fourth-generator landing. The
+authored fourth-generator reinforcements supplied Scouts, Corsairs,
+Zealots and an Arbiter. Recall landed the Zealots in the final
+generator sector. The normal-fog journal restored the exact digest.
+The private proof is `logs/braxis-full-normal.log` and the
+journal is `routes/braxis-full-normal.ob3`.
+
+Azahar restored a separate win from the earlier playable Braxis
+checkpoint, showed the result and opened the Return to Char story
+and briefing. See `logs/azahar-braxis-win.log`. Its Braxis audio-ready
+state left 123904 linear bytes free in original 3DS mode. The Web
+win also restored, reached its native results and opened the To
+Slay the Beast story and briefing. See `logs/azahar-web-win.log`.
+
+Korhal E also won under normal fog at frame 61201, emitted four
+authored voice cues, selected `Zerg05.scx` and restored the exact
+digest. See `logs/korhal-balance-e-2.log`. Testing continues for
+Korhal A and C and for a normal-fog recreation of the verified F win.
+
+Korhal C and F subsequently won on the unchanged maps with normal fog
+throughout. C won at frame 97537 and F at frame 56833. Each ran four
+mission audio events, followed the authored route to True Colors and
+restored an identical victory digest. The test driver is
+`routes/korhal-guardian.cpp` and logs are `logs/korhal-guard-c-9.log`
+and `logs/korhal-guard-f-7.log`. These results supersede the earlier
+observer-only evidence for those deployments. In this build Korhal A
+is the remaining alternate deployment without an authenticated full win.
+
+### Complete Korhal branch coverage
+
+A later normal-fog run won The Liberation of Korhal A at frame 69889.
+It secured an additional mineral base early and prioritized enemy
+production with the Guardian/Hydralisk force. Four mission audio
+events played, `Zerg05.scx` was selected and the victory digest
+restored exactly. See `routes/korhal-mineral-drive.cpp`,
+`routes/korhal-mineral-a-8-13-23000.journal.ob3` and the corresponding
+private log. All six original Korhal deployments now have full
+normal-fog victories. The frontend test also covers each explicit
+authored A–F filename from The Kel-Morian Combine and the fallback
+into True Colors. No map was modified to obtain the final victory.
+
+The latest Azahar check also restored the Braxis full normal-fog
+journal, initialized terrain, graphics and audio, showed Victory and
+opened the Return to Char briefing. See
+`logs/azahar-braxis-full-normal.log`. The earlier stage-specific
+normal-fog Braxis checkpoint remains portable.
+
+Azahar reached the authored Braxis defeat after Artanis died at
+frame 453. The normal-fog defeat restored the exact digest. The
+default Retry Mission choice opened the Braxis story and briefing
+again. Evidence is in `logs/braxis-actual-defeat.log` and
+`logs/azahar-braxis-defeat.log`. Azahar also restored the normal-fog
+Korhal E victory and reached the True Colors story and briefing
+(`logs/azahar-korhal-e-win.log`).
+
+### Final build and ending verification
+
+All three Brood War ending films played through the native result
+flow in Azahar on `src-b8eafc762cc4552b` in original 3DS mode.
+The three input journals were genuine Countdown, To Chain the Beast
+and Omega victories. Captures of the film and the screen after skipping
+it, and the matching trace, are in private `logs/ending-*.png` and
+`logs/azahar-ending-{63-final,60,78-long}.log`. Full playback of every
+individual cinematic and physical console verification were outside
+this run. The latest firmware-mode gameplay and frontend tests also
+cover the normal Braxis loss and retry, the late Zerg handoffs, both
+Reckoning routes, older saves, and all 64 original map openings.
+
+The current package in `nintendo3ds/local-data/bw-zerg-finish-nov24/`
+uses `roms/StarCraft-3DS.cia` or `roms/StarCraft-3DS.3ds`, each about
+1 MiB. The private original game data stays separate in
+`assets/openbw/` for `3ds/openbw/` on the SD. No physical SD was
+written, no original game files were published and no Git index
+operations were performed in this pass.
+
+## 2026-11-26 — Campaign resume and victory handoffs
+
+Victory and profile saving now use the same catalogue routing. A valid forward
+authored branch takes precedence. Empty, self-referential and unrecognized
+destinations use the next installed chapter. Winning an older alternate
+deployment cannot overwrite a later resume point. A portable save won on a
+fresh profile records the next chapter even when the map supplied no filename.
+The Reckoning still unlocks Dark Origin on a later replay.
+
+The frontend ASan test covers the six episode sequences, covering 56 main
+chapters, the authored Terran and Zerg variants, the optional bonus, and profile
+reloading after an imported win. The original-map ASan suite passed all 64
+entries in build src-268c09d8d0864de6. It loaded each map from the menu, restored
+the opening save to the same digest, and ran to frame 17248 or an earlier
+defeat. Five unplayed matches naturally ended in defeat in the extended run.
+
+The native ARMv6K/VFPv2 check passed. In original 3DS mode, Azahar restored the
+existing normal-fog Braxis victory, opened the result and then loaded the
+Return to Char story and briefing audio. The fresh virtual SD profile recorded
+`expprotoss05=1` and `next=expprotoss06`. Braxis initialized audio with 123904
+linear bytes free. The 15 campaign and three startup movie files passed their
+frame-size and PCM-length checks. Evidence is in the private
+`nintendo3ds/local-data/campaign-progression-2026-11-26/` folder.
+
+Next verification priorities are the heaviest maps on a physical original 3DS
+and uninterrupted cinematic playback. A portable state snapshot remains the
+larger follow-up for long restores, with journal replay retained for existing
+saves.
+
+## 2026-11-29 — simulation and renderer timings
+
+Build `src-a5442ba683af806a` compared with `src-268c09d8d0864de6` on
+the same Braxis save in Azahar original 3DS mode. In 19 one-second samples
+per build over frames 6974–7407, median FPS/TPS were 59.83/23.93 in both.
+Median render time excluding frame wait fell from 3.556 to 2.089 ms and
+median simulation step from 3.195 to 2.502 ms. Both reported zero missing
+images. Native Braxis victory-save initialization fell from 56.226 to
+46.047 s on the emulated clock and continued to Return to Char briefing.
+Host restore preserved the Braxis and Omega victory digests (8070acdf and
+a4567baf). Fog, selection, HUD controls, save/replay, sprite and terrain
+cache checks, melee and ARMv6K build passed. The melee test now exercises
+the existing 256-tile boundary and rejects 257. Paired CSV and restore
+measurements are in `nintendo3ds/local-data/performance-2026-11-29/`.
+Physical original 3DS timing and a portable state snapshot are still pending.
+
+## 2026-11-29 — direct mission snapshots
+
+Save Game now appends a versioned snapshot to the portable map and command
+journal. Load Game restores object pools, orders, projectiles, paths, triggers,
+AI, fog memory, and control groups by field and object ID. Watch Replay still
+uses the journal. The compact slot backup and checksum workflow also covers
+the new snapshot. Journal-only saves gain a snapshot when saved again.
+
+ARMv6K and ASan save tests passed. All 64 campaign openings restored a direct
+snapshot to the same simulation digest and matched the next 48 frames.
+Host Braxis (frame 6950, a6f0b064) restored in 0.195 s versus 0.574 s from
+journal. Host Omega (frame 62113, a4567baf) restored in 0.217 s versus 7.881 s
+from journal. Both matched 1200 additional simulation frames. A regression
+during Omega continuation was traced to stale live units in free object pool
+slots after bootstrap. The loader clears their live state before continuing.
+
+In Azahar original 3DS mode, a host-created Braxis victory snapshot took
+15.812 s from core-start to core-ready (prior journal load 46.047 s) and
+advanced to the next briefing. The final build src-2c09e5d2a05f4833 opened an
+in-progress host save and wrote slot 2 via Save Game. The resulting ARM save
+reopened on the host at frame 7035, digest ab560957, and matched the
+journal-only copy and the following 1200 frames. Physical 3DS and Android
+runtime tests are pending.

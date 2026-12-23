@@ -9,6 +9,7 @@
 #include "korean.h"
 
 #include <algorithm>
+#include <bitset>
 #include <utility>
 #include <cstdlib>
 #include <cmath>
@@ -197,6 +198,7 @@ struct state_base_copyable {
 	game_state* game;
 
 	int update_tiles_countdown;
+	uint32_t creep_revision = 0;
 
 	int order_timer_counter;
 	int secondary_order_timer_counter;
@@ -305,6 +307,14 @@ struct state_base_non_copyable {
 
 	a_vector<intrusive_list<sprite_t, default_link_f>> sprites_on_tile_line;
 	object_container<sprite_t, 2500, 25> sprites_container;
+	// Rendering bounds only. Native lift/land code also writes offsets of 0, 7 and 42 directly.
+	struct {
+		int offset_min = 0, offset_max = 42;
+		int frozen_min = std::numeric_limits<int>::max();
+		int frozen_max = std::numeric_limits<int>::min();
+		std::bitset<2500> frozen_sprites;
+	} sprite_render_offsets;
+	uint32_t player_vision_revision = 0;
 
 	object_container<image_t, 5000, 50> images_container;
 
@@ -326,6 +336,17 @@ struct state_base_non_copyable {
 
 	const unit_t* consider_collision_with_unit_bug;
 	const unit_t* prev_bullet_source_unit;
+
+	struct pf_short_visited {
+		int x;
+		a_vector<std::pair<int, int>> y;
+	};
+	struct pf_short_scratch_t {
+		std::array<a_vector<regions_t::contour>, 4> local_edges;
+		a_vector<rect> visited_areas;
+		a_vector<pf_short_visited> area_visited;
+	};
+	mutable pf_short_scratch_t pf_short_scratch;
 };
 
 struct state : state_base_copyable, state_base_non_copyable {
@@ -5191,8 +5212,7 @@ struct state_functions {
 		}
 		make_building_airborne(u);
 		if (u->sprite->images.back().modifier == 10) {
-			u->sprite->images.back().frozen_y_value = get_image_map_position(&u->sprite->images.back()).y;
-			u->sprite->images.back().flags |= image_t::flag_y_frozen;
+			freeze_image_y(u->sprite->images.back());
 		}
 		set_next_target_waypoint(u, u->sprite->position - xy(0, 42));
 		if (unit_is(u, UnitTypes::Zerg_Infested_Command_Center)) remove_creep_provider(u);
@@ -5305,8 +5325,7 @@ struct state_functions {
 						set_unit_move_target(u, u->order_target.pos);
 						set_next_target_waypoint(u, u->order_target.pos);
 						if (u->sprite->images.back().modifier == 10) {
-							u->sprite->images.back().frozen_y_value = get_image_map_position(&u->sprite->images.back()).y;
-							u->sprite->images.back().flags |= image_t::flag_y_frozen;
+							freeze_image_y(u->sprite->images.back());
 						}
 						u_set_status_flag(u, unit_t::status_flag_order_not_interruptible);
 						u->flingy_top_speed = fp8::integer(1);
@@ -6587,8 +6606,7 @@ struct state_functions {
 				if (success) {
 					if (xy_length(to_xy_fp8(u->order_target.pos) - u->exact_position).integer_part() <= 128) {
 						if (u->sprite->images.back().modifier == 10) {
-							u->sprite->images.back().frozen_y_value = get_image_map_position(&u->sprite->images.back()).y;
-							u->sprite->images.back().flags |= image_t::flag_y_frozen;
+							freeze_image_y(u->sprite->images.back());
 						}
 						set_unit_move_target(u, u->order_target.pos);
 						set_next_target_waypoint(u, u->order_target.pos);
@@ -9382,9 +9400,9 @@ struct state_functions {
 				return a->estimated_final_cost < b->estimated_final_cost;
 			}
 		};
-		a_vector<node_t*> open;
+		static_vector<node_t*, 125> open;
 
-		a_list<node_t> all_nodes;
+		static_vector<node_t, 350> all_nodes;
 
 		node_t* goal_node = nullptr;
 
@@ -9610,6 +9628,8 @@ struct state_functions {
 		}
 
 		struct pf_search {
+			std::array<a_vector<regions_t::contour>, 4>& local_edges;
+			a_vector<rect>& visited_areas;
 			const unit_t* u = nullptr;
 			const unit_t* target_unit = nullptr;
 			std::array<int, 4> inner;
@@ -9617,14 +9637,12 @@ struct state_functions {
 			rect target_unit_bb;
 			xy target;
 
-			bool has_found_goal;
+			bool has_found_goal = false;
 			xy cur_pos;
 			xy cur_pos_max;
 			xy cur_pos_min;
 
-			std::array<a_vector<regions_t::contour>, 4> local_edges;
-
-			std::array<const regions_t::contour*, 4> nearest_edge;
+			std::array<const regions_t::contour*, 4> nearest_edge{};
 
 			struct neighbor_t {
 				xy pos;
@@ -9632,11 +9650,11 @@ struct state_functions {
 				bool is_goal;
 			};
 			static_vector<neighbor_t, 32> neighbors;
-
-			a_vector<rect> visited_areas;
 		};
 
-		pf_search w;
+		for (auto& le : st.pf_short_scratch.local_edges) le.clear();
+		st.pf_short_scratch.visited_areas.clear();
+		pf_search w{st.pf_short_scratch.local_edges, st.pf_short_scratch.visited_areas};
 
 		w.u = pf.u;
 		w.target_unit = pf.target_unit;
@@ -9673,6 +9691,7 @@ struct state_functions {
 		static_vector<node_t*, 150> open;
 
 		static_vector<node_t, 250> all_nodes;
+		std::array<uint16_t, 512> pos_hash{};
 		all_nodes.emplace_back();
 		node_t* start_node = &all_nodes.back();
 		start_node->pos = pf.source;
@@ -9684,12 +9703,10 @@ struct state_functions {
 		open.push_back(start_node);
 		binary_heap_up(std::prev(open.end()), open.begin(), open.end(), cmp_node());
 
-		struct visited {
-			int x;
-			a_vector<std::pair<int, int>> y;
-		};
+		using visited = state_base_non_copyable::pf_short_visited;
 
-		a_vector<visited> pf_area_visited;
+		auto& pf_area_visited = st.pf_short_scratch.area_visited;
+		pf_area_visited.clear();
 		pf_area_visited.push_back({0, {}});
 		pf_area_visited.push_back({(int)game_st.map_width, {}});
 
@@ -10582,16 +10599,21 @@ struct state_functions {
 					cost *= 2;
 				}
 				fp8 total_cost = cur->total_cost + cost;
+				uint32_t h = ((uint32_t)(uint16_t)v.pos.x * 73856093u) ^ ((uint32_t)(uint16_t)v.pos.y * 19349663u);
+				size_t slot = h & 511u;
 				node_t* n = nullptr;
-				for (auto i = std::next(all_nodes.begin()); i != all_nodes.end(); ++i) {
-					if (i->pos == v.pos) {
-						n = &*i;
+				while (uint16_t entry = pos_hash[slot]) {
+					node_t* cand = &all_nodes[entry - 1];
+					if (cand->pos == v.pos) {
+						n = cand;
 						break;
 					}
+					slot = (slot + 1) & 511u;
 				}
 				if (!n) {
 					all_nodes.emplace_back();
 					n = &all_nodes.back();
+					pos_hash[slot] = (uint16_t)all_nodes.size();
 					n->prev = cur;
 					n->pos = v.pos;
 					n->region = n_region;
@@ -12486,6 +12508,7 @@ struct state_functions {
 	}
 
 	void reveal_sight_at(xy pos, int range, int reveal_to, bool in_air) {
+		if (reveal_to & 1) ++st.player_vision_revision;
 		int visibility_mask = ~reveal_to;
 		int height_mask = 0;
 		if (!in_air) {
@@ -12501,44 +12524,81 @@ struct state_functions {
 		size_t tile_x = (size_t)pos.x / 32;
 		size_t tile_y = (size_t)pos.y / 32;
 		tile_t* base_tile = &st.tiles[tile_x + tile_y*game_st.map_tile_width];
+		const size_t radius = (size_t)range + 1;
+		const bool interior = tile_x >= radius && tile_x + radius < game_st.map_tile_width &&
+		                      tile_y >= radius && tile_y + radius < game_st.map_tile_height;
 		if (!in_air) {
-			size_t index = 0;
-			size_t end = sight_vals.min_mask_size;
-			for (; index != end; ++index) {
-				const auto& cur = sight_vals.maskdat[index];
-				vision_propagation[index] = 0xff;
-				if (tile_x + cur.x >= game_st.map_tile_width) continue;
-				if (tile_y + cur.y >= game_st.map_tile_height) continue;
-				auto& tile = base_tile[cur.relative_tile_index];
-				tile.visible &= visibility_mask;
-				tile.explored &= visibility_mask;
-				vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
-			}
-			end += sight_vals.ext_masked_count;
-			for (; index != end; ++index) {
-				const auto& cur = sight_vals.maskdat[index];
-				vision_propagation[index] = 0xff;
-				if (tile_x + cur.x >= game_st.map_tile_width) continue;
-				if (tile_y + cur.y >= game_st.map_tile_height) continue;
-				if (vision_propagation[cur.prev] & required_tile_mask) {
-					if (cur.prev2 == (size_t)~0 || (vision_propagation[cur.prev2] & required_tile_mask)) continue;
+			if (interior) {
+				size_t index = 0;
+				size_t end = sight_vals.min_mask_size;
+				for (; index != end; ++index) {
+					const auto& cur = sight_vals.maskdat[index];
+					auto& tile = base_tile[cur.relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
 				}
-				auto& tile = base_tile[cur.relative_tile_index];
-				tile.visible &= visibility_mask;
-				tile.explored &= visibility_mask;
-				vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+				end += sight_vals.ext_masked_count;
+				for (; index != end; ++index) {
+					const auto& cur = sight_vals.maskdat[index];
+					if (vision_propagation[cur.prev] & required_tile_mask) {
+						if (cur.prev2 == (size_t)~0 || (vision_propagation[cur.prev2] & required_tile_mask)) {
+							vision_propagation[index] = 0xff;
+							continue;
+						}
+					}
+					auto& tile = base_tile[cur.relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+				}
+			} else {
+				size_t index = 0;
+				size_t end = sight_vals.min_mask_size;
+				for (; index != end; ++index) {
+					const auto& cur = sight_vals.maskdat[index];
+					vision_propagation[index] = 0xff;
+					if (tile_x + cur.x >= game_st.map_tile_width) continue;
+					if (tile_y + cur.y >= game_st.map_tile_height) continue;
+					auto& tile = base_tile[cur.relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+				}
+				end += sight_vals.ext_masked_count;
+				for (; index != end; ++index) {
+					const auto& cur = sight_vals.maskdat[index];
+					vision_propagation[index] = 0xff;
+					if (tile_x + cur.x >= game_st.map_tile_width) continue;
+					if (tile_y + cur.y >= game_st.map_tile_height) continue;
+					if (vision_propagation[cur.prev] & required_tile_mask) {
+						if (cur.prev2 == (size_t)~0 || (vision_propagation[cur.prev2] & required_tile_mask)) continue;
+					}
+					auto& tile = base_tile[cur.relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+				}
 			}
 		} else {
 			// This seems bugged; even for air units, if you only traverse ext_masked_count nodes,
 			// then you will still miss out on the min_mask_size (9) last ones
 			auto* cur = sight_vals.maskdat.data();
 			auto* end = cur + sight_vals.ext_masked_count;
-			for (; cur != end; ++cur) {
-				if (tile_x + cur->x >= game_st.map_tile_width) continue;
-				if (tile_y + cur->y >= game_st.map_tile_height) continue;
-				auto& tile = base_tile[cur->relative_tile_index];
-				tile.visible &= visibility_mask;
-				tile.explored &= visibility_mask;
+			if (interior) {
+				for (; cur != end; ++cur) {
+					auto& tile = base_tile[cur->relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+				}
+			} else {
+				for (; cur != end; ++cur) {
+					if (tile_x + cur->x >= game_st.map_tile_width) continue;
+					if (tile_y + cur->y >= game_st.map_tile_height) continue;
+					auto& tile = base_tile[cur->relative_tile_index];
+					tile.visible &= visibility_mask;
+					tile.explored &= visibility_mask;
+				}
 			}
 		}
 	}
@@ -13275,6 +13335,7 @@ struct state_functions {
 		update_tiles = st.update_tiles_countdown == 0;
 
 		if (update_tiles) {
+			++st.player_vision_revision;
 			for (auto& v : st.tiles) {
 				v.visible = 0xff;
 			}
@@ -13391,7 +13452,7 @@ struct state_functions {
 		// todo?
 	}
 
-	size_t get_sprite_tile_line_index(int y) {
+	size_t get_sprite_tile_line_index(int y) const {
 		if (y < 0) return 0;
 		size_t r = y / 32u;
 		if (r >= game_st.map_tile_height) return game_st.map_tile_height - 1;
@@ -13411,6 +13472,11 @@ struct state_functions {
 		size_t old_index = get_sprite_tile_line_index(sprite->position.y);
 		size_t new_index = get_sprite_tile_line_index(new_position.y);
 		sprite->position = new_position;
+		if (st.sprite_render_offsets.frozen_sprites[sprite->index]) {
+			for (const auto& image : sprite->images) {
+				if (image.flags & image_t::flag_y_frozen) note_frozen_image_y(image);
+			}
+		}
 		if (old_index != new_index) {
 			st.sprites_on_tile_line[old_index].remove(*sprite);
 			bw_insert_list(st.sprites_on_tile_line[new_index], *sprite);
@@ -13425,7 +13491,38 @@ struct state_functions {
 	void set_image_offset(image_t* image, xy offset) {
 		if (image->offset == offset) return;
 		image->offset = offset;
+		note_image_offset_y(offset.y);
 		image->flags |= image_t::flag_redraw;
+	}
+
+	void note_image_offset_y(int y) {
+		auto& bounds = st.sprite_render_offsets;
+		bounds.offset_min = std::min(bounds.offset_min, y);
+		bounds.offset_max = std::max(bounds.offset_max, y);
+	}
+
+	void note_frozen_image_y(const image_t& image) {
+		auto& bounds = st.sprite_render_offsets;
+		const int y = image.frozen_y_value - image.sprite->position.y;
+		bounds.frozen_min = std::min(bounds.frozen_min, y);
+		bounds.frozen_max = std::max(bounds.frozen_max, y);
+		bounds.frozen_sprites[image.sprite->index] = true;
+	}
+
+	void freeze_image_y(image_t& image) {
+		image.frozen_y_value = get_image_map_position(&image).y;
+		image.flags |= image_t::flag_y_frozen;
+		note_frozen_image_y(image);
+	}
+
+	void rebuild_sprite_render_offsets() {
+		st.sprite_render_offsets = {};
+		for (const auto& line : st.sprites_on_tile_line) for (const auto& sprite : line) {
+			for (const auto& image : sprite.images) {
+				note_image_offset_y(image.offset.y);
+				if (image.flags & image_t::flag_y_frozen) note_frozen_image_y(image);
+			}
+		}
 	}
 
 	void set_image_modifier(image_t* image, int modifier) {
@@ -14935,10 +15032,7 @@ struct state_functions {
 				a = *p++;
 				if (noop) break;
 				if (!iscript_unit || (!u_requires_detector(iscript_unit) && !u_cloaked(iscript_unit))) {
-					if (image->offset.y != a) {
-						image->offset.y = a;
-						image->flags |= image_t::flag_redraw;
-					}
+					set_image_offset(image, {image->offset.x, a});
 				}
 				break;
 			case opc_setpos:
@@ -15436,6 +15530,7 @@ struct state_functions {
 		image->frame_index = 0;
 		image->sprite = sprite;
 		image->offset = offset;
+		note_image_offset_y(offset.y);
 		image->modifier_data1 = 0;
 		image->modifier_data2 = 0;
 		image->iscript_state.current_script = nullptr;
@@ -15515,6 +15610,7 @@ struct state_functions {
 			sprite->sprite_type = sprite_type;
 			sprite->flags = 0;
 			sprite->position = pos;
+			st.sprite_render_offsets.frozen_sprites[sprite->index] = false;
 			sprite->visibility_flags = ~0;
 			sprite->elevation_level = 4;
 			sprite->selection_timer = 0;
@@ -16417,6 +16513,13 @@ struct state_functions {
 	}
 
 	void destroy_unit(unit_t* u) {
+		// Scripted removal hides the refinery before dying. Its usual cleanup
+		// restores a neutral geyser in place, so retain that unit and its sprite.
+		if (unit_is_refinery(u)) {
+			if (us_hidden(u)) show_unit(u);
+			destroy_unit_impl(u);
+			return;
+		}
 		unit_t* turret = unit_turret(u);
 		if (turret) {
 			destroy_unit(turret);
@@ -17439,6 +17542,30 @@ struct state_functions {
 		finish_building_unit(u);
 		complete_unit(u);
 		return u;
+	}
+
+	void load_authored_hangar(unit_t* parent, unsigned count) {
+		const bool carrier = unit_is_carrier(parent);
+		if (!carrier && !unit_is_reaver(parent)) return;
+		// Maps can fill a hangar to the upgraded capacity without granting the upgrade.
+		const unsigned capacity = carrier ? 8 : 10;
+		const auto* type = get_unit_type(carrier ? UnitTypes::Protoss_Interceptor : UnitTypes::Protoss_Scarab);
+		for (unsigned i = 0; i != std::min(count, capacity); ++i) {
+			auto* fighter = create_unit(type, parent->sprite->position, parent->owner);
+			if (!fighter) break;
+			fighter->fighter.parent = parent;
+			finish_building_unit(fighter);
+			complete_unit(fighter);
+			hide_unit(fighter);
+			fighter->fighter.is_outside = false;
+			if (carrier) {
+				parent->carrier.inside_units.push_front(*fighter);
+				++parent->carrier.inside_count;
+			} else {
+				parent->reaver.inside_units.push_front(*fighter);
+				++parent->reaver.inside_count;
+			}
+		}
 	}
 
 	void display_last_error_for_player(int player) {
@@ -19602,6 +19729,7 @@ struct state_functions {
 
 	void set_tile_creep(xy_t<size_t> tile_pos, bool has_creep = true) {
 		size_t index = tile_pos.y * game_st.map_tile_width + tile_pos.x;
+		if (bool(st.tiles[index].flags & tile_t::flag_has_creep) != has_creep) ++st.creep_revision;
 		if (has_creep) st.tiles[index].flags |= tile_t::flag_has_creep;
 		else st.tiles[index].flags &= ~tile_t::flag_has_creep;
 
@@ -19943,6 +20071,8 @@ struct state_copier {
 		for (size_t i = 0; i != r.sprites_on_tile_line.size(); ++i) {
 			assemble(r.sprites_on_tile_line[i], st.sprites_on_tile_line[i], &state_copier::sprite);
 		}
+		r.sprite_render_offsets = st.sprite_render_offsets;
+		r.player_vision_revision = st.player_vision_revision;
 
 		assemble(r.bullets_container.free_list, st.bullets_container.free_list, &state_copier::bullet);
 		assemble(r.active_bullets, st.active_bullets, &state_copier::bullet);
@@ -19991,8 +20121,10 @@ struct game_load_functions : state_functions {
 		int resource_type = 0;
 		int starting_minerals = 50;
 		bool create_no_units = false;
+		bool load_preplaced_hangars = false;
 	};
 	setup_info_t setup_info;
+	bool has_preplaced_hangars = false;
 
 	unit_type_t* get_unit_type(UnitTypes id) const {
 		if ((size_t)id >= 228) error("invalid unit id %d", (size_t)id);
@@ -20177,6 +20309,8 @@ struct game_load_functions : state_functions {
 		st.sprites_container = {};
 		st.sprites_on_tile_line.clear();
 		st.sprites_on_tile_line.resize(game_st.map_tile_height);
+		st.sprite_render_offsets = {};
+		++st.player_vision_revision;
 
 		st.images_container = {};
 
@@ -21444,6 +21578,7 @@ struct game_load_functions : state_functions {
 	}
 
 	void load_map_data(uint8_t* data, size_t data_size, std::function<void()> setup_f = {}, bool initial_processing = true) {
+		has_preplaced_hangars = false;
 		game_st.start_location_count=0;
 
 		using data_loading::data_reader_le;
@@ -21806,6 +21941,7 @@ struct game_load_functions : state_functions {
 		tag_funcs["UNIT"] = [&](data_reader_le r) {
 			struct initial_link { uint32_t serial, related; unit_t* unit; };
 			a_vector<initial_link> initial_links;
+			a_vector<std::pair<unit_t*, unsigned>> preplaced_hangars;
 			while (r.left()) {
 
 				int id = r.get<uint32_t>();
@@ -21830,7 +21966,7 @@ struct game_load_functions : state_functions {
 					owner = 8;
 				}
 
-				(void)link; (void)units_in_hangar;
+				(void)link;
 
 				if ((size_t)unit_type_id >= 228) error("UNIT: invalid unit type %d", (int)unit_type_id);
 				if ((size_t)owner >= 12) error("UNIT: invalid owner %d", owner);
@@ -21893,6 +22029,10 @@ struct game_load_functions : state_functions {
 				if (valid_flags & 8 && flags & 8) {
 					make_unit_hallucination(u);
 				}
+				if (use_map_settings && setup_info.load_preplaced_hangars && (valid_properties & 0x20) &&
+					units_in_hangar && (unit_is_carrier(u) || unit_is_reaver(u))) {
+					preplaced_hangars.emplace_back(u, units_in_hangar);
+				}
 				// StarEdit initial-unit flags are part of campaign scripting.
 				// In BW Zerg1 the protected hives and ambush forces rely on them.
 				if (valid_flags & 16) u_set_status_flag(u, unit_t::status_flag_invincible, (flags & 16) != 0);
@@ -21926,6 +22066,11 @@ struct game_load_functions : state_functions {
 					break;
 				}
 			}
+
+			// Keep all placed units and their relationships in map order before
+			// assigning unit slots to hangar contents.
+			for (const auto& hangar : preplaced_hangars) load_authored_hangar(hangar.first, hangar.second);
+			has_preplaced_hangars = !preplaced_hangars.empty() || has_preplaced_hangars;
 
 			for (unit_t* u : ptr(st.visible_units)) {
 				update_unit_sprite(u);
@@ -22261,7 +22406,7 @@ struct string_table_data {
 };
 
 template<typename load_data_file_F>
-void global_init(global_state& st, load_data_file_F&& load_data_file) {
+void global_init(global_state& st, load_data_file_F&& load_data_file, bool load_tilesets = true) {
 
 	auto get_sprite_type = [&](SpriteTypes id) {
 		if ((size_t)id >= 517) error("invalid sprite id %d", (size_t)id);
@@ -22609,16 +22754,38 @@ void global_init(global_state& st, load_data_file_F&& load_data_file) {
 		"badlands", "platform", "install", "AshWorld", "Jungle", "Desert", "Ice", "Twilight"
 	};
 
-	for (size_t i = 0; i != 8; ++i) {
-		load_data_file(st.tileset_vf4[i], format("Tileset/%s.vf4", tileset_names.at(i)));
-		load_data_file(st.tileset_cv5[i], format("Tileset/%s.cv5", tileset_names.at(i)));
+	if (load_tilesets) {
+		for (size_t i = 0; i != 8; ++i) {
+			load_data_file(st.tileset_vf4[i], format("Tileset/%s.vf4", tileset_names.at(i)));
+			load_data_file(st.tileset_cv5[i], format("Tileset/%s.cv5", tileset_names.at(i)));
+		}
 	}
 
 }
 
+template<typename load_data_file_F>
+void ensure_tileset_loaded(global_state& st, size_t tileset_index, load_data_file_F&& load_data_file, bool evict_others = false) {
+	static constexpr std::array<const char*, 8> tileset_names = {
+		"badlands", "platform", "install", "AshWorld", "Jungle", "Desert", "Ice", "Twilight"
+	};
+	if (evict_others) {
+		for (size_t i = 0; i != 8; ++i) {
+			if (i == tileset_index) continue;
+			a_vector<uint8_t>().swap(st.tileset_vf4[i]);
+			a_vector<uint8_t>().swap(st.tileset_cv5[i]);
+		}
+	}
+	if (st.tileset_vf4.at(tileset_index).empty()) {
+		load_data_file(st.tileset_vf4[tileset_index], format("Tileset/%s.vf4", tileset_names.at(tileset_index)));
+	}
+	if (st.tileset_cv5.at(tileset_index).empty()) {
+		load_data_file(st.tileset_cv5[tileset_index], format("Tileset/%s.cv5", tileset_names.at(tileset_index)));
+	}
+}
+
 struct game_player {
 private:
-	std::unique_ptr<global_state> uptr_global_st;
+	std::shared_ptr<global_state> sptr_global_st;
 	std::unique_ptr<game_state> uptr_game_st;
 	std::unique_ptr<state> uptr_st;
 	optional<state_functions> opt_funcs;
@@ -22636,15 +22803,25 @@ public:
 		init(data_loading::data_files_directory(std::move(data_path)));
 	}
 	template<typename load_data_file_F>
-	void init(load_data_file_F&& load_data_file) {
-		uptr_global_st = std::make_unique<global_state>();
+	void init(load_data_file_F&& load_data_file, bool load_tilesets = true) {
+		auto global_st = std::make_shared<global_state>();
+		global_init(*global_st, std::forward<load_data_file_F>(load_data_file), load_tilesets);
+		init_shared(std::move(global_st));
+	}
+	void init_shared(std::shared_ptr<global_state> global_st) {
+		opt_funcs = nullopt;
+		uptr_st.reset();
+		uptr_game_st.reset();
+		sptr_global_st = std::move(global_st);
 		uptr_game_st = std::make_unique<game_state>();
 		uptr_st = std::make_unique<state>();
 		state& st = *uptr_st;
-		st.global = uptr_global_st.get();
+		st.global = sptr_global_st.get();
 		st.game = uptr_game_st.get();
-		global_init(*uptr_global_st, std::forward<load_data_file_F>(load_data_file));
 		set_st(st);
+	}
+	const std::shared_ptr<global_state>& shared_global() const {
+		return sptr_global_st;
 	}
 	void load_map_file(const a_string& filename, bool initial_processing = true) {
 		if (!opt_funcs) error("game_player: not initialized");

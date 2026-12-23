@@ -210,6 +210,8 @@ template<bool default_little_endian = true>
 struct file_reader {
 	a_string filename;
 	FILE* f = nullptr;
+	size_t pos_ = 0;
+	size_t size_ = 0;
 	file_reader() = default;
 	explicit file_reader(a_string filename) {
 		open(std::move(filename));
@@ -219,12 +221,20 @@ struct file_reader {
 	}
 	file_reader(const file_reader&) = delete;
 	file_reader(file_reader&& n) {
+		filename = std::move(n.filename);
 		f = n.f;
+		pos_ = n.pos_;
+		size_ = n.size_;
 		n.f = nullptr;
+		n.pos_ = 0;
+		n.size_ = 0;
 	}
 	file_reader& operator=(const file_reader&) = delete;
 	file_reader& operator=(file_reader&& n) {
+		std::swap(filename, n.filename);
 		std::swap(f, n.f);
+		std::swap(pos_, n.pos_);
+		std::swap(size_, n.size_);
 		return *this;
 	}
 
@@ -233,6 +243,10 @@ struct file_reader {
 		f = fopen(filename.c_str(), "rb");
 		if (!f) error("file_reader: failed to open %s for reading", filename.c_str());
 		this->filename = std::move(filename);
+		fseek(f, 0, SEEK_END);
+		size_ = (size_t)ftell(f);
+		fseek(f, 0, SEEK_SET);
+		pos_ = 0;
 	}
 
 	void get_bytes(uint8_t* dst, size_t n) {
@@ -240,6 +254,7 @@ struct file_reader {
 			if (feof(f)) error("file_reader: %s: attempt to read past end", filename);
 			error("file_reader: %s: read error", filename);
 		}
+		pos_ += n;
 	}
 
 	template<typename T, bool little_endian = default_little_endian>
@@ -266,7 +281,9 @@ struct file_reader {
 	}
 
 	void seek(size_t offset) {
+		if (offset == pos_) return;
 		if ((size_t)(long)offset != offset || fseek(f, (long)offset, SEEK_SET)) error("file_reader: %s: failed to seek to offset %d", filename, offset);
+		pos_ = offset;
 	}
 
 	bool eof() {
@@ -277,34 +294,33 @@ struct file_reader {
 		return size() - tell();
 	}
 	size_t tell() const {
-		return (size_t)ftell(f);
+		return pos_;
 	}
 
-	size_t size() {
-		auto prev_pos = ftell(f);
-		fseek(f, 0, SEEK_END);
-		auto r = ftell(f);
-		fseek(f, prev_pos, SEEK_SET);
-		return r;
+	size_t size() const {
+		return size_;
 	}
 
 };
 
 using crypt_table_t = std::array<uint32_t, 256 * 5>;
-static auto get_crypt_table() {
-	uint32_t n = 0x100001;
-	crypt_table_t crypt_table;
-	auto next = [&]() {
-		n = (n * 125 + 3) % 0x2aaaab;
-		return n & 0xffff;
-	};
-	for (size_t i = 0; i != 256; ++i) {
-		for (size_t i2 = 0; i2 != 5; ++i2) {
-			crypt_table[256 * i2 + i] = next() << 16;
-			crypt_table[256 * i2 + i] |= next();
+static const crypt_table_t& get_crypt_table() {
+	static const crypt_table_t table = []() {
+		uint32_t n = 0x100001;
+		crypt_table_t crypt_table{};
+		auto next = [&]() {
+			n = (n * 125 + 3) % 0x2aaaab;
+			return n & 0xffff;
+		};
+		for (size_t i = 0; i != 256; ++i) {
+			for (size_t i2 = 0; i2 != 5; ++i2) {
+				crypt_table[256 * i2 + i] = next() << 16;
+				crypt_table[256 * i2 + i] |= next();
+			}
 		}
-	}
-	return crypt_table;
+		return crypt_table;
+	}();
+	return table;
 }
 
 template<typename base_reader_T, bool default_little_endian = true>
@@ -837,97 +853,126 @@ size_t decompress_huffman(uint8_t* input, size_t input_size, uint8_t* output, si
 	if (weights_index >= 9) error("decompress_huffman: invalid weights index %d", weights_index);
 	const uint8_t* weights = huffman_weight_tables[weights_index];
 	
-	struct tree_node;
-	using tree_node_iterator = typename a_list<tree_node>::iterator;
 	struct tree_node {
-		tree_node_iterator left;
-		tree_node_iterator parent;
+		uint16_t prev;
+		uint16_t next;
+		uint16_t left;
+		uint16_t parent;
 		int weight;
 		int symbol;
 	};
-	a_list<tree_node> all_nodes;
-	auto end = all_nodes.end();
-	all_nodes.push_back({end, end, 1, 0x101});
-	all_nodes.push_back({end, end, 1, 0x100});
+	std::array<tree_node, 520> nodes;
+	nodes[0] = {0, 0, 0, 0, 0, -1};
+	uint16_t node_count = 1;
+	auto link_before = [&](uint16_t pos, uint16_t idx) {
+		uint16_t p = nodes[pos].prev;
+		nodes[idx].prev = p;
+		nodes[idx].next = pos;
+		nodes[p].next = idx;
+		nodes[pos].prev = idx;
+	};
+	auto unlink = [&](uint16_t idx) {
+		uint16_t p = nodes[idx].prev;
+		uint16_t nx = nodes[idx].next;
+		nodes[p].next = nx;
+		nodes[nx].prev = p;
+	};
+	auto alloc_node = [&](uint16_t left, uint16_t parent, int w, int sym) -> uint16_t {
+		if (node_count >= nodes.size()) error("decompress_huffman: node table overflow");
+		uint16_t idx = node_count++;
+		nodes[idx] = {0, 0, left, parent, w, sym};
+		return idx;
+	};
+	std::array<uint16_t, 260> initial_leaves;
+	size_t leaf_count = 0;
+	initial_leaves[leaf_count++] = alloc_node(0, 0, 1, 0x101);
+	initial_leaves[leaf_count++] = alloc_node(0, 0, 1, 0x100);
 	for (int i = 256; i != 0;) {
 		--i;
 		int w = weights[i];
 		if (w == 0) continue;
-		all_nodes.push_back({end, end, w, i});
+		initial_leaves[leaf_count++] = alloc_node(0, 0, w, i);
 	}
-	
-	all_nodes.sort([&](auto& a, auto& b) {
-		return a.weight < b.weight;
+	std::stable_sort(initial_leaves.begin(), initial_leaves.begin() + leaf_count, [&](uint16_t a, uint16_t b) {
+		return nodes[a].weight < nodes[b].weight;
 	});
-	
-	for (auto a = all_nodes.begin(); a != end;) {
-		auto b = std::next(a);
-		if (b == end) break;
-		
-		int w = a->weight + b->weight;
-		auto it = std::find_if(all_nodes.begin(), all_nodes.end(), [&](auto& v) {
-			return v.weight >= w;
-		});
-		it = all_nodes.insert(it, {a, end, w, -1});
-		
-		a->parent = it;
-		b->parent = it;
-		
-		a = std::next(b);
+	for (size_t i = 0; i < leaf_count; ++i) {
+		link_before(0, initial_leaves[i]);
 	}
-	
-	auto increment_weight = [&](tree_node_iterator n) {
-		for (; n != end; n = n->parent) {
-			++n->weight;
-			int w = n->weight;
-			auto swap_n_next = std::find_if(std::next(n), end, [&](auto& v) {
-				return v.weight >= w;
-			});
-			auto swap_n = std::prev(swap_n_next);
+
+	for (uint16_t a = nodes[0].next; a != 0;) {
+		uint16_t b = nodes[a].next;
+		if (b == 0) break;
+
+		int w = nodes[a].weight + nodes[b].weight;
+		uint16_t it = nodes[0].next;
+		while (it != 0 && nodes[it].weight < w) it = nodes[it].next;
+		uint16_t inserted = alloc_node(a, 0, w, -1);
+		link_before(it, inserted);
+
+		nodes[a].parent = inserted;
+		nodes[b].parent = inserted;
+
+		a = nodes[b].next;
+	}
+
+	auto increment_weight = [&](uint16_t n) {
+		for (; n != 0; n = nodes[n].parent) {
+			++nodes[n].weight;
+			int w = nodes[n].weight;
+			uint16_t swap_n_next = nodes[n].next;
+			while (swap_n_next != 0 && nodes[swap_n_next].weight < w) swap_n_next = nodes[swap_n_next].next;
+			uint16_t swap_n = nodes[swap_n_next].prev;
 			if (swap_n == n) continue;
-			all_nodes.splice(n, all_nodes, swap_n);
-			all_nodes.splice(swap_n_next, all_nodes, n);
-			
-			if (n->parent->left == n) {
-				if (swap_n->parent->left == swap_n) swap_n->parent->left = n;
-				n->parent->left = swap_n;
-			} else if (swap_n->parent->left == swap_n) swap_n->parent->left = n;
-			std::swap(n->parent, swap_n->parent);
+			unlink(swap_n);
+			link_before(n, swap_n);
+			unlink(n);
+			link_before(swap_n_next, n);
+
+			if (nodes[nodes[n].parent].left == n) {
+				if (nodes[nodes[swap_n].parent].left == swap_n) nodes[nodes[swap_n].parent].left = n;
+				nodes[nodes[n].parent].left = swap_n;
+			} else if (nodes[nodes[swap_n].parent].left == swap_n) {
+				nodes[nodes[swap_n].parent].left = n;
+			}
+			std::swap(nodes[n].parent, nodes[swap_n].parent);
 		}
 	};
-	
+
 	size_t out_pos = 0;
-	
+
 	while (out_pos < output_size) {
-		tree_node_iterator n = std::prev(end);
-		while (n->symbol == -1) {
+		uint16_t n = nodes[0].prev;
+		while (nodes[n].symbol == -1) {
 			int bit = r.template get_bits<1>();
-			if (bit == 0) n = n->left;
-			else n = std::next(n->left);
+			if (bit == 0) n = nodes[n].left;
+			else n = nodes[nodes[n].left].next;
 		}
-		if (n->symbol == 256) break;
+		if (nodes[n].symbol == 256) break;
 		uint8_t value;
-		if (n->symbol == 257) {
+		if (nodes[n].symbol == 257) {
 			int symbol = r.template get_bits<8>();
 			value = symbol;
-			
-			n = all_nodes.begin();
-			int n_symbol = n->symbol;
-			
-			n->symbol = -1;
-			
-			all_nodes.push_front({end, n, 1, n_symbol});
-			all_nodes.push_front({end, n, 0, symbol});
-			n->left = all_nodes.begin();
-			n = n->left;
-			
+
+			n = nodes[0].next;
+			int n_symbol = nodes[n].symbol;
+
+			nodes[n].symbol = -1;
+
+			uint16_t right_leaf = alloc_node(0, n, 1, n_symbol);
+			link_before(nodes[0].next, right_leaf);
+			uint16_t left_leaf = alloc_node(0, n, 0, symbol);
+			link_before(nodes[0].next, left_leaf);
+			nodes[n].left = left_leaf;
+			n = left_leaf;
+
 			increment_weight(n);
 			if (weights_index != 0) increment_weight(n);
-			
-		} else value = n->symbol;
+
+		} else value = nodes[n].symbol;
 		output[out_pos] = value;
 		++out_pos;
-		
+
 		if (weights_index == 0) increment_weight(n);
 	}
 	return out_pos;
@@ -1172,7 +1217,7 @@ struct mpq_archive_file_reader {
 
 template<typename base_reader_T, bool default_little_endian = true>
 struct mpq_archive_reader {
-	crypt_table_t crypt_table = get_crypt_table();
+	const crypt_table_t& crypt_table = get_crypt_table();
 	base_reader_T& r;
 
 	size_t sector_size;

@@ -1,0 +1,238 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 24" width="140" height="24">
+  <defs>
+    <!-- Weathered industrial brushed-metal grain -->
+    <filter id="metal-grit" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.14 0.28" numOctaves="3" seed="11" result="noise"/>
+      <feColorMatrix type="matrix" in="noise" result="monoNoise" values="
+        0.22 0 0 0 0
+        0.22 0 0 0 0
+        0.22 0 0 0 0
+        0    0 0 0.28 0"/>
+      <feComposite in="monoNoise" in2="SourceAlpha" operator="in" result="clippedNoise"/>
+      <feBlend in="SourceGraphic" in2="clippedNoise" mode="overlay"/>
+    </filter>
+
+    <!-- Soft deep shadow for layered 3D mechanical depth -->
+    <filter id="claw-shadow" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="4" stdDeviation="3.8" flood-color="#000000" flood-opacity="0.92"/>
+    </filter>
+
+    <!-- Deep moody ruby inner glow -->
+    <filter id="red-glow" x="-6%" y="-25%" width="112%" height="150%">
+      <feGaussianBlur stdDeviation="2.0" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Subtle StarCraft phosphor green CRT glow -->
+    <filter id="green-glow" x="-8%" y="-30%" width="116%" height="160%">
+      <feGaussianBlur stdDeviation="1.6" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" result="softGreen" values="
+        0.18 0    0    0 0
+        0    0.85 0    0 0
+        0    0    0.18 0 0
+        0    0    0    0.65 0"/>
+      <feMerge>
+        <feMergeNode in="softGreen"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Phosphor green text gradient (matched to sampled StarCraft sage/lime) -->
+    <linearGradient id="text-green-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#add18f"/>
+      <stop offset="48%" stop-color="#84bc68"/>
+      <stop offset="100%" stop-color="#60924c"/>
+    </linearGradient>
+
+    <!-- Moody Brood War crimson/blood-red recessed border -->
+    <linearGradient id="red-rim-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#851318"/>
+      <stop offset="50%" stop-color="#5d0c10"/>
+      <stop offset="100%" stop-color="#96181e"/>
+    </linearGradient>
+
+    <!-- Button pitch-black recessed glass face -->
+    <linearGradient id="btn-interior" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0a0203"/>
+      <stop offset="14%" stop-color="#020202"/>
+      <stop offset="86%" stop-color="#020202"/>
+      <stop offset="100%" stop-color="#0c0204"/>
+    </linearGradient>
+
+    <!-- Load Saved TOP metallic rail specular sheen (peak at grid x=247) -->
+    <linearGradient id="ls-top-rail" x1="25%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#222123"/>
+      <stop offset="28%" stop-color="#353234"/>
+      <stop offset="50%" stop-color="#2d2b2d"/>
+      <stop offset="61%" stop-color="#706867"/>
+      <stop offset="67%" stop-color="#b4aba8"/>
+      <stop offset="74%" stop-color="#5b5656"/>
+      <stop offset="87%" stop-color="#333032"/>
+      <stop offset="100%" stop-color="#242224"/>
+    </linearGradient>
+
+    <!-- Load Saved BOTTOM metallic rail specular sheen (peak at grid x=234) -->
+    <linearGradient id="ls-bot-rail" x1="25%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1d1c1e"/>
+      <stop offset="32%" stop-color="#2e2c2e"/>
+      <stop offset="53%" stop-color="#6a6362"/>
+      <stop offset="61%" stop-color="#b2a9a6"/>
+      <stop offset="69%" stop-color="#524d4e"/>
+      <stop offset="85%" stop-color="#2c2a2c"/>
+      <stop offset="100%" stop-color="#1e1c1e"/>
+    </linearGradient>
+
+    <!-- Play Custom TOP metallic rail specular sheen (peak at grid x=201) -->
+    <linearGradient id="pc-top-rail" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#282628"/>
+      <stop offset="26%" stop-color="#333134"/>
+      <stop offset="43%" stop-color="#726b6a"/>
+      <stop offset="50%" stop-color="#b4aba8"/>
+      <stop offset="57%" stop-color="#585354"/>
+      <stop offset="76%" stop-color="#2f2d30"/>
+      <stop offset="100%" stop-color="#222023"/>
+    </linearGradient>
+
+    <!-- Play Custom BOTTOM metallic rail specular sheen (peak at grid x=176) -->
+    <linearGradient id="pc-bot-rail" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#242225"/>
+      <stop offset="29%" stop-color="#323033"/>
+      <stop offset="37%" stop-color="#7c7574"/>
+      <stop offset="42%" stop-color="#b6adaa"/>
+      <stop offset="49%" stop-color="#555052"/>
+      <stop offset="72%" stop-color="#2b292c"/>
+      <stop offset="100%" stop-color="#1f1e20"/>
+    </linearGradient>
+
+    <!-- Heavy weathered Terran armor metal gradients (darker & richer than v1) -->
+    <linearGradient id="armor-top-jaw" x1="0%" y1="0%" x2="18%" y2="100%">
+      <stop offset="0%" stop-color="#686b6f"/>
+      <stop offset="25%" stop-color="#484b4f"/>
+      <stop offset="65%" stop-color="#323438"/>
+      <stop offset="100%" stop-color="#1b1c1f"/>
+    </linearGradient>
+
+    <linearGradient id="armor-top-bevel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#878b90"/>
+      <stop offset="45%" stop-color="#5c6065"/>
+      <stop offset="100%" stop-color="#2f3135"/>
+    </linearGradient>
+
+    <linearGradient id="armor-bot-jaw" x1="0%" y1="0%" x2="12%" y2="100%">
+      <stop offset="0%" stop-color="#4e5156"/>
+      <stop offset="40%" stop-color="#3a3c40"/>
+      <stop offset="80%" stop-color="#25272a"/>
+      <stop offset="100%" stop-color="#141517"/>
+    </linearGradient>
+
+    <linearGradient id="arm-metal-left" x1="0%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#606368"/>
+      <stop offset="35%" stop-color="#3d4044"/>
+      <stop offset="72%" stop-color="#242629"/>
+      <stop offset="100%" stop-color="#121315"/>
+    </linearGradient>
+
+    <linearGradient id="arm-metal-right" x1="15%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#56595e"/>
+      <stop offset="38%" stop-color="#36393d"/>
+      <stop offset="76%" stop-color="#1f2124"/>
+      <stop offset="100%" stop-color="#101113"/>
+    </linearGradient>
+
+    <linearGradient id="arm-channel-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0b0c0e"/>
+      <stop offset="60%" stop-color="#18191c"/>
+      <stop offset="100%" stop-color="#2f3236"/>
+    </linearGradient>
+
+    <!-- 3D Cylindrical/Spherical Servo Knuckle shading (left brighter, right moodier) -->
+    <radialGradient id="knuckle-shell-l" cx="30%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#909498"/>
+      <stop offset="28%" stop-color="#5b5f63"/>
+      <stop offset="56%" stop-color="#2d2f33"/>
+      <stop offset="82%" stop-color="#131416"/>
+      <stop offset="100%" stop-color="#070809"/>
+    </radialGradient>
+
+    <radialGradient id="knuckle-shell-r" cx="32%" cy="24%" r="72%">
+      <stop offset="0%" stop-color="#7c8085"/>
+      <stop offset="30%" stop-color="#4c4f54"/>
+      <stop offset="58%" stop-color="#25272a"/>
+      <stop offset="84%" stop-color="#101113"/>
+      <stop offset="100%" stop-color="#060708"/>
+    </radialGradient>
+
+    <linearGradient id="knuckle-cheek-l" x1="0%" y1="0%" x2="100%" y2="90%">
+      <stop offset="0%" stop-color="#84888c"/>
+      <stop offset="32%" stop-color="#4e5156"/>
+      <stop offset="70%" stop-color="#212326"/>
+      <stop offset="100%" stop-color="#0b0c0e"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-cheek-r" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#585b60"/>
+      <stop offset="40%" stop-color="#2f3236"/>
+      <stop offset="78%" stop-color="#151618"/>
+      <stop offset="100%" stop-color="#08090a"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-vent-rib-top" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2c2e32"/>
+      <stop offset="35%" stop-color="#7c8085"/>
+      <stop offset="68%" stop-color="#55595e"/>
+      <stop offset="100%" stop-color="#1d1f22"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-vent-rib-mid" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#202225"/>
+      <stop offset="35%" stop-color="#5e6267"/>
+      <stop offset="68%" stop-color="#404347"/>
+      <stop offset="100%" stop-color="#151618"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-vent-rib-low" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#131416"/>
+      <stop offset="35%" stop-color="#3e4145"/>
+      <stop offset="68%" stop-color="#282a2e"/>
+      <stop offset="100%" stop-color="#0d0e10"/>
+    </linearGradient>
+
+    <radialGradient id="knuckle-bottom-shade" cx="50%" cy="25%" r="75%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="58%" stop-color="#060708" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#050506" stop-opacity="0.92"/>
+    </radialGradient>
+
+    <linearGradient id="clevis-dark-core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3c3f44"/>
+      <stop offset="48%" stop-color="#222428"/>
+      <stop offset="100%" stop-color="#0c0d0f"/>
+    </linearGradient>
+  
+    <linearGradient id="plain-rail-h" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2c2a2d"/>
+      <stop offset="22%" stop-color="#3a383c"/>
+      <stop offset="48%" stop-color="#7c7575"/>
+      <stop offset="56%" stop-color="#aba29f"/>
+      <stop offset="66%" stop-color="#4e4a4c"/>
+      <stop offset="100%" stop-color="#282629"/>
+    </linearGradient>
+    <linearGradient id="plain-rail-v" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#4c4a4e"/>
+      <stop offset="50%" stop-color="#2e2c2f"/>
+      <stop offset="100%" stop-color="#403e42"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="139" height="23" rx="2" fill="#18181b" stroke="#08090b" stroke-width="1"/>
+  <rect x="1" y="1" width="138" height="2" rx="0.8" fill="url(#plain-rail-h)"/>
+  <rect x="1" y="21" width="138" height="2" rx="0.8" fill="url(#plain-rail-h)"/>
+  <rect x="1" y="2" width="2" height="20" fill="url(#plain-rail-v)"/>
+  <rect x="137" y="2" width="2" height="20" fill="url(#plain-rail-v)"/>
+  <rect x="3" y="3" width="134" height="18" rx="0.8" fill="#030304"/>
+  <rect x="3.5" y="3.5" width="133" height="17" rx="0.8" fill="none" stroke="#5c090e" stroke-width="2.0"/>
+  <rect x="4.0" y="4.0" width="132" height="16" rx="0.6" fill="none" stroke="#c81c22" stroke-width="1.2"/>
+</svg>

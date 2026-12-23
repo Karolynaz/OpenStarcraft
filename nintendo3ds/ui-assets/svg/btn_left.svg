@@ -1,0 +1,303 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="36 24 792 164" width="154" height="38" preserveAspectRatio="none">
+  <defs>
+    <!-- Weathered industrial brushed-metal grain -->
+    <filter id="metal-grit" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.14 0.28" numOctaves="3" seed="11" result="noise"/>
+      <feColorMatrix type="matrix" in="noise" result="monoNoise" values="
+        0.22 0 0 0 0
+        0.22 0 0 0 0
+        0.22 0 0 0 0
+        0    0 0 0.28 0"/>
+      <feComposite in="monoNoise" in2="SourceAlpha" operator="in" result="clippedNoise"/>
+      <feBlend in="SourceGraphic" in2="clippedNoise" mode="overlay"/>
+    </filter>
+
+    <!-- Soft deep shadow for layered 3D mechanical depth -->
+    <filter id="claw-shadow" x="-15%" y="-15%" width="135%" height="135%">
+      <feDropShadow dx="2" dy="4" stdDeviation="3.8" flood-color="#000000" flood-opacity="0.92"/>
+    </filter>
+
+    <!-- Deep moody ruby inner glow -->
+    <filter id="red-glow" x="-6%" y="-25%" width="112%" height="150%">
+      <feGaussianBlur stdDeviation="2.0" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Subtle StarCraft phosphor green CRT glow -->
+    <filter id="green-glow" x="-8%" y="-30%" width="116%" height="160%">
+      <feGaussianBlur stdDeviation="1.6" result="blur"/>
+      <feColorMatrix in="blur" type="matrix" result="softGreen" values="
+        0.18 0    0    0 0
+        0    0.85 0    0 0
+        0    0    0.18 0 0
+        0    0    0    0.65 0"/>
+      <feMerge>
+        <feMergeNode in="softGreen"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Phosphor green text gradient (matched to sampled StarCraft sage/lime) -->
+    <linearGradient id="text-green-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#add18f"/>
+      <stop offset="48%" stop-color="#84bc68"/>
+      <stop offset="100%" stop-color="#60924c"/>
+    </linearGradient>
+
+    <!-- Moody Brood War crimson/blood-red recessed border -->
+    <linearGradient id="red-rim-grad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#851318"/>
+      <stop offset="50%" stop-color="#5d0c10"/>
+      <stop offset="100%" stop-color="#96181e"/>
+    </linearGradient>
+
+    <!-- Button pitch-black recessed glass face -->
+    <linearGradient id="btn-interior" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0a0203"/>
+      <stop offset="14%" stop-color="#020202"/>
+      <stop offset="86%" stop-color="#020202"/>
+      <stop offset="100%" stop-color="#0c0204"/>
+    </linearGradient>
+
+    <!-- Load Saved TOP metallic rail specular sheen (peak at grid x=247) -->
+    <linearGradient id="ls-top-rail" x1="25%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#222123"/>
+      <stop offset="28%" stop-color="#353234"/>
+      <stop offset="50%" stop-color="#2d2b2d"/>
+      <stop offset="61%" stop-color="#706867"/>
+      <stop offset="67%" stop-color="#b4aba8"/>
+      <stop offset="74%" stop-color="#5b5656"/>
+      <stop offset="87%" stop-color="#333032"/>
+      <stop offset="100%" stop-color="#242224"/>
+    </linearGradient>
+
+    <!-- Load Saved BOTTOM metallic rail specular sheen (peak at grid x=234) -->
+    <linearGradient id="ls-bot-rail" x1="25%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1d1c1e"/>
+      <stop offset="32%" stop-color="#2e2c2e"/>
+      <stop offset="53%" stop-color="#6a6362"/>
+      <stop offset="61%" stop-color="#b2a9a6"/>
+      <stop offset="69%" stop-color="#524d4e"/>
+      <stop offset="85%" stop-color="#2c2a2c"/>
+      <stop offset="100%" stop-color="#1e1c1e"/>
+    </linearGradient>
+
+    <!-- Play Custom TOP metallic rail specular sheen (peak at grid x=201) -->
+    <linearGradient id="pc-top-rail" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#282628"/>
+      <stop offset="26%" stop-color="#333134"/>
+      <stop offset="43%" stop-color="#726b6a"/>
+      <stop offset="50%" stop-color="#b4aba8"/>
+      <stop offset="57%" stop-color="#585354"/>
+      <stop offset="76%" stop-color="#2f2d30"/>
+      <stop offset="100%" stop-color="#222023"/>
+    </linearGradient>
+
+    <!-- Play Custom BOTTOM metallic rail specular sheen (peak at grid x=176) -->
+    <linearGradient id="pc-bot-rail" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#242225"/>
+      <stop offset="29%" stop-color="#323033"/>
+      <stop offset="37%" stop-color="#7c7574"/>
+      <stop offset="42%" stop-color="#b6adaa"/>
+      <stop offset="49%" stop-color="#555052"/>
+      <stop offset="72%" stop-color="#2b292c"/>
+      <stop offset="100%" stop-color="#1f1e20"/>
+    </linearGradient>
+
+    <!-- Heavy weathered Terran armor metal gradients (darker & richer than v1) -->
+    <linearGradient id="armor-top-jaw" x1="0%" y1="0%" x2="18%" y2="100%">
+      <stop offset="0%" stop-color="#686b6f"/>
+      <stop offset="25%" stop-color="#484b4f"/>
+      <stop offset="65%" stop-color="#323438"/>
+      <stop offset="100%" stop-color="#1b1c1f"/>
+    </linearGradient>
+
+    <linearGradient id="armor-top-bevel" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#878b90"/>
+      <stop offset="45%" stop-color="#5c6065"/>
+      <stop offset="100%" stop-color="#2f3135"/>
+    </linearGradient>
+
+    <linearGradient id="armor-bot-jaw" x1="0%" y1="0%" x2="12%" y2="100%">
+      <stop offset="0%" stop-color="#4e5156"/>
+      <stop offset="40%" stop-color="#3a3c40"/>
+      <stop offset="80%" stop-color="#25272a"/>
+      <stop offset="100%" stop-color="#141517"/>
+    </linearGradient>
+
+    <linearGradient id="arm-metal-left" x1="0%" y1="0%" x2="75%" y2="100%">
+      <stop offset="0%" stop-color="#606368"/>
+      <stop offset="35%" stop-color="#3d4044"/>
+      <stop offset="72%" stop-color="#242629"/>
+      <stop offset="100%" stop-color="#121315"/>
+    </linearGradient>
+
+    <linearGradient id="arm-metal-right" x1="15%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#56595e"/>
+      <stop offset="38%" stop-color="#36393d"/>
+      <stop offset="76%" stop-color="#1f2124"/>
+      <stop offset="100%" stop-color="#101113"/>
+    </linearGradient>
+
+    <linearGradient id="arm-channel-dark" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0b0c0e"/>
+      <stop offset="60%" stop-color="#18191c"/>
+      <stop offset="100%" stop-color="#2f3236"/>
+    </linearGradient>
+
+    <!-- 3D Cylindrical/Spherical Servo Knuckle shading (left brighter, right moodier) -->
+    <radialGradient id="knuckle-shell-l" cx="30%" cy="22%" r="72%">
+      <stop offset="0%" stop-color="#909498"/>
+      <stop offset="28%" stop-color="#5b5f63"/>
+      <stop offset="56%" stop-color="#2d2f33"/>
+      <stop offset="82%" stop-color="#131416"/>
+      <stop offset="100%" stop-color="#070809"/>
+    </radialGradient>
+
+    <radialGradient id="knuckle-shell-r" cx="32%" cy="24%" r="72%">
+      <stop offset="0%" stop-color="#7c8085"/>
+      <stop offset="30%" stop-color="#4c4f54"/>
+      <stop offset="58%" stop-color="#25272a"/>
+      <stop offset="84%" stop-color="#101113"/>
+      <stop offset="100%" stop-color="#060708"/>
+    </radialGradient>
+
+    <linearGradient id="knuckle-cheek-l" x1="0%" y1="0%" x2="100%" y2="90%">
+      <stop offset="0%" stop-color="#84888c"/>
+      <stop offset="32%" stop-color="#4e5156"/>
+      <stop offset="70%" stop-color="#212326"/>
+      <stop offset="100%" stop-color="#0b0c0e"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-cheek-r" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#585b60"/>
+      <stop offset="40%" stop-color="#2f3236"/>
+      <stop offset="78%" stop-color="#151618"/>
+      <stop offset="100%" stop-color="#08090a"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-vent-rib-top" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#2c2e32"/>
+      <stop offset="35%" stop-color="#7c8085"/>
+      <stop offset="68%" stop-color="#55595e"/>
+      <stop offset="100%" stop-color="#1d1f22"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-vent-rib-mid" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#202225"/>
+      <stop offset="35%" stop-color="#5e6267"/>
+      <stop offset="68%" stop-color="#404347"/>
+      <stop offset="100%" stop-color="#151618"/>
+    </linearGradient>
+
+    <linearGradient id="knuckle-vent-rib-low" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#131416"/>
+      <stop offset="35%" stop-color="#3e4145"/>
+      <stop offset="68%" stop-color="#282a2e"/>
+      <stop offset="100%" stop-color="#0d0e10"/>
+    </linearGradient>
+
+    <radialGradient id="knuckle-bottom-shade" cx="50%" cy="25%" r="75%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="58%" stop-color="#060708" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#050506" stop-opacity="0.92"/>
+    </radialGradient>
+
+    <linearGradient id="clevis-dark-core" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#3c3f44"/>
+      <stop offset="48%" stop-color="#222428"/>
+      <stop offset="100%" stop-color="#0c0d0f"/>
+    </linearGradient>
+  </defs>
+  <g id="btn-left">
+    <g id="ls-claw-arm">
+      <!-- Main angled arm strut -->
+      <path d="M 216.25,71.25 L 161.25,125.5 L 143.75,125.5 L 143.75,116.25 L 122.5,116.25 L 113.75,125.5 L 97.5,125.5 L 85.0,142.5 L 115.0,165.0 L 175.0,161.25 L 225.0,113.75 Z" fill="url(#arm-metal-left)" stroke="#0b0c0e" stroke-width="1.6"/>
+      <path d="M 215.0,73.75 L 162.5,127.5 L 142.0,127.5 L 142.0,118.25 L 123.75,118.25 L 115.0,127.5 L 101.25,127.5 L 103.75,133.75 L 118.75,133.75 L 126.25,124.5 L 139.5,124.5 L 139.5,133.5 L 165.0,133.5 L 217.5,82.0 Z" fill="url(#armor-top-bevel)" opacity="0.65"/>
+      <path d="M 212.5,88.75 L 167.0,134.0 L 123.75,134.0 L 123.75,144.0 L 170.5,144.0 L 217.0,99.5 Z" fill="url(#arm-channel-dark)" stroke="#090a0c" stroke-width="1.0"/>
+      <!-- Subtle top edge highlight -->
+      <polyline points="213.75,73.75 162.0,126.5 143.75,126.5 143.75,117.5 123.25,117.5 114.5,126.5"
+                fill="none" stroke="#8e9399" stroke-width="1.0" opacity="0.48"/>
+      <!-- Deep underside shadow -->
+      <polyline points="223.75,113.75 175.0,160.0 115.0,163.75"
+                fill="none" stroke="#08090a" stroke-width="2.2"/>
+
+      <!-- Heavy beveled armored clevis elbow (cleanly capped on far left) -->
+      <path d="M 110.0,122.5 L 81.25,122.5 L 47.5,156.25 L 38.75,170.0 L 50.0,181.25 L 63.75,181.25 L 78.75,166.25 L 92.5,166.25 L 112.5,185.0 L 136.25,185.0 L 143.75,170.0 L 131.25,152.5 L 111.25,135.0 Z" fill="url(#armor-top-jaw)" stroke="#0a0b0d" stroke-width="1.6"/>
+      <path d="M 108.0,124.5 L 82.5,124.5 L 50.0,157.0 L 42.0,169.5 L 51.25,177.0 L 83.0,145.5 L 107.5,145.5 L 128.75,166.25 L 136.25,166.25 L 128.75,153.75 L 108.75,136.25 Z" fill="url(#armor-top-bevel)" opacity="0.58"/>
+      <path d="M 61.25,168.75 L 81.25,150.0 L 101.25,150.0 L 121.25,170.0 L 121.25,182.5 L 70.0,182.5 Z" fill="url(#clevis-dark-core)" stroke="#090a0c" stroke-width="1.2"/>
+      <!-- Armored clamp rib & dark bevel detail inside clevis -->
+      <polyline points="108.0,124.5 82.0,124.5 49.0,157.0 40.5,169.5"
+                fill="none" stroke="#969aa0" stroke-width="1.0" opacity="0.48"/>
+      <polygon points="75.0,161.25 96.25,161.25 107.5,172.5 86.25,172.5"
+               fill="#151619" stroke="#484b50" stroke-width="0.9"/>
+      <line x1="80.0" y1="127.5" x2="91.25" y2="143.75" stroke="#0b0c0e" stroke-width="1.8"/>
+      <line x1="82.5" y1="127.5" x2="93.75" y2="143.75" stroke="#6c7075" stroke-width="0.9" opacity="0.45"/>
+    </g>
+    <g id="ls-button-body">
+      <path d="M 255.0,55.0 L 280.0,41.0 L 330.0,41.0 L 347.5,55.0 L 812.5,55.0 Q 825.0,55.0 825.0,67.5 L 825.0,130.0 Q 825.0,142.5 812.5,142.5 L 347.5,142.5 L 335.0,149.0 L 260.0,149.0 L 250.0,138.0 Z" fill="#222123" stroke="#0b0b0d" stroke-width="2.0"/>
+      <path d="M 345.0,55.0 L 812.5,55.0 Q 825.0,55.0 825.0,67.5 L 817.0,67.5 Q 817.0,63.0 811.25,63.0 L 342.5,63.0 Z" fill="url(#ls-top-rail)"/>
+      <path d="M 342.5,134.5 L 811.25,134.5 Q 817.0,134.5 817.0,128.5 L 825.0,128.5 Q 825.0,142.5 812.5,142.5 L 345.0,142.5 Z" fill="url(#ls-bot-rail)"/>
+      <path d="M 817.0,66.0 L 825.0,66.0 L 825.0,131.0 L 817.0,131.0 Z" fill="#3b383a"/>
+      <path d="M 262.5,62.0 L 283.75,48.0 L 327.5,48.0 L 343.75,63.0 L 811.25,63.0 Q 818.0,63.0 818.0,70.0 L 818.0,127.5 Q 818.0,134.5 811.25,134.5 L 345.0,134.5 L 335.0,141.5 L 265.0,141.5 Z" fill="#030304"/>
+      <path d="M 265.5,64.5 L 285.0,51.0 L 326.25,51.0 L 342.5,66.0 L 810.0,66.0 Q 814.5,66.0 814.5,71.0 L 814.5,126.5 Q 814.5,131.5 810.0,131.5 L 343.75,131.5 L 333.75,138.0 L 267.5,138.0 Z" fill="none" stroke="#5c090e" stroke-width="8.4" stroke-linejoin="miter"/>
+      <path d="M 265.5,64.5 L 285.0,51.0 L 326.25,51.0 L 342.5,66.0 L 810.0,66.0 Q 814.5,66.0 814.5,71.0 L 814.5,126.5 Q 814.5,131.5 810.0,131.5 L 343.75,131.5 L 333.75,138.0 L 267.5,138.0 Z" fill="none" stroke="#c81c22" stroke-width="5.6" stroke-linejoin="miter"/>
+    </g>
+    <g id="ls-claw-jaws">
+      <path d="M 222.5,62.5 L 255.0,28.75 L 342.5,28.75 L 362.5,42.5 L 410.0,42.5 L 422.5,52.5 L 442.5,52.5 L 452.5,62.5 L 347.5,62.5 L 330.0,45.0 L 280.0,45.0 L 260.0,62.5 Z" fill="url(#armor-top-jaw)" stroke="#0c0d0f" stroke-width="1.5"/>
+      <path d="M 226.25,61.25 L 256.25,30.5 L 341.25,30.5 L 361.25,44.0 L 408.75,44.0 L 421.25,54.0 L 441.25,54.0 L 447.5,60.0 L 440.0,58.0 L 418.75,58.0 L 406.25,48.25 L 358.75,48.25 L 338.75,36.5 L 260.0,36.5 L 236.25,61.25 Z" fill="url(#armor-top-bevel)" opacity="0.62"/>
+      <path d="M 260.0,62.5 L 280.0,45.0 L 330.0,45.0 L 347.5,62.5 L 347.5,58.25 L 332.0,41.5 L 278.25,41.5 L 256.25,60.0 Z" fill="#17181b" opacity="0.90"/>
+      <polyline points="225.0,61.25 255.5,30.0 342.0,30.0 362.0,43.5 409.5,43.5 422.0,53.5 442.0,53.5 451.25,61.5"
+                fill="none" stroke="#9aa0a6" stroke-width="1.0" opacity="0.45"/>
+      <!-- Panel seam cuts -->
+      <line x1="292.5" y1="31.25" x2="277.5" y2="45.0" stroke="#0c0d0f" stroke-width="2.0"/>
+      <line x1="295.0" y1="31.25" x2="280.0" y2="45.0" stroke="#6e7277" stroke-width="0.9" opacity="0.5"/>
+      <line x1="345.0" y1="32.5" x2="335.0" y2="46.25" stroke="#0c0d0f" stroke-width="1.8"/>
+      <line x1="347.5" y1="32.5" x2="337.5" y2="46.25" stroke="#63676c" stroke-width="0.9" opacity="0.45"/>
+      <line x1="360.0" y1="48.25" x2="405.0" y2="48.25" stroke="#121315" stroke-width="1.4"/>
+
+      <!-- Lower jaw under-clamp -->
+      <path d="M 235.0,137.5 L 257.5,158.75 L 372.5,158.75 L 395.0,136.25 L 347.5,136.25 L 335.0,143.75 L 260.0,143.75 Z" fill="url(#armor-bot-jaw)" stroke="#0a0b0d" stroke-width="1.5"/>
+      <path d="M 260.0,157.0 L 371.25,157.0 L 391.25,137.0 L 383.75,137.0 L 367.5,152.5 L 263.75,152.5 Z" fill="#1b1d20" opacity="0.88"/>
+      <path d="M 260.0,143.75 L 335.0,143.75 L 347.5,136.25 L 390.0,136.25 L 386.25,140.5 L 348.75,140.5 L 336.25,148.0 L 257.5,148.0 Z" fill="#62666b" opacity="0.38"/>
+      <line x1="340.0" y1="141.25" x2="327.5" y2="157.5" stroke="#0c0d0f" stroke-width="2.0"/>
+      <line x1="342.5" y1="141.25" x2="330.0" y2="157.5" stroke="#65696e" stroke-width="0.9" opacity="0.45"/>
+      <polyline points="258.75,157.5 372.0,157.5 393.75,137.0"
+                fill="none" stroke="#6f7378" stroke-width="1.0" opacity="0.40"/>
+    </g>
+    <g id="ls-knuckle">
+      <clipPath id="ls-knuckle-clip"><circle cx="246.2" cy="97.5" r="41.2"/></clipPath>
+      <circle cx="246.2" cy="97.5" r="43.6" fill="#070809"/>
+      <g clip-path="url(#ls-knuckle-clip)">
+        <circle cx="246.2" cy="97.5" r="41.2" fill="url(#knuckle-shell-l)"/>
+        <path d="M 205.0,56.2 L 226.0,56.2 Q 220.3,97.5 226.0,138.8 L 205.0,138.8 Z" fill="url(#knuckle-cheek-l)"/>
+        <path d="M 266.5,56.2 L 287.5,56.2 L 287.5,138.8 L 266.5,138.8 Q 272.2,97.5 266.5,56.2 Z" fill="url(#knuckle-cheek-r)"/>
+        <path d="M 226.0,56.2 Q 220.3,97.5 226.0,138.8" fill="none" stroke="#08090a" stroke-width="2.4"/>
+        <path d="M 223.8,65.3 Q 218.1,97.5 223.8,120.2" fill="none" stroke="#7c8085" stroke-width="1.3" opacity="0.45"/>
+        <path d="M 266.5,56.2 Q 272.2,97.5 266.5,138.8" fill="none" stroke="#08090a" stroke-width="2.4"/>
+        <rect x="228.1" y="67.8" width="36.3" height="42.9" rx="2" fill="#070809"/>
+        <rect x="227.1" y="57.1" width="38.3" height="12.4" fill="url(#knuckle-vent-rib-top)"/>
+        <rect x="229.6" y="69.5" width="33.3" height="5.8" rx="1.2" fill="#040506"/>
+        <line x1="230.6" y1="75.9" x2="261.9" y2="75.9" stroke="#55595e" stroke-width="0.9" opacity="0.45"/>
+        <rect x="229.6" y="80.2" width="33.3" height="5.8" rx="1.2" fill="#040506"/>
+        <line x1="230.6" y1="86.7" x2="261.9" y2="86.7" stroke="#55595e" stroke-width="0.9" opacity="0.45"/>
+        <rect x="229.6" y="90.9" width="33.3" height="6.2" rx="1.2" fill="#040506"/>
+        <line x1="230.6" y1="97.8" x2="261.9" y2="97.8" stroke="#55595e" stroke-width="0.9" opacity="0.45"/>
+        <rect x="229.6" y="102.0" width="33.3" height="5.8" rx="1.2" fill="#040506"/>
+        <line x1="230.6" y1="108.5" x2="261.9" y2="108.5" stroke="#55595e" stroke-width="0.9" opacity="0.45"/>
+        <rect x="229.1" y="75.2" width="34.3" height="5.0" rx="1.2" fill="url(#knuckle-vent-rib-top)"/>
+        <rect x="229.1" y="86.0" width="34.3" height="5.0" rx="1.2" fill="url(#knuckle-vent-rib-mid)"/>
+        <rect x="229.1" y="97.1" width="34.3" height="5.0" rx="1.2" fill="url(#knuckle-vent-rib-low)"/>
+        <rect x="205.0" y="109.0" width="82.5" height="9.1" fill="#1c1e21" stroke="#08090a" stroke-width="1.3"/>
+        <circle cx="246.2" cy="97.5" r="41.2" fill="url(#knuckle-bottom-shade)"/>
+        <path d="M 205.0,114.0 Q 246.2,107.4 287.5,114.0 L 287.5,138.8 L 205.0,138.8 Z" fill="#060708" opacity="0.72"/>
+        <path d="M 210.8,90.1 A 36.3,36.3 0 0 1 260.7,63.7" fill="none" stroke="#b0b4b9" stroke-width="2.4" stroke-linecap="round" opacity="0.30"/>
+      </g>
+      <circle cx="246.2" cy="97.5" r="41.2" fill="none" stroke="#141518" stroke-width="1.6"/>
+    </g>
+  </g>
+</svg>

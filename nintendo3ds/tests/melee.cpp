@@ -70,7 +70,10 @@ static void eviction_test(const std::string& path,std::vector<unsigned char> byt
  for(unsigned id=0;id<600;++id)for(unsigned px=0;px<1024;++px)put(offset+id*2048+px*2,id*2+1,2);
  {std::ofstream file(path,std::ios::binary);file.write((const char*)bytes.data(),bytes.size());assert(file.good());}
  Graphics g;assert(g.load(path.c_str(),signature));unsigned checked=0;
- for(unsigned trip=0;trip<2;++trip)for(unsigned y=0;y<3800;y+=224)for(unsigned x=0;x<3600;x+=320){fake::draws.clear();g.terrain(x,y);g.minimap(0,0,115,108);assert(g.ready());
+ auto check_view=[&](unsigned x,unsigned y){
+  fake::draws.clear();g.terrain(x,y);g.minimap(0,0,115,108);assert(g.ready());
+  const auto columns=std::min(128u,(x+431)/32)-x/32,rows=std::min(128u,(y+271)/32)-y/32;
+  assert(fake::draws.size()==columns*rows+1);
   for(const auto& draw:fake::draws){const unsigned rx=unsigned(std::lround(draw.sub.left*512)),ry=unsigned(std::lround((1-draw.sub.top)*512));
    for(unsigned row: {0u,15u,31u})for(unsigned col: {0u,15u,31u}){unsigned expected;
     if(draw.sub.width==128)expected=data_loading::value_at<uint16_t,true>(bytes.data()+24+128*128*4+(row*128+col)*2);
@@ -79,8 +82,13 @@ static void eviction_test(const std::string& path,std::vector<unsigned char> byt
     assert(static_cast<const uint16_t*>(draw.tex->data)[((py/8)*64+px/8)*64+m]==expected);++checked;
    }
   }
- }
- printf("600-tile bank / 496 resident slots / repeated eviction and minimap protection: %u pixel checks PASS\n",checked);
+ };
+ for(unsigned trip=0;trip<2;++trip)for(unsigned y=0;y<3800;y+=224)for(unsigned x=0;x<3600;x+=320)check_view(x,y);
+ // Scroll diagonally in both directions, then jump to the opposite corner.
+ for(unsigned offset=0;offset<640;offset+=16)check_view(offset,offset);
+ for(unsigned offset=640;offset>0;offset-=16)check_view(offset,offset);
+ check_view(128*32-400,128*32-240);
+ printf("600-tile bank / 496 resident slots / eviction, scrolling, minimap jumps: %u pixel checks PASS\n",checked);
 }
 static void three_side_test(const char* root,const char* map){
  Engine engine;MatchSetup setup;setup.enabled=true;setup.difficulty=AiDifficulty::medium;setup.races={{1,0,2}};
@@ -98,7 +106,9 @@ int main(int argc,char** argv){assert(argc>=3 && argc<=5);const std::string fold
   for(unsigned row: {0u,7u,16u,31u})for(unsigned col: {0u,7u,16u,31u}){unsigned expected=0;if(draw.sub.width==128)expected=data_loading::value_at<uint16_t,true>(encoded.data()+24+128*128*4+(row*128+col)*2);else {const unsigned wx=unsigned(int(draw.x)+int(x)),wy=unsigned(int(draw.y)+int(y));const auto id=dword(24+(wy/32*128+wx/32)*4);expected=data_loading::value_at<uint16_t,true>(encoded.data()+data_offset+id*2048+(row*32+col)*2);}const unsigned px=rx+col,py=ry+row,m=(px&1)|((py&1)<<1)|((px&2)<<1)|((py&2)<<2)|((px&4)<<2)|((py&4)<<3);assert(static_cast<const uint16_t*>(draw.tex->data)[((py/8)*64+px/8)*64+m]==expected);}
  }}g.fog(e,3500,3500);g.fog_minimap(e,0,0,115,108);}
  assert(fake::allocations==0);eviction_test(cache,encoded,e.terrain_signature());assert(fake::allocations==0);
- save(path,fixture(argv[2],256,false));assert(!e.load(argv[1],path.c_str(),Scenario::versus_ai,&setup));assert(std::strstr(e.error(),"128"));
+ save(path,fixture(argv[2],256,false));assert(e.load(argv[1],path.c_str(),Scenario::versus_ai,&setup));
+ assert(e.snapshot().width==256 && e.snapshot().height==256);
+ save(path,fixture(argv[2],257,false));assert(!e.load(argv[1],path.c_str(),Scenario::versus_ai,&setup));assert(std::strstr(e.error(),"256"));
  knowledge_test(argv[1],argv[2]);
  for(auto difficulty: {AiDifficulty::easy,AiDifficulty::medium})for(unsigned race: {1u,2u,0u})ai_test(argv[1],argv[2],race,difficulty);
  if(argc>=4)for(unsigned race: {1u,2u,0u})ai_test(argv[1],argv[3],race,AiDifficulty::medium,true);
