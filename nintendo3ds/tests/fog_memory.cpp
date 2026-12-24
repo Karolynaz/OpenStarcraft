@@ -21,7 +21,7 @@ int main(int argc,char** argv){
  port3ds::detail::FogMemory memory;memory.reset();memory.update(f);
  port3ds::UnitView markers[128];assert(memory.markers(markers,128)==0);
  assert(memory.creep(position.x/32,position.y/32));
- nexus->sprite->visibility_flags&=~1;st.tiles[index].visible|=1;f.set_tile_creep({size_t(position.x/32),size_t(position.y/32)},false);memory.update(f);
+ nexus->sprite->visibility_flags&=~1;st.tiles[index].visible|=1;st.invalidate_player_vision();f.set_tile_creep({size_t(position.x/32),size_t(position.y/32)},false);memory.update(f);
  assert(memory.creep(position.x/32,position.y/32));assert(memory.markers(markers,128)==1);
  port3ds::SpriteView before[128],after[128];const auto n=memory.images(before,128,position.x-200,position.y-120,f);assert(n>0);
  // Unobserved destruction must not erase the last-seen building or creep.
@@ -30,7 +30,7 @@ int main(int argc,char** argv){
  for(unsigned i=0;i<n;++i){assert(before[i].image==after[i].image && before[i].frame==after[i].frame && before[i].x==after[i].x && before[i].y==after[i].y);}
  assert(memory.creep(position.x/32,position.y/32));
  // Revisiting the now-empty footprint clears both memories, not before.
- st.tiles[index].visible&=~1;memory.update(f);assert(memory.markers(markers,128)==0 && !memory.creep(position.x/32,position.y/32));
+ st.tiles[index].visible&=~1;st.invalidate_player_vision();memory.update(f);assert(memory.markers(markers,128)==0 && !memory.creep(position.x/32,position.y/32));
  memory.reset();assert(memory.markers(markers,128)==0);
  // Cross-check remembered creep against a full scan while tile changes and
  // visibility updates occur independently, including hidden changes that revert.
@@ -44,6 +44,7 @@ int main(int argc,char** argv){
    f.set_tile_creep({x,y},!(st.tiles[y*w+x].flags&tile_t::flag_has_creep));
   }
   for(unsigned j=0;j<32;++j)st.tiles[next()%st.tiles.size()].visible^=1;
+  st.invalidate_player_vision();
   memory.update(f);
   for(size_t i=0;i<expected.size();++i){
    if(!(st.tiles[i].visible&1))expected[i]=(st.tiles[i].flags&tile_t::flag_has_creep)!=0;

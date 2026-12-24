@@ -347,13 +347,9 @@ void Engine::unload() {
 }
 bool Engine::load(const char* data_root, const char* map_path, Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress) {
     const bool scripted=campaign::scenario(unsigned(scenario)) || (setup && setup->enabled && setup->game_type==2);
-    auto rules=scripted?savegame::Rules::staggered_campaign:savegame::Rules::current;
+    auto rules=scripted?savegame::Rules::lively_campaign:savegame::Rules::current;
     if(!scripted && setup && setup->enabled)rules=savegame::Rules::melee_contacts;
-    if(scenario==Scenario::bw_zerg_bonus)rules=savegame::Rules::staggered_dark_origin;
-#ifdef OPENBW_MAC_LOBBY
-    if(rules==savegame::Rules::staggered_campaign)rules=savegame::Rules::lively_campaign;
-    if(rules==savegame::Rules::staggered_dark_origin)rules=savegame::Rules::lively_dark_origin;
-#endif
+    if(scenario==Scenario::bw_zerg_bonus)rules=savegame::Rules::lively_dark_origin;
     return load_with_rules(data_root,map_path,scenario,setup,progress,rules);
 }
 bool Engine::load_with_rules(const char* data_root,const char* map_path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules,const std::vector<std::uint8_t>* saved_map) {
@@ -1670,6 +1666,7 @@ unsigned Engine::Impl::options_for_unit(OptionPage page,MenuOption* output,unsig
         case OptionKind::land:order_icon(Orders::BuildingLand);break;
         case OptionKind::unload:order_icon(Orders::Unload);break;
         case OptionKind::merge:o.icon=unsigned(f.get_tech_type(id?TechTypes::Dark_Archon_Meld:TechTypes::Archon_Warp)->icon);break;
+        case OptionKind::cancel:o.icon=236;break;
         case OptionKind::larvae:o.icon=unsigned(UnitTypes::Zerg_Larva);break;
         case OptionKind::nydus:o.icon=unsigned(UnitTypes::Zerg_Nydus_Canal);break;
         case OptionKind::rally:o.icon=286;break; // cmdicons.grp rally flag
@@ -2466,7 +2463,12 @@ std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int
     // The fixed native sprite pool bounds this scratch without frame allocation.
     bool undetected[2500];
     if(impl_->fog)std::fill_n(undetected,2500,false);
-    if(impl_->fog)for(const auto* unit:ptr(st.visible_units))if(!player_sees(impl_->player->funcs(),unit)){
+    bool carriers=false;
+    for(const auto* unit:ptr(st.visible_units)){
+        if(funcs.ut_worker(unit) && unit->worker.powerup)carriers=true;
+        // Sprites out of sight are skipped below, so units without a turret
+        // matter here only while they can hide from detection.
+        if(!impl_->fog || unit->owner==0 || (!unit->subunit && !funcs.u_cloaked(unit) && !funcs.u_requires_detector(unit)) || player_sees(funcs,unit))continue;
         if(unit->sprite->index<2500)undetected[unit->sprite->index]=true;
         if(unit->subunit && unit->subunit->sprite->index<2500)undetected[unit->subunit->sprite->index]=true;
     }
@@ -2514,7 +2516,7 @@ std::size_t Engine::visible_images(SpriteView* output, std::size_t capacity, int
     // but no attached image was being drawn: the SCV appeared empty-handed.
     // Draw the original artefact image above its carrier without exposing a
     // second selectable unit, moving the hidden unit or mutating game state.
-    for(const auto* carrier:ptr(st.visible_units)){
+    if(carriers)for(const auto* carrier:ptr(st.visible_units)){
         if(!funcs.ut_worker(carrier) || funcs.unit_dead(carrier) || funcs.us_hidden(carrier) || (impl_->fog && !player_sees(funcs,carrier)))continue;
         const auto* item=carrier->worker.powerup;if(!item || !item->sprite || !funcs.is_campaign_powerup(item) || !funcs.us_hidden(item))continue;
         const auto& sprite=*carrier->sprite;const auto shift=sprite.position-item->sprite->position-xy(0,12);

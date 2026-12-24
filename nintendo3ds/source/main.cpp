@@ -5,6 +5,7 @@
 #include "graphics.h"
 #include "scheduler.h"
 #include "frame_pacer.h"
+#include "redraw_gate.h"
 #include "input.h"
 #include "ability_controls.h"
 #include "command_grid.h"
@@ -277,6 +278,8 @@ int main() {
         sound.set_volume(front.music_volume,front.effects_volume);
         port3ds::Scheduler scheduler;
         port3ds::FramePacer frame_pacer;
+        port3ds::RedrawGate redraw;
+        u64 skipped_us=0;
         unsigned render_interval=1,calm_seconds=0,busy_seconds=0;
         port3ds::Controls controls;
         unsigned scenario = unsigned(launch_scenario), loaded_scenario = scenario;
@@ -899,6 +902,22 @@ int main() {
             }
             auto portrait=front.show_portraits && !watching && menu!=Menu::result?engine.portrait():port3ds::SpriteView{};
             if(portrait.image)portrait.frame+=110*(1+(state.frame/3)%16);
+            const port3ds::RedrawGate::View redraw_view{engine.view_revision(),controls.camera_x,controls.camera_y,controls.zoom(),
+                controls.cursor_x,controls.cursor_y,
+                unsigned(menu)|choice<<5|ability_page<<11|catalogue_page<<15|unsigned(option_page)<<19|unsigned(production_focus)<<24|
+                unsigned(placing)<<25|unsigned(attacking)<<26|unsigned(paused)<<27};
+            const bool must_draw=menu==Menu::result || overlay(menu) || pending_load || warming || !engine.ready() || !graphics.ready();
+            const bool draw_panel=must_draw || redraw.panel(redraw_view,(hidKeysDown()|hidKeysUp()|(hidKeysHeld()&KEY_TOUCH))!=0,sample_time);
+            if(!must_draw && !redraw.frame(redraw_view,(hidKeysDown()|hidKeysHeld()|hidKeysUp())!=0,sample_time)){
+                // Nothing on either screen would change: leave the CPU to the
+                // simulation and wait for the next refresh.
+                const u64 skip_begin=now_us();
+                C3D_FrameSync();
+                skipped_us+=now_us()-skip_begin;
+                ticks+=frame_ticks;tick_sum+=simulation_us;tick_max=std::max(tick_max,double(frame_tick_max));
+                continue;
+            }
+            redraw.drawn(redraw_view,draw_panel,sample_time);
             const u64 render_begin=log?now_us():0;
             if(menu!=Menu::result && marker_revision!=engine.view_revision()){
                 marker_count=engine.visible_markers(units,unit_view_capacity);
@@ -1006,6 +1025,7 @@ int main() {
                 const auto& objectives=engine.campaign_objectives();
                 if(state.campaign || !objectives.empty())objectives_panel.draw(objectives,hud_buf);
             }
+            if(draw_panel){
             C2D_TargetClear(bottom, bg); C2D_SceneBegin(bottom);
             hud_art.draw("hud",0,0);
             char clock[20];const unsigned seconds=state.countdown_active?state.countdown_seconds:state.frame/24;std::snprintf(clock,sizeof clock,"%s%02lu:%02lu",state.countdown_active?"T-":"",static_cast<unsigned long>(seconds/60),static_cast<unsigned long>(seconds%60));
@@ -1082,25 +1102,24 @@ int main() {
             if(overlay(menu)){
                 C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,155));
                 const auto panel=port3ds::PauseMenu::panel(menu_count());
-                C2D_DrawRectSolid(panel.x,panel.y,0,panel.w,panel.h,C2D_Color32(9,16,30,245));
-                port3ds::ui_border(panel,C2D_Color32(88,102,130,255));
-                port3ds::ui_border({panel.x+3,panel.y+3,panel.w-6,panel.h-6},C2D_Color32(36,58,170,255));
+                port3ds::button_skin().panel(panel);
                 const char* heading=menu==Menu::save_slots?"Save Game":menu==Menu::load_slots?"Load Game":menu==Menu::system?"Game Menu":menu==Menu::options?"Options":menu==Menu::dev?"Dev Menu":menu==Menu::ai_tests?"AI tests":menu==Menu::scenarios?"Test scenarios":menu==Menu::legacy?"More scenarios":menu==Menu::notice?notice_title:menu==Menu::end_confirm?"End this game?":action;
                 port3ds::ui_text(hud_buf,heading,160,panel.y+11,.63f,white,true);
                 if(menu==Menu::notice){
                     port3ds::ui_limited(hud_buf,notice_message,40,100,.49f,240,4,white);
                 }
                 for(unsigned i=0;i<menu_count();++i){const auto r=port3ds::PauseMenu::row(i,menu_count());
-                    C2D_DrawRectSolid(r.x,r.y,0,r.w,r.h,C2D_Color32(8,16,35,240));
-                    port3ds::ui_border(r,i==choice?C2D_Color32(245,225,75,255):C2D_Color32(56,89,171,255));
-                    port3ds::ui_border({r.x+2,r.y+2,r.w-4,r.h-4},C2D_Color32(30,55,125,255));
-                    const bool slots=menu==Menu::save_slots || menu==Menu::load_slots;const float size=slots?.43f:menu_count()>6?.49f:.55f;float w,h;C2D_TextGetDimensions(&menu_rows[i],size,size,&w,&h);
-                    const auto color=slots && menu==Menu::load_slots && !save_slots.slots[i].available?C2D_Color32(90,100,115,255):i==choice?C2D_Color32(245,240,110,255):white;
+                    const bool slots=menu==Menu::save_slots || menu==Menu::load_slots;
+                    const bool empty=menu==Menu::load_slots && !save_slots.slots[i].available;
+                    port3ds::button_skin().face(r,empty?port3ds::ButtonSkin::off:i==choice?port3ds::ButtonSkin::hot:port3ds::ButtonSkin::normal);
+                    const float size=slots?.43f:menu_count()>6?.49f:.55f;float w,h;C2D_TextGetDimensions(&menu_rows[i],size,size,&w,&h);
+                    const auto color=empty?C2D_Color32(92,102,116,255):i==choice?C2D_Color32(214,255,140,255):C2D_Color32(126,214,72,255);
                     if(slots){const auto& slot=save_slots.slots[i];const auto& label=port3ds::ui_fits(slot.label.c_str(),size,r.w-12)?slot.label:slot.short_label;port3ds::ui_centered(hud_buf,label.c_str(),r,size,color);}
                     else C2D_DrawText(&menu_rows[i],C2D_WithColor,r.x+(r.w-w)/2,r.y+(r.h-h)/2+1.5f,0,size,size,color);
                 }
                 graphics.cursor(engine.cursor_image(port3ds::CursorKind::arrow,now-cursor_since),menu_x,menu_y,engine);
             }
+            } // Unchanged bottom screens keep their last picture.
             } // World and pause UI are replaced by the result screens.
             if((pending_load || warming) && !front.briefing_loading){
                 C2D_SceneBegin(top);C2D_DrawRectSolid(0,0,0,400,240,C2D_Color32(0,0,0,255));
@@ -1116,12 +1135,13 @@ int main() {
             tick_max=std::max(tick_max,double(frame_tick_max));
             gpu_wait_sum+=frame_began-gpu_wait_begin;
             if(last_present) {
-                const u64 frame_us=render_end-last_present;
+                const u64 frame_us=render_end-last_present-std::min(skipped_us,render_end-last_present);
                 frames_over_33ms+=frame_us>33000;
                 frames_over_50ms+=frame_us>50000;
                 busy_sum+=frame_us>sync_us?frame_us-sync_us:0;++busy_frames;
             }
             last_present=render_end;
+            skipped_us=0;
             ++renders;
             if(warming) {
                 // The first present can include GPU uploads and SD cache work.
@@ -1157,6 +1177,6 @@ int main() {
     if (R_SUCCEEDED(audio)) ndspExit();
     aptUnhook(&cookie);
     C2D_TextBufDelete(text_buf);
-    C2D_Fini(); C3D_Fini(); gfxExit();
+    port3ds::button_skin().clear();C2D_Fini(); C3D_Fini(); gfxExit();
     return 0;
 }

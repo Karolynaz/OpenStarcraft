@@ -48,7 +48,7 @@ int main(){using namespace port3ds;
  // Title menu: Options holds the language; the chevrons slide between the episode pages.
  f.activate(4);assert(f.dialog==Frontend::Dialog::options);f.activate(161);f.activate(32);assert(f.language==1 && f.dialog==Frontend::Dialog::none);
  assert(f.page==1);f.activate(157);assert(f.page==0);f.advance(1);assert(f.hit(160,100)==151 && f.hit(56,100)==150 && f.hit(306,86)==156);f.activate(156);assert(f.page==1 && f.hit(160,100)<0);f.advance(1);assert(f.hit(160,100)==154);f.activate(157);f.advance(1);
- f.x=160;f.y=100;f.hover=f.hit(160,100);assert(f.hover==151);f.direction(1);assert(f.hover==152);f.direction(1);assert(f.page==1);f.advance(1);f.hover=f.hit(int(f.x),int(f.y));assert(f.hover==153);f.direction(2);assert(f.hover==5);f.direction(2);assert(f.hover==3);f.direction(1);assert(f.hover==4);f.direction(0);assert(f.hover==155);f.page=0;f.advance(1);
+ f.x=160;f.y=100;f.hover=f.hit(160,100);assert(f.hover==151);f.direction(1);assert(f.hover==152);f.direction(1);assert(f.page==1);f.advance(1);f.hover=f.hit(int(f.x),int(f.y));assert(f.hover==153);f.direction(2);assert(f.hover==5);f.direction(1);assert(f.hover==3);f.direction(1);assert(f.hover==4);f.direction(0);assert(f.hover==155);f.page=0;f.advance(1);
  f.brood=false;f.save();Frontend saved;saved.init(root.c_str());assert(!saved.brood && saved.language==1 && saved.page==0 && !saved.save_failed);
  assert(saved.music_volume==100 && saved.effects_volume==100);
  f.music_volume=30;f.effects_volume=60;f.save();

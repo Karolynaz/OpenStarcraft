@@ -3,8 +3,7 @@
 #include "result_art.h"
 namespace port3ds {
 inline void draw_result_panel(const char* title,C2D_TextBuf text){
- C2D_DrawRectSolid(12,12,0,376,216,C2D_Color32(5,10,20,225));
- ui_border({12,12,376,216},C2D_Color32(88,102,160,255));
+ button_skin().panel({12,12,376,216},232);
  ui_text(text,title,200,24,.70f,C2D_Color32(215,230,235,255),true);
 }
 class MissionObjectivesPanel {
@@ -60,8 +59,7 @@ inline void draw_result_bottom(ResultArt& art,C2D_TextBuf text,unsigned choice,b
  const auto total=ResultScreen::count(defeat,save_failed);
  for(unsigned i=0;i<total;++i){
  const auto r=ResultScreen::button(i,total);
- C2D_DrawRectSolid(r.x,r.y,0,r.w,r.h,C2D_Color32(4,10,20,225));
- ui_border(r,C2D_Color32(100,145,240,i==choice?255:140));ui_centered(text,ResultScreen::label(i,defeat,save_failed),r,.56f,i==choice?C2D_Color32(185,255,125,255):C2D_Color32(215,230,235,255));
+ button_skin().button(text,r,ResultScreen::label(i,defeat,save_failed),i==choice?ButtonSkin::hot:ButtonSkin::normal,.56f);
  }
 }
 }

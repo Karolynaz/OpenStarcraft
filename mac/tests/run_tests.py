@@ -1250,7 +1250,8 @@ def order_markers_and_rally():
                 assert green(2, x, 140, 14, 44) > 10
                 assert green(3, x, 140, 14, 44) == 0
             assert sum(min(c) > 165 for c in pixels(4, 104, 175, 89, 36)) > 12
-            assert sum(min(c) > 165 for c in pixels(4, *ground)) > 25
+            # The brackets pulse and fade; the cross in the middle always stays.
+            assert sum(min(c) > 165 for c in pixels(4, *ground)) > 15
 
 
 @test

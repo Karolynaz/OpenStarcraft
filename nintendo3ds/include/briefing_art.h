@@ -69,7 +69,6 @@ public:
   panels_.draw("left",-320*slide,111);
   panels_.draw("right",212+320*slide,8);
   panels_.draw("top",0,-240*slide);
-  panels_.draw("cancel",108,182+240*slide);
  }
  void portraits(const Frontend& f,MenuAnimation& animation,unsigned tick){
   for(unsigned i=0;i<4;++i){if(portraits_[i]>=110 || !faces_[i].data)continue;

@@ -26,11 +26,10 @@ constexpr unsigned simulation_field = 31;
 constexpr unsigned rules_field = 40;
 constexpr unsigned snapshot_size_field = 41;
 constexpr unsigned snapshot_version_field = 42;
-#ifdef OPENBW_MAC_LOBBY
-constexpr unsigned snapshot_version = 6;
-#else
-constexpr unsigned snapshot_version = 3;
-#endif
+// 4 and 5 add desktop-only order state; 6 adds the burrowed ambush units that
+// the current campaign rules keep on both platforms; 7 adds what recycled unit
+// slots hand on to the next unit.
+constexpr unsigned snapshot_version = 7;
 constexpr unsigned max_snapshot_size = 12 * 1024 * 1024;
 constexpr unsigned early_bw_zerg_scenario = 21;
 enum class Rules : unsigned { current, early_bw_zerg, authored_hangars, preplaced_hangars, dark_origin_pause, hostile_campaign, hostile_dark_origin, staggered_campaign, staggered_dark_origin, melee_contacts, lively_campaign, lively_dark_origin };

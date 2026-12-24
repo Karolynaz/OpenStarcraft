@@ -3,6 +3,7 @@
 #include "ui_art.h"
 #include "menu_animation.h"
 #include "briefing_art.h"
+#include "button_skin.h"
 namespace port3ds {
 inline void ui_text(C2D_TextBuf buf,const char* text,float x,float y,float size,unsigned color,bool center=false){C2D_Text t;C2D_TextParse(&t,buf,text);C2D_TextOptimize(&t);if(center){float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);x-=w/2;}C2D_DrawText(&t,C2D_WithColor,x,y,0,size,size,color);}
 inline void ui_centered(C2D_TextBuf buf,const char* value,UiRect r,float size,unsigned color){
@@ -135,7 +136,7 @@ inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf tex
  }
 }
 inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,UiArt& menu,C2D_TextBuf text,MenuAnimation& animation,unsigned tick){
- const auto green=C2D_Color32(104,205,68,255),bright=C2D_Color32(195,255,146,255);
+ const auto green=C2D_Color32(104,205,68,255);
  if(f.dialog==Frontend::Dialog::story){
   art.story_bottom();
   Frontend layout;layout.story=f.location;layout.layout_story([&](const char* line){auto b=C2D_TextBufNew(160);const auto w=ui_width(b,line,.62f);C2D_TextBufDelete(b);return w;},288);
@@ -145,11 +146,13 @@ inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,UiArt& menu,
  }
  art.room(f,animation,tick);art.portraits(f,animation,tick);
  if(f.briefing_loading){ui_centered(text,"Loading",{0,0,320,240},.65f,green);return;}
- const bool zerg=campaign::play_race(campaign::missions[f.mission])==0;
- const UiRect start={zerg?237:238,zerg?188:190,66,11};
- ui_centered(text,"Start",start,.40f,f.hover==116?bright:green);
+ // The buttons rise with the rest of the console.
+ const auto style=ButtonSkin::race(campaign::play_race(campaign::missions[f.mission]));
+ const int drop=int(60*f.briefing_slide());
+ auto button=[&](UiRect r,const char* name,int id){r.y+=drop;button_skin().button(text,r,name,f.hover==id?ButtonSkin::hot:ButtonSkin::normal,.52f,style);};
+ button(BriefingLayout::start(),"Start",116);
+ button(BriefingLayout::cancel(),"Cancel",111);
  if(f.briefing_ready()){
-  ui_centered(text,"Cancel",BriefingLayout::cancel(),.45f,f.hover==111?bright:green);
   const auto active=f.briefing_slot();if(f.briefing_speaking && active<4)briefing_speaker_border(BriefingLayout::face(active));
  }
 
@@ -168,8 +171,7 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
  if(f.screen==Frontend::Screen::campaign){art.draw("title",0,0);return;}
  art.draw("custom_top",0,0);const float slide=420*f.slide();
  // One continuous backing covers text and map, inside a padded metal frame.
- C2D_DrawRectSolid(12-slide,12,0,376,216,C2D_Color32(6,10,20,220));
- art.draw("frame_top",12-slide,12,.94f,.90f);
+ button_skin().panel({12-int(slide),12,376,216},236);
  const auto white=C2D_Color32(183,185,241,255),green=C2D_Color32(104,205,68,255);
  ui_limited(text,f.preview.title[0]?f.preview.title:"Map preview",26-slide,30,.62f,156,2,white);
  char info[60];std::snprintf(info,sizeof info,"Players: %u",f.preview.players);ui_text(text,info,26-slide,71,.54f,green);
@@ -181,20 +183,6 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
  }
 }
 // ---- Title menu (drawn by code, as on the Mac) ------------------------------
-inline unsigned ui_mix(unsigned a,unsigned b,float t){t=std::max(0.f,std::min(1.f,t));auto ch=[&](int s){return unsigned(float(a>>s&255)*(1-t)+float(b>>s&255)*t+.5f)<<s;};return ch(0)|ch(8)|ch(16)|ch(24);}
-inline void ui_polyline(const float* p,unsigned n,unsigned c,float w,bool closed=false){for(unsigned i=0;i+1<n;++i)C2D_DrawLine(p[2*i],p[2*i+1],c,p[2*i+2],p[2*i+3],c,w,0);if(closed && n>2)C2D_DrawLine(p[2*n-2],p[2*n-1],c,p[0],p[1],c,w,0);}
-// Convex polygon, coloured from `top` to `bottom` between y0 and y1.
-inline void ui_fill(const float* p,unsigned n,unsigned top,unsigned bottom,float y0,float y1){
- auto c=[&](float y){return ui_mix(top,bottom,(y-y0)/std::max(1.f,y1-y0));};
- for(unsigned i=1;i+1<n;++i)C2D_DrawTriangle(p[0],p[1],c(p[1]),p[2*i],p[2*i+1],c(p[2*i+1]),p[2*i+2],p[2*i+3],c(p[2*i+3]),0);
-}
-// Ellipse ring from line segments; `gaps` cuts it into segments.
-inline void ui_ring(float cx,float cy,float rx,float ry,unsigned c,float w,bool gaps=false){
- const unsigned n=36;
- for(unsigned i=0;i<n;++i){if(gaps && i%3==2 && (i<6 || i>16))continue;const float a=i*6.2831853f/n,b=(i+1)*6.2831853f/n;
-  C2D_DrawLine(cx+rx*std::cos(a),cy+ry*std::sin(a),c,cx+rx*std::cos(b),cy+ry*std::sin(b),c,w,0);}
-}
-inline void title_chamfer(UiRect r,float cut,float* p){const float x0=r.x,y0=r.y,x1=r.x+r.w,y1=r.y+r.h;const float v[12]={x0+cut,y0,x1,y0,x1,y1-cut,x1-cut,y1,x0,y1,x0,y0+cut};std::memcpy(p,v,sizeof v);}
 // Content box of each figure video at the 3DS export scale (left, top,
 // right, bottom), so all six can be drawn the same height.
 struct FigureBox{const char* name;float l,t,r,b;};
@@ -217,24 +205,13 @@ struct OrbitArt {
    (a.x+a.w-.5f)/512,1-(a.y+a.h-.5f)/512};
   C2D_DrawImageAt({&texture,&sub},r.x,r.y,0,nullptr,float(r.w)/a.w,float(r.h)/a.h);
  }
- void button(C2D_TextBuf text,UiRect r,const char* name,bool hot){
-  draw(orbit::button,r);
-  const auto bright=C2D_Color32(145,206,105,255);
-  float size=.43f;
-  C2D_Text label;C2D_TextParse(&label,text,name);
-  float w,h;C2D_TextGetDimensions(&label,size,size,&w,&h);
-  size*=std::min(1.f,(r.w-13)/w);
-  C2D_TextGetDimensions(&label,size,size,&w,&h);
-  const float x=r.x+(r.w-w)/2,y=r.y+(r.h-h)/2+1;
-  C2D_DrawText(&label,C2D_WithColor,x,y,0,size,size,hot?bright:C2D_Color32(85,155,57,255));
-  if(!hot)ui_text(text,std::string(name,(unsigned char)*name<128?1:2).c_str(),x,y,size,bright);
- }
 };
 inline void draw_picker(const Frontend& f,OrbitArt& atlas,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
  const bool load=f.dialog==Frontend::Dialog::load_slots;
  const auto light=C2D_Color32(184,209,248,255),green=C2D_Color32(145,206,105,255);
  const auto red=C2D_Color32(220,61,24,255);
- atlas.draw(orbit::frame,{0,0,320,240});
+ C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,255));
+ button_skin().panel(MenuLayout::picker());
  std::string heading=f.replay_picker?"Load Replay":"Load Game";
  if(!load){
   const auto& m=campaign::missions[f.episode_opening];
@@ -261,20 +238,16 @@ inline void draw_picker(const Frontend& f,OrbitArt& atlas,MenuAnimation& animati
    ui_border({x,44,80,74},j==at?red:C2D_Color32(62,78,99,255));
   }
   C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);
-  if(at)ui_text(text,"<",20,68,.65f,red,true);
-  if(at+1<f.card_count())ui_text(text,">",300,68,.65f,red,true);
+  if(at)button_skin().arrow(23,81,false,f.hover==136);
+  if(at+1<f.card_count())button_skin().arrow(297,81,true,f.hover==137);
   const unsigned id=load?f.slots[at]:f.mission_choices[at];
   const auto title=load?SaveSlots::mission(f.slot_info[id]):std::string(campaign::missions[id].title);
-  ui_limited(text,title.c_str(),32,124,.46f,260,1,green);
-  ui_limited(text,load?f.load_labels[id].c_str():orbit::synopsis(id),32,144,.37f,258,3,light);
+  ui_limited(text,title.c_str(),32,124,.50f,260,1,green);
+  ui_limited(text,load?f.load_labels[id].c_str():orbit::synopsis(id),32,144,.43f,258,3,light);
  }
- const auto wire=C2D_Color32(58,63,73,255);
- const float left[]={7,190,38,190,52,207,60,207};
- const float right[]={313,190,282,190,268,207,260,207};
- if(f.card_count())ui_polyline(left,4,wire,1);
- ui_polyline(right,4,wire,1);
- if(f.card_count())atlas.button(text,{60,194,94,26},load?(f.replay_picker?"Watch":"Load"):"Start",f.hover==130);
- atlas.button(text,{166,194,94,26},"Cancel",f.hover==32);
+ auto button=[&](UiRect r,const char* name,int id){button_skin().button(text,r,name,f.hover==id?ButtonSkin::hot:ButtonSkin::normal);};
+ if(f.card_count())button(MenuLayout::picker_start(),load?(f.replay_picker?"Watch":"Load"):"Start",130);
+ button(MenuLayout::picker_cancel(),"Cancel",32);
 }
 inline void draw_title_menu(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
  const float shift=340*f.slide();
@@ -315,36 +288,23 @@ inline void draw_title_menu(Frontend& f,UiArt& art,MenuAnimation& animation,C2D_
  }
  for(unsigned next=0;next<2;++next){
   const float a=next?1-e_pos:e_pos;if(a<.02f)continue;
-  const bool h=act==(next?156:157);const float x=next?306+shift:14-shift,s=next?1.f:-1.f,y=86;
-  const float arrow[]={x-3*s,y-8,x+4*s,y,x-3*s,y+8};
-  ui_polyline(arrow,3,C2D_Color32(h?255:174,39,9,unsigned(255*a)),2);
+  const bool h=act==(next?156:157);const float x=next?303+shift:17-shift,y=86;
+  if(a>.5f)button_skin().arrow(x,y,next,h);
  }
  const char* labels[]={f.tr("Load Saved","Įkelti"),f.tr("Play Custom","Pasirinktinis žaidimas"),f.tr("Options","Nustatymai")};
  const int ids[]={5,3,4};
  for(unsigned i=0;i<3;++i){
   auto r=f.title_buttons[i];
-  r.x+=int(i==0?-shift:shift);
-  art.draw("title_button",r.x,r.y,r.w/136.f,r.h/24.f);
-  if(i==0){
-   // Layer the beveled arm underneath the metal end caps.
-   const float arm[]={1-shift,191,22-shift,207,75-shift,207,96-shift,186,107-shift,186};
-   ui_polyline(arm,5,C2D_Color32(18,18,21,255),16);
-   ui_polyline(arm,5,C2D_Color32(72,73,78,255),11);
-   ui_polyline(arm,5,C2D_Color32(43,44,47,255),9);
-   ui_polyline(arm,5,C2D_Color32(28,29,30,255),4);
-   art.draw("title_leg_left",r.x-13,r.y+2);
-   art.draw("title_leg_right",1-shift,186);
-   art.draw("title_leg_bottom",32-shift,201,1.3f,1);
-  }else if(i==1)art.draw("title_leg_bottom",r.x+r.w/2-13,r.y+r.h);
-  else art.draw("title_leg_right",r.x+r.w-6,r.y+2);
-  const float size=i==1 && f.language?.32f:.46f;
-  ui_centered(text,labels[i],r,size,act==ids[i]?bright:green);
+  r.y+=int(f.slide()*60);
+  button_skin().button(text,r,labels[i],act==ids[i]?ButtonSkin::hot:ButtonSkin::normal);
  }
 }
 inline void draw_frontend(Frontend& f,OrbitArt& atlas,UiArt& art,MenuAnimation& animation,C2D_TextBuf text,unsigned frame){
- // Title-menu palette: teal labels lighting up mint, lavender text.
- const auto green=C2D_Color32(122,180,164,255),bright=C2D_Color32(140,255,214,255),white=C2D_Color32(190,190,240,255),dim=C2D_Color32(74,90,86,255);
+ // Green labels that light up, lavender text.
+ const auto green=C2D_Color32(126,214,72,255),bright=C2D_Color32(214,255,140,255),white=C2D_Color32(190,190,240,255),dim=C2D_Color32(92,102,116,255);
  auto label=[&](const char* text_,int id,float x,float y,float size=.40f){ui_text(text,text_,x,y,size,f.hover==id?bright:green,true);};
+ auto& skin=button_skin();
+ auto button=[&](UiRect r,const char* name,int id,float size=.50f){skin.button(text,r,name,f.hover==id?ButtonSkin::hot:ButtonSkin::normal,size);};
  if(f.dialog==Frontend::Dialog::briefing){
   // The touch screen owns navigation; objectives and speech live only above.
   art.draw("custom_bottom",0,0);
@@ -355,9 +315,7 @@ inline void draw_frontend(Frontend& f,OrbitArt& atlas,UiArt& art,MenuAnimation& 
   char page[48];std::snprintf(page,sizeof page,"%u / %u",f.briefing_page+1,unsigned(f.briefing.size()));
   ui_text(text,page,160,151,.58f,white,true);
   for(unsigned i=0;i<2;++i){const UiRect r={i?178:18,198,124,28};
-   C2D_DrawRectSolid(r.x,r.y,0,r.w,r.h,C2D_Color32(4,8,15,245));
-   art.draw(i?"custom_ok":"custom_cancel",i?178:0,198);
-   ui_centered(text,i?(f.briefing_page+1<f.briefing.size()?"Next (A)":"Begin (A)"):"Back (B)",r,.56f,f.hover==int(i?110:111)?bright:green);
+   button(r,i?(f.briefing_page+1<f.briefing.size()?"Next (A)":"Begin (A)"):"Back (B)",i?110:111,.54f);
   }
   art.draw("cursor",f.x,f.y);return;
  }
@@ -368,8 +326,7 @@ inline void draw_frontend(Frontend& f,OrbitArt& atlas,UiArt& art,MenuAnimation& 
  }else{
   art.draw("custom_bottom",0,0);
   const float shift=340*f.slide();
-  const int panel_x=14-int(shift);
-  C2D_DrawRectSolid(panel_x,24,0,292,166,C2D_Color32(8,10,19,235));art.draw("custom_panel",panel_x,24);
+  {auto r=MenuLayout::custom();r.x-=int(shift);skin.panel(r);}
   const char* labels[]={"Game Type","Map","Player","AI1","AI2","Difficulty"};const char* types[]={"Melee","Free for all","Use Map Settings"};
 
   char map_name[38]{};std::snprintf(map_name,sizeof map_name,"%.27s",f.preview.title[0]?f.preview.title:f.selected_map<f.maps.size()?f.maps[f.selected_map].name.c_str():"No maps");
@@ -377,45 +334,46 @@ inline void draw_frontend(Frontend& f,OrbitArt& atlas,UiArt& art,MenuAnimation& 
   if(f.game_type==2)for(unsigned row=2;row<Frontend::row_count;++row)values[row]="Map setting";
   for(unsigned i=0;i<Frontend::row_count;++i){const bool enabled=f.custom_row_enabled(i);const auto color=enabled?green:dim;
    ui_text(text,labels[i],35-shift,Frontend::row_y(i),.50f,white);
-   ui_text(text,"<",123-shift,Frontend::row_y(i)-1,.58f,f.hover==int(40+i*2)?bright:color,true);
-   ui_limited(text,values[i],141-shift,Frontend::row_y(i),.52f,132,1,color);
-   ui_text(text,">",288-shift,Frontend::row_y(i)-1,.58f,f.hover==int(41+i*2)?bright:color,true);
+   const int row_y=int(Frontend::row_y(i))+8;
+   skin.field({138-int(shift),row_y-10,136,20},enabled && (f.hover==(i==1?60:int(41+i*2))) && f.x<276);
+   if(enabled){skin.arrow(124-shift,row_y,false,f.hover==int(40+i*2));skin.arrow(288-shift,row_y,true,f.hover==int(41+i*2) && f.x>=276);}
+   ui_limited(text,values[i],144-shift,Frontend::row_y(i),.50f,126,1,color);
   }
-  for(unsigned i=0;i<2;++i){const float x=(i?178:18)+(i?shift:-shift);
-   C2D_DrawRectSolid(x,196,0,124,28,C2D_Color32(4,8,15,230));
-   art.draw(i?"custom_ok":"custom_cancel",(i?178:0)+(i?shift:-shift),196);
-   ui_centered(text,i?"OK":"Cancel",{int(x),196,124,28},.59f,f.hover==int(i?10:13)?bright:green);
+  for(unsigned i=0;i<2;++i){auto r=i?MenuLayout::custom_ok():MenuLayout::custom_cancel();r.x+=int(i?shift:-shift);
+   button(r,i?"OK":"Cancel",i?10:13,.56f);
   }
 
  }
  if(f.save_failed)ui_text(text,"Settings could not be saved",160,16,.32f,white,true);
  if(f.dialog!=Frontend::Dialog::none){
   C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,150));
-  {float p[12];title_chamfer({14,30,292,188},10,p);ui_fill(p,6,C2D_Color32(4,6,10,250),C2D_Color32(4,6,10,250),30,218);ui_polyline(p,6,C2D_Color32(40,84,80,255),1.4f,true);
-   C2D_DrawRectSolid(110,30,0,100,2,C2D_Color32(44,240,170,255));C2D_DrawRectSolid(108,29,0,104,5,C2D_Color32(44,240,170,40));}
+  skin.panel(MenuLayout::dialog());
   if(f.dialog==Frontend::Dialog::episode_complete){
    ui_text(text,f.campaign_finished?(f.brood?"Brood War ending":"StarCraft ending"):"Episode complete",160,63,.61f,white,true);
    ui_centered(text,campaign::missions[f.mission].title,{32,94,256,24},.49f,white);
-   label(f.campaign_finished?"Campaign Menu":"Next Episode",140,160,150,.50f);
-   if(!f.campaign_finished)label("Campaign Menu",141,160,185,.47f);
+   button(MenuLayout::episode(0),f.campaign_finished?"Campaign Menu":"Next Episode",140);
+   if(!f.campaign_finished)button(MenuLayout::episode(1),"Campaign Menu",141);
   }
   else if(f.dialog==Frontend::Dialog::map_list){
    ui_text(text,"Select map",160,40,.58f,white,true);
    for(unsigned i=0;i<5 && f.scroll+i<f.maps.size();++i){const auto index=f.scroll+i;const auto& name=f.maps[index].name;auto slash=name.find_last_of('/');const auto title=name.substr(slash==std::string::npos?0:slash+1);
     const bool selected=index==f.selected_map;const auto color=f.hover==int(70+i)?bright:selected?white:green;
-    if(selected)C2D_DrawRectSolid(24,66+i*24,0,272,23,C2D_Color32(28,42,29,255));
-    ui_limited(text,title.c_str(),30,69+i*24,.49f,258,1,color);
+    const auto r=MenuLayout::map_row(i);
+    if(selected || f.hover==int(70+i))skin.field(r,f.hover==int(70+i));
+    ui_limited(text,title.c_str(),r.x+8,r.y+5,.49f,256,1,color);
    }
-   label("<",90,50,195,.52f);label("Cancel",32,160,195,.47f);label(">",91,270,195,.52f);
+   for(unsigned i=0;i<2;++i){const auto r=i?MenuLayout::map_next():MenuLayout::map_previous();const bool lit=f.hover==int(90+i);
+    skin.face(r,lit?ButtonSkin::hot:ButtonSkin::normal);skin.arrow(r.x+r.w/2.f,r.y+r.h/2.f,i,lit);}
+   button(MenuLayout::map_cancel(),"Cancel",32);
   }
   else if(f.dialog==Frontend::Dialog::options){ui_text(text,f.tr("Options","Nustatymai"),160,43,.55f,white,true);
    char row[64];std::snprintf(row,sizeof row,"%s: %s",f.tr("Language","Kalba"),f.language==1?"Lietuvių":"English");
-   if(f.hover==161)ui_border({34,78,252,30},bright);ui_centered(text,row,{34,78,252,30},.50f,f.hover==161?bright:green);
-   label("Load Replay",162,160,121,.49f);label("OK",32,160,185,.45f);}
-  else if(f.dialog==Frontend::Dialog::version){ui_text(text,"Select Game",160,43,.55f,white,true);art.draw("logo_sc",37,63);label("Original",30,160,108,.42f);art.draw("logo_bw",37,123);label("Expansion",31,160,173,.42f);label("Cancel",32,160,194);}
-  else if(f.dialog==Frontend::Dialog::error){ui_text(text,"Cannot start match",160,51,.50f,white,true);C2D_Text t;C2D_TextParse(&t,text,f.error);C2D_DrawText(&t,C2D_WithColor|C2D_WordWrap,29,85,0,.42f,.42f,white,260.f);label("OK",32,160,185,.45f);}
-  else if(f.dialog==Frontend::Dialog::unsupported){ui_text(text,f.saved_notice?"Load Saved":"Campaign",160,58,.55f,white,true);ui_text(text,"Available now: Original Terran 1",160,103,.44f,white,true);ui_text(text,"Choose Original in Options.",160,121,.44f,white,true);label("OK",32,160,185,.45f);}
-  else {ui_text(text,"Exit StarCraft?",160,78,.55f,white,true);label("Exit",33,95,176,.45f);label("Cancel",32,225,176,.45f);}
+   button(MenuLayout::option(0),row,161);
+   button(MenuLayout::option(1),f.tr("Load Replay","Įkelti įrašą"),162);button(MenuLayout::ok(),f.tr("OK","Gerai"),32);}
+  else if(f.dialog==Frontend::Dialog::version){ui_text(text,"Select Game",160,43,.55f,white,true);for(unsigned i=0;i<2;++i)skin.field(MenuLayout::version(i),f.hover==int(30+i));art.draw("logo_sc",37,63);label("Original",30,160,103,.42f);art.draw("logo_bw",37,121);label("Expansion",31,160,161,.42f);button(MenuLayout::ok(),"Cancel",32);}
+  else if(f.dialog==Frontend::Dialog::error){ui_text(text,"Cannot start match",160,51,.50f,white,true);C2D_Text t;C2D_TextParse(&t,text,f.error);C2D_DrawText(&t,C2D_WithColor|C2D_WordWrap,29,85,0,.42f,.42f,white,260.f);button(MenuLayout::ok(),"OK",32);}
+  else if(f.dialog==Frontend::Dialog::unsupported){ui_text(text,f.saved_notice?"Load Saved":"Campaign",160,58,.55f,white,true);ui_text(text,"Available now: Original Terran 1",160,103,.44f,white,true);ui_text(text,"Choose Original in Options.",160,121,.44f,white,true);button(MenuLayout::ok(),"OK",32);}
+  else {ui_text(text,"Exit StarCraft?",160,88,.60f,white,true);button(MenuLayout::left(),"Exit",33);button(MenuLayout::right(),"Cancel",32);}
  }
  art.draw("cursor",f.x,f.y);
 }

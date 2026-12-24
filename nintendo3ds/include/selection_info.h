@@ -19,7 +19,7 @@ struct SelectionInfo {
 // panel. Idle units instead use Figma's four native-size upgrade icon slots.
 struct ProductionPanel {
  struct Cell{int x,y,w,h;};
- static Cell cell(unsigned slot){return {22+int(slot%2)*41,150+int(slot/2)*25,30,24};}
+ static Cell cell(unsigned slot){return {22+int(slot%2)*41,145+int(slot/2)*25,30,24};}
  static int hit(int x,int y,const SelectionInfo& info){
   if(!info.valid || info.count!=1 || !info.own || info.work==WorkKind::none)return -1;
   const unsigned count=info.work==WorkKind::training?info.queue_count:1;

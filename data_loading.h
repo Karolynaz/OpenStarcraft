@@ -10,6 +10,7 @@
 #include <array>
 #include <cstring>
 #include <cstdio>
+#include <initializer_list>
 
 namespace bwgame {
 namespace data_loading {
@@ -458,229 +459,109 @@ auto make_bit_reader(base_reader_T& reader) {
 	return bit_reader<base_reader_T, little_endian>(reader);
 }
 
+// PKWARE DCL "explode". Whole codes are looked up by their next 8 bits: loading
+// a mission unpacks several megabytes, which took seconds on the 3DS bit by bit.
+struct explode_tables {
+	struct entry {
+		uint8_t symbol, bits;
+	};
+	std::array<entry, 256> length, distance;
+	explode_tables() {
+		// Run lengths of the canonical code lengths: count-1 << 4 | length.
+		build(length, {2, 35, 36, 53, 38, 23});
+		build(distance, {2, 20, 53, 230, 247, 151, 248});
+	}
+private:
+	static void build(std::array<entry, 256>& table, std::initializer_list<int> runs) {
+		std::array<int, 9> count{};
+		a_vector<int> lengths;
+		for (int v : runs) for (int i = 0; i <= v >> 4; ++i) {
+			lengths.push_back(v & 15);
+			++count[v & 15];
+		}
+		std::array<int, 10> offset{};
+		for (int i = 1; i != 9; ++i) offset[i + 1] = offset[i] + count[i];
+		a_vector<int> symbols(lengths.size());
+		for (size_t i = 0; i != lengths.size(); ++i) symbols[offset[lengths[i]]++] = (int)i;
+		for (int pattern = 0; pattern != 256; ++pattern) {
+			int code = 0, first = 0, index = 0;
+			table[pattern] = {0, 0};
+			for (int bits = 1; bits != 9; ++bits) {
+				code |= (pattern >> (bits - 1) & 1) ^ 1; // codes are stored inverted
+				if (code < first + count[bits]) {
+					table[pattern] = {(uint8_t)symbols[index + (code - first)], (uint8_t)bits};
+					break;
+				}
+				index += count[bits];
+				first = (first + count[bits]) << 1;
+				code <<= 1;
+			}
+		}
+	}
+};
+
 template<bool little_endian = true>
 void decompress(uint8_t* input, size_t input_size, uint8_t* output, size_t output_size) {
-	data_reader<little_endian> source_r(input, input + input_size);
-	auto r = make_bit_reader(source_r);
-	int type = r.template get<uint8_t>();
-	int distance_bits = r.template get<uint8_t>();
+	static const explode_tables tables;
+	static const std::array<uint16_t, 16> length_base = {{3, 2, 4, 5, 6, 7, 8, 9, 10, 12, 16, 24, 40, 72, 136, 264}};
+	if (input_size < 2) error("decompress: input is too short");
+	const int type = input[0];
+	const unsigned distance_bits = input[1];
+	if (distance_bits != 4 && distance_bits != 5 && distance_bits != 6) error("decompress: invalid distance bits %d", (int)distance_bits);
+	if (type != 0) error("decompress: type %d not supported", type);
 
-	if (distance_bits != 4 && distance_bits != 5 && distance_bits != 6) error("decompress: invalid distance bits %d", distance_bits);
-
-	// uint_fast8_t is unsigned int on devkitARM. Keep the return type stable
-	// across integer literals and get_bits expressions on both ARM and desktop.
-	auto get_length = [&]() -> int {
-		switch (r.template get_bits<2>()) {
-		case 3: return 1;
-		case 0:
-			switch (r.template get_bits<2>()) {
-			case 3: return 6;
-			case 0:
-				switch (r.template get_bits<6>()) {
-				case 3: return 22;
-				case 7: return 23;
-				case 11: return 24;
-				case 15: return 25;
-				case 19: return 26;
-				case 23: return 27;
-				case 27: return 28;
-				case 31: return 29;
-				case 35: return 30;
-				case 39: return 31;
-				case 43: return 32;
-				case 47: return 33;
-				case 51: return 34;
-				case 55: return 35;
-				case 59: return 36;
-				case 63: return 37;
-				case 0: return 262 + 8 * r.template get_bits<5>();
-				case 1: return r.template get_bits<1>() ? 54 : 38;
-				case 2: return 70 + 16 * r.template get_bits<2>();
-				case 4: return 134 + 8 * r.template get_bits<4>();
-				case 5: return r.template get_bits<1>() ? 55 : 39;
-				case 6: return 71 + 16 * r.template get_bits<2>();
-				case 8: return 263 + 8 * r.template get_bits<5>();
-				case 9: return r.template get_bits<1>() ? 56 : 40;
-				case 10: return 72 + 16 * r.template get_bits<2>();
-				case 12: return 135 + 8 * r.template get_bits<4>();
-				case 13: return r.template get_bits<1>() ? 57 : 41;
-				case 14: return 73 + 16 * r.template get_bits<2>();
-				case 16: return 264 + 8 * r.template get_bits<5>();
-				case 17: return r.template get_bits<1>() ? 58 : 42;
-				case 18: return 74 + 16 * r.template get_bits<2>();
-				case 20: return 136 + 8 * r.template get_bits<4>();
-				case 21: return r.template get_bits<1>() ? 59 : 43;
-				case 22: return 75 + 16 * r.template get_bits<2>();
-				case 24: return 265 + 8 * r.template get_bits<5>();
-				case 25: return r.template get_bits<1>() ? 60 : 44;
-				case 26: return 76 + 16 * r.template get_bits<2>();
-				case 28: return 137 + 8 * r.template get_bits<4>();
-				case 29: return r.template get_bits<1>() ? 61 : 45;
-				case 30: return 77 + 16 * r.template get_bits<2>();
-				case 32: return 266 + 8 * r.template get_bits<5>();
-				case 33: return r.template get_bits<1>() ? 62 : 46;
-				case 34: return 78 + 16 * r.template get_bits<2>();
-				case 36: return 138 + 8 * r.template get_bits<4>();
-				case 37: return r.template get_bits<1>() ? 63 : 47;
-				case 38: return 79 + 16 * r.template get_bits<2>();
-				case 40: return 267 + 8 * r.template get_bits<5>();
-				case 41: return r.template get_bits<1>() ? 64 : 48;
-				case 42: return 80 + 16 * r.template get_bits<2>();
-				case 44: return 139 + 8 * r.template get_bits<4>();
-				case 45: return r.template get_bits<1>() ? 65 : 49;
-				case 46: return 81 + 16 * r.template get_bits<2>();
-				case 48: return 268 + 8 * r.template get_bits<5>();
-				case 49: return r.template get_bits<1>() ? 66 : 50;
-				case 50: return 82 + 16 * r.template get_bits<2>();
-				case 52: return 140 + 8 * r.template get_bits<4>();
-				case 53: return r.template get_bits<1>() ? 67 : 51;
-				case 54: return 83 + 16 * r.template get_bits<2>();
-				case 56: return 269 + 8 * r.template get_bits<5>();
-				case 57: return r.template get_bits<1>() ? 68 : 52;
-				case 58: return 84 + 16 * r.template get_bits<2>();
-				case 60: return 141 + 8 * r.template get_bits<4>();
-				case 61: return r.template get_bits<1>() ? 69 : 53;
-				case 62: return 85 + 16 * r.template get_bits<2>();
-				}
-			case 1:
-				switch (r.template get_bits<1>()) {
-				case 1: return 7;
-				case 0: return r.template get_bits<1>() ? 9 : 8;
-				}
-			case 2:
-				switch (r.template get_bits<3>()) {
-				case 1: return 10;
-				case 3: return 11;
-				case 5: return 12;
-				case 7: return 13;
-				case 0: return r.template get_bits<1>() ? 18 : 14;
-				case 2: return r.template get_bits<1>() ? 19 : 15;
-				case 4: return r.template get_bits<1>() ? 20 : 16;
-				case 6: return r.template get_bits<1>() ? 21 : 17;
-				}
-			}
-		case 1: return r.template get_bits<1>() ? 0 : 2;
-		case 2:
-			switch (r.template get_bits<1>()) {
-			case 1: return 3;
-			case 0: return r.template get_bits<1>() ? 4 : 5;
-			}
+	const uint8_t* in = input + 2;
+	const uint8_t* const in_end = input + input_size;
+	uint32_t data = 0;
+	unsigned available = 0;
+	unsigned padding = 0; // bytes invented past the end of the input
+	// One token part needs at most 15 bits, so 25 or more are always enough.
+	auto refill = [&]() {
+		while (available <= 24) {
+			if (in != in_end) data |= (uint32_t)*in++ << available;
+			else ++padding;
+			available += 8;
 		}
-		return -1;
 	};
-
-	auto get_distance = [&]() {
-		switch (r.template get_bits<2>()) {
-		case 3: return 0;
-		case 0:
-			switch (r.template get_bits<5>()) {
-			case 1: return 39;
-			case 2: return 47;
-			case 3: return 31;
-			case 5: return 35;
-			case 6: return 43;
-			case 7: return 27;
-			case 9: return 37;
-			case 10: return 45;
-			case 11: return 29;
-			case 13: return 33;
-			case 14: return 41;
-			case 15: return 25;
-			case 17: return 38;
-			case 18: return 46;
-			case 19: return 30;
-			case 21: return 34;
-			case 22: return 42;
-			case 23: return 26;
-			case 25: return 36;
-			case 26: return 44;
-			case 27: return 28;
-			case 29: return 32;
-			case 30: return 40;
-			case 31: return 24;
-			case 0: return r.template get_bits<1>() ? 62 : 63;
-			case 4: return r.template get_bits<1>() ? 54 : 55;
-			case 8: return r.template get_bits<1>() ? 58 : 59;
-			case 12: return r.template get_bits<1>() ? 50 : 51;
-			case 16: return r.template get_bits<1>() ? 60 : 61;
-			case 20: return r.template get_bits<1>() ? 52 : 53;
-			case 24: return r.template get_bits<1>() ? 56 : 57;
-			case 28: return r.template get_bits<1>() ? 48 : 49;
-			}
-		case 1:
-			switch (r.template get_bits<2>()) {
-			case 1: return 2;
-			case 3: return 1;
-			case 0: return r.template get_bits<1>() ? 5 : 6;
-			case 2: return r.template get_bits<1>() ? 3 : 4;
-			}
-		case 2:
-			switch (r.template get_bits<4>()) {
-			case 1: return 14;
-			case 2: return 18;
-			case 3: return 10;
-			case 4: return 20;
-			case 5: return 12;
-			case 6: return 16;
-			case 7: return 8;
-			case 8: return 21;
-			case 9: return 13;
-			case 10: return 17;
-			case 11: return 9;
-			case 12: return 19;
-			case 13: return 11;
-			case 14: return 15;
-			case 15: return 7;
-			case 0: return r.template get_bits<1>() ? 22 : 23;
-			}
-		}
-		return -1;
+	auto take = [&](unsigned bits) {
+		const uint32_t r = data & ((1u << bits) - 1);
+		data >>= bits;
+		available -= bits;
+		return r;
 	};
-
-
-	size_t out_pos = 0;
-
-	if (type == 0) {
-
-		while (out_pos != output_size) {
-			if (r.template get_bits<1>()) {
-
-				size_t len = 2 + get_length();
-				size_t distance = 0;
-
-				if (len == 519) error("decompress: eof marker found too early");
-
-				if (len == 2) {
-					distance = get_distance() << 2;
-					distance |= r.template get_bits<2>();
-				} else {
-					distance = get_distance() << distance_bits;
-					if (distance_bits == 4) distance |= r.template get_bits<4>();
-					else if (distance_bits == 5) distance |= r.template get_bits<5>();
-					else distance |= r.template get_bits<6>();
-				}
-				size_t src_pos = out_pos - 1 - distance;
-				if (src_pos > output_size) {
-					len = 0;
-				}
-				if (src_pos + len > output_size) {
-					len = output_size - src_pos;
-				}
-				if (out_pos + len > output_size) {
-					len = output_size - out_pos;
-				}
-				for (size_t i = 0; i != len; ++i) {
-					output[out_pos + i] = output[src_pos + i];
-				}
-				out_pos += len;
-
-			} else {
-				output[out_pos] = r.template get<uint8_t>();
-				++out_pos;
-			}
+	uint8_t* out = output;
+	uint8_t* const out_end = output + output_size;
+	while (out != out_end) {
+		if (available < 16) {
+			refill();
+			if (padding > 8) error("decompress: attempt to read past end");
 		}
-
-	} else error("decompress: type %d not supported", type);
+		if (!take(1)) {
+			*out++ = (uint8_t)take(8);
+			continue;
+		}
+		const auto length_code = tables.length[data & 0xff];
+		take(length_code.bits);
+		if (available < 8) refill();
+		size_t len = length_base[length_code.symbol];
+		if (length_code.symbol >= 8) len += take(length_code.symbol - 7);
+		if (len == 519) error("decompress: eof marker found too early");
+		if (available < 16) refill();
+		const auto distance_code = tables.distance[data & 0xff];
+		take(distance_code.bits);
+		const unsigned low_bits = len == 2 ? 2 : distance_bits;
+		const size_t distance = ((size_t)distance_code.symbol << low_bits | take(low_bits)) + 1;
+		if (distance > (size_t)(out - output)) error("decompress: invalid distance");
+		if (len > (size_t)(out_end - out)) len = (size_t)(out_end - out);
+		const uint8_t* source = out - distance;
+		if (len > 32 && distance >= len) {
+			std::memcpy(out, source, len);
+			out += len;
+		} else {
+			// Typical matches are a few bytes: cheaper than a library call.
+			do *out++ = *source++; while (--len);
+		}
+	}
 }
 
 static const uint8_t huffman_weight_tables[9][256 + 2] = {

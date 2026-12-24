@@ -16,10 +16,30 @@
 namespace port3ds {
 struct UiRect {int x,y,w,h;bool hit(int px,int py)const{return px>=x && py>=y && px<x+w && py<y+h;}};
 // Native-screen geometry supplied by Figma110:789 and107:758.
+// Menu buttons: drawing and touch share these rectangles.
+struct MenuLayout {
+ static UiRect dialog(){return {10,22,300,202};}
+ static UiRect ok(){return {105,184,110,28};}
+ static UiRect left(){return {36,184,116,28};}
+ static UiRect right(){return {168,184,116,28};}
+ static UiRect picker(){return {4,4,312,232};}
+ static UiRect picker_start(){return {54,195,102,29};}
+ static UiRect picker_cancel(){return {164,195,102,29};}
+ static UiRect map_previous(){return {24,188,60,25};}
+ static UiRect map_cancel(){return {105,188,110,25};}
+ static UiRect map_next(){return {236,188,60,25};}
+ static UiRect map_row(unsigned i){return {24,62+int(i)*25,272,24};}
+ static UiRect option(unsigned i){return {34,76+int(i)*38,252,31};}
+ static UiRect episode(unsigned i){return {65,140+int(i)*36,190,30};}
+ static UiRect version(unsigned i){return {34,64+int(i)*58,252,54};}
+ static UiRect custom(){return {8,24,304,171};}
+ static UiRect custom_cancel(){return {18,198,130,30};}
+ static UiRect custom_ok(){return {172,198,130,30};}
+};
 struct BriefingLayout {
  static UiRect face(unsigned slot){const UiRect slots[]={{25,144,73,67},{39,20,73,67},{134,20,73,67},{222,41,73,67}};return slots[std::min(slot,3u)];}
- static UiRect cancel(){return {123,194,87,14};}
- static UiRect cancel_hit(){return {113,186,100,31};}
+ static UiRect cancel(){return {112,206,96,28};}
+ static UiRect start(){return {216,206,96,28};}
  static UiRect text(){return {43,52,340,163};}
 };
 struct Frontend {
@@ -189,7 +209,7 @@ struct Frontend {
  // Load / Play Custom / Options. Ids: episodes 150-155, chevrons 156/157,
  // Load 5, Play Custom 3, Options 4.
  unsigned page=0,language=0;float page_pos=0;
- std::array<UiRect,3> title_buttons{{{106,174,108,25},{106,202,108,25},{225,192,87,25}}};
+ std::array<UiRect,3> title_buttons{{{16,186,86,30},{106,186,108,30},{218,186,86,30}}};
  const char* tr(const char* en,const char* lt)const{return language==1?lt:en;}
  static unsigned episode_race(unsigned e){static const unsigned r[]={1,0,2,2,1,0};return r[e%6];}
  static int episode_center(unsigned slot){return 160+(int(slot%3)-1)*93;}
@@ -295,9 +315,9 @@ struct Frontend {
  int hit(int px,int py)const{
   if(leaving || transition<1)return -1;
   if(picking()){
-   if(UiRect{166,194,94,26}.hit(px,py))return 32;
+   if(MenuLayout::picker_cancel().hit(px,py))return 32;
    if(!card_count())return -1;
-   if(UiRect{60,194,94,26}.hit(px,py))return 130;
+   if(MenuLayout::picker_start().hit(px,py))return 130;
    if(py<43 || py>119)return -1;
    if(px<32)return cards.first?136:-1;
    if(px>=288)return cards.first+1<card_count()?137:-1;
@@ -305,22 +325,22 @@ struct Frontend {
    return index<card_count()?170+index:-1;
   }
   if(dialog==Dialog::episode_complete){
-   if(UiRect{65,143,190,28}.hit(px,py))return 140;
-   if(!campaign_finished && UiRect{65,178,190,28}.hit(px,py))return 141;
+   if(MenuLayout::episode(0).hit(px,py))return 140;
+   if(!campaign_finished && MenuLayout::episode(1).hit(px,py))return 141;
    return -1;
   }
   if(dialog==Dialog::story)return -1;
-  if(dialog==Dialog::briefing && rich_briefing){if(!briefing_ready())return -1;if(BriefingLayout::cancel_hit().hit(px,py))return 111;const bool zerg=campaign::play_race(campaign::missions[mission])==0;return UiRect{208,zerg?97:118,112,zerg?143:122}.hit(px,py)?116:-1;}
+  if(dialog==Dialog::briefing && rich_briefing){if(!briefing_ready())return -1;if(BriefingLayout::cancel().hit(px,py))return 111;if(BriefingLayout::start().hit(px,py))return 116;const bool zerg=campaign::play_race(campaign::missions[mission])==0;return UiRect{208,zerg?97:118,112,zerg?143:122}.hit(px,py)?116:-1;}
   if(dialog==Dialog::briefing){if(campaign::adjacent(mission,1)!=mission){if(UiRect{15,30,24,24}.hit(px,py))return 112;if(UiRect{281,30,24,24}.hit(px,py))return 113;}if(UiRect{178,198,124,28}.hit(px,py))return 110;return UiRect{18,198,124,28}.hit(px,py)?111:-1;}
   if(dialog==Dialog::map_list){
-   for(unsigned i=0;i<5;++i)if(scroll+i<maps.size() && UiRect{25,67+int(i)*24,270,23}.hit(px,py))return 70+i;
-   if(UiRect{25,194,65,22}.hit(px,py))return 90;if(UiRect{230,194,65,22}.hit(px,py))return 91;
-   return UiRect{112,194,96,22}.hit(px,py)?32:-1;
+   for(unsigned i=0;i<5;++i)if(scroll+i<maps.size() && MenuLayout::map_row(i).hit(px,py))return 70+i;
+   if(MenuLayout::map_previous().hit(px,py))return 90;if(MenuLayout::map_next().hit(px,py))return 91;
+   return MenuLayout::map_cancel().hit(px,py)?32:-1;
   }
-  if(dialog==Dialog::version){if(UiRect{34,67,252,48}.hit(px,py))return 30;if(UiRect{34,128,252,48}.hit(px,py))return 31;if(UiRect{112,192,96,19}.hit(px,py))return 32;return -1;}
-  if(dialog==Dialog::unsupported || dialog==Dialog::error)return UiRect{112,183,96,22}.hit(px,py)?32:-1;
-  if(dialog==Dialog::exit){if(UiRect{45,174,100,23}.hit(px,py))return 33;return UiRect{175,174,100,23}.hit(px,py)?32:-1;}
-  if(dialog==Dialog::options){if(UiRect{34,117,252,31}.hit(px,py))return 162;if(UiRect{34,78,252,30}.hit(px,py))return 161;return UiRect{112,183,96,22}.hit(px,py)?32:-1;}
+  if(dialog==Dialog::version){if(MenuLayout::version(0).hit(px,py))return 30;if(MenuLayout::version(1).hit(px,py))return 31;if(MenuLayout::ok().hit(px,py))return 32;return -1;}
+  if(dialog==Dialog::unsupported || dialog==Dialog::error)return MenuLayout::ok().hit(px,py)?32:-1;
+  if(dialog==Dialog::exit){if(MenuLayout::left().hit(px,py))return 33;return MenuLayout::right().hit(px,py)?32:-1;}
+  if(dialog==Dialog::options){if(MenuLayout::option(1).hit(px,py))return 162;if(MenuLayout::option(0).hit(px,py))return 161;return MenuLayout::ok().hit(px,py)?32:-1;}
   if(screen==Screen::campaign){
    static const int ids[]={5,3,4};for(unsigned i=0;i<3;++i)if(title_buttons[i].hit(px,py))return ids[i];
    if(page_pos!=float(page))return -1;
@@ -334,8 +354,8 @@ struct Frontend {
     if(UiRect{277,row_y(row)-3,23,20}.hit(px,py))return 41+row*2;
     if(UiRect{139,row_y(row)-3,135,20}.hit(px,py))return row==1?60:41+row*2;
    }
-   if(UiRect{18,196,124,28}.hit(px,py))return 13;
-   if(UiRect{178,196,124,28}.hit(px,py))return 10;
+   if(MenuLayout::custom_cancel().hit(px,py))return 13;
+   if(MenuLayout::custom_ok().hit(px,py))return 10;
   }return -1;
  }
  void open_briefing(unsigned index){mission=index;briefing.clear();briefing_voices.clear();briefing_portraits.clear();briefing_times.clear();briefing_groups.clear();briefing_cast.clear();briefing_slots.clear();story.clear();story_lines.clear();location.clear();objectives.clear();rich_briefing=briefing_done=briefing_loading=false;story_scroll=0;story_pause=3;briefing_elapsed=0;briefing_page=0;++briefing_serial;briefing_paginated=false;const auto path=campaign_folder()+campaign::missions[mission].key+".brief";FILE* file=std::fopen(path.c_str(),"rb");
@@ -412,24 +432,24 @@ struct Frontend {
  }
  void direction(unsigned direction){
   if(picking()){
-   if(!card_count()){x=213;y=206;hover=32;return;}
+   if(!card_count()){x=215;y=209;hover=32;return;}
    if(direction==1 || direction==3)activate(direction==1?137:136);
    else if(direction==2 && y>180){cards.select(0,card_count());x=72;y=80;hover=131;return;}
-   x=107;y=206;hover=130;return;
+   x=105;y=209;hover=130;return;
   }
   if(dialog==Dialog::options){
    int row=hover==162?1:hover==32?2:0;
    row=(row+(direction==0 || direction==3?2:1))%3;
-   x=160;y=row==0?93:row==1?131:194;hover=hit(int(x),int(y));return;
+   x=160;y=row==0?91:row==1?129:198;hover=hit(int(x),int(y));return;
   }
-  if(dialog==Dialog::episode_complete){if(!campaign_finished){const bool first=y<175;x=160;y=first?192:157;hover=first?141:140;}return;}
+  if(dialog==Dialog::episode_complete){if(!campaign_finished){const bool first=y<175;x=160;y=first?191:155;hover=first?141:140;}return;}
   if(dialog==Dialog::story){if(direction==0 || direction==2)scroll_story(direction==0?-36:36);return;}
   if(dialog==Dialog::briefing && rich_briefing)return;
   if(dialog==Dialog::briefing && (direction==1 || direction==3)){activate(direction==1?113:112);return;}
   if(screen==Screen::custom && dialog==Dialog::map_list && !leaving && transition==1){
    if(maps.empty())return;
-   if(direction==1 || direction==3){activate(direction==1?91:90);x=160;y=77;}
-   else {unsigned row=y<67 || y>=187?0:unsigned(y-67)/24;unsigned index=std::min(scroll+row,unsigned(maps.size()-1));index=(index+maps.size()+(direction==0?-1:1))%maps.size();scroll=index/5*5;x=160;y=77+(index-scroll)*24;}
+   if(direction==1 || direction==3){activate(direction==1?91:90);x=160;y=74;}
+   else {unsigned row=y<62 || y>=187?0:unsigned(y-62)/25;unsigned index=std::min(scroll+row,unsigned(maps.size()-1));index=(index+maps.size()+(direction==0?-1:1))%maps.size();scroll=index/5*5;x=160;y=74+(index-scroll)*25;}
    hover=hit(int(x),int(y));return;
   }
   if(screen==Screen::campaign && dialog==Dialog::none && !leaving && transition==1){
@@ -440,14 +460,12 @@ struct Frontend {
    auto focus=[&](UiRect r){x=float(r.x+r.w/2);y=float(r.y+r.h/2);};
    const unsigned episode=hover>=150 && hover<156?unsigned(hover-150):page*3+1;
    if(direction==1 || direction==3){const int d=direction==1?1:-1;
-    if(at>=0)focus(title_buttons[d>0?2:1]);
+    if(at>=0)focus(title_buttons[std::max(0,std::min(2,at+d))]);
     else {const int e=std::max(0,std::min(5,int(episode)+d));page=unsigned(e)/3;focus(episode_rect(unsigned(e)%3));}
    }else if(direction==2){
-    if(at<0)focus(title_buttons[episode%3==2?2:0]);
-    else if(at==0)focus(title_buttons[1]);
+    if(at<0)focus(title_buttons[episode%3]);
    }else if(direction==0 && at>=0){
-    if(at==1)focus(title_buttons[0]);
-    else focus(episode_rect(at==2?2:1));
+    focus(episode_rect(unsigned(at)));
    }
    hover=hit(int(x),int(y));return;
   }

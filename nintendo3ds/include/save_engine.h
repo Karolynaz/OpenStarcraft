@@ -73,7 +73,7 @@ bool Engine::inspect_save_header(const char* path,SaveInfo& info,char* error,siz
 uint32_t Engine::state_digest() const {
  return state_digest(unsigned(impl_->initial_scenario));
 }
-uint32_t Engine::state_digest(unsigned campaign_identity,bool old_ai_digest) const {
+uint32_t Engine::state_digest(unsigned campaign_identity,bool old_ai_digest,unsigned groups) const {
  if(!ready())return 0;const auto& st=impl_->player->st();const auto& f=impl_->player->funcs();uint32_t hash=2166136261u;auto add=[&](uint32_t v){unsigned char bytes[4];savegame::put(bytes,v);hash=savegame::hash(hash,bytes,4);};
  add(st.players[0].victory_state);const auto& campaign=impl_->sound->campaign;add(campaign.active);add(campaign.cinematic);add(campaign.objective);add(campaign.message);add(campaign.message_until);add(campaign.camera_serial);add(campaign.camera.x);add(campaign.camera.y);if(campaign.active){for(auto v:st.shared_vision)add(v);for(const auto& row:st.alliances)for(auto v:row)add(v);add(campaign_identity);add(campaign.next_scenario);add(uint32_t(campaign.countdown_frames));add(uint32_t(campaign.countdown_frames>>32));add(campaign.countdown_paused);add(campaign.countdown_active);for(auto v:campaign.switches)add(v);for(auto v:campaign.scores)add(v);for(const auto& row:campaign.deaths)for(auto v:row)add(v);for(const auto& row:campaign.kills)for(auto v:row)add(v);for(auto v:campaign.death_ids)add(v);add(campaign.ping_frame);add(campaign.ping.x);add(campaign.ping.y);impl_->sound->campaign_ai.digest(add,!old_ai_digest);}
  add(st.current_frame);add(st.lcg_rand_state);add(st.active_orders_size);add(st.active_bullets_size);add(st.active_thingies_size);add(impl_->fog);
@@ -81,7 +81,7 @@ uint32_t Engine::state_digest(unsigned campaign_identity,bool old_ai_digest) con
   for(auto* u:ptr(st.player_units[p])){add(f.get_unit_id_32(u).raw_value);add(unsigned(u->unit_type->id));add(u->status_flags);add(u->kill_count);add(u->hp.raw_value);add(u->shield_points.raw_value);add(u->energy.raw_value);add(u->exact_position.x.raw_value);add(u->exact_position.y.raw_value);add(unsigned(u->order_type->id));add(u->order_state);add(u->order_signal);add(u->main_order_timer);add(u->sprite?u->sprite->elevation_level:0);for(const auto& order:u->order_queue){add(unsigned(order.order_type->id));add(order.target.position.x);add(order.target.position.y);add(order.target.unit?f.get_unit_id_32(order.target.unit).raw_value:0);}add(0xfffffffeu);add(u->order_target.pos.x);add(u->order_target.pos.y);add(u->order_target.unit?f.get_unit_id_32(u->order_target.unit).raw_value:0);add(u->remaining_build_time);add(u->carrying_flags);if(f.ut_worker(u))add(u->worker.powerup?f.get_unit_id_32(u->worker.powerup).raw_value:0);for(auto* t:u->build_queue)add(unsigned(t->id));add(0xffffffffu);}
  }
  for(const auto& tile:st.tiles){add(tile.visible);add(tile.explored);add(tile.flags);}
- for(auto id:impl_->selected)add(id.raw_value);add(0xffffffffu);for(const auto& group:impl_->groups){for(auto id:group)add(id.raw_value);add(0xffffffffu);}
+ for(auto id:impl_->selected)add(id.raw_value);add(0xffffffffu);for(unsigned i=0;i<impl_->groups.size() && i<groups;++i){for(auto id:impl_->groups[i])add(id.raw_value);add(0xffffffffu);}
  for(unsigned p=0;p<impl_->ai.snapshot_slots();++p){add(impl_->ai.trained(p));add(impl_->ai.built(p));add(impl_->ai.waves(p));add(impl_->ai.target(p).x);add(impl_->ai.target(p).y);add(impl_->ai.tactics(p).casts());add(impl_->ai.tactics(p).drops());}add(impl_->ai.winner());add(impl_->battle.winner());add(impl_->battle.seconds());return hash;
 }
 bool Engine::start_recording(const char* path){
@@ -90,7 +90,7 @@ bool Engine::start_recording(const char* path){
  if(size<=0 || size>savegame::max_map){std::fclose(map);return false;}savegame::Header h;std::memcpy(h.bytes.data(),"OB3SAVE1",8);h.set_current_version();savegame::set_rules(h,impl_->rules);h.field(3,unsigned(size));h.field(4,chk_path(impl_->initial_map));SaveInfo info;info.scenario=unsigned(impl_->initial_scenario);info.setup=impl_->initial_setup;h.setup(info);
  const bool ok=impl_->journal.open(path,h,map);std::fclose(map);return ok;
 }
-void Engine::transfer_snapshot(FILE* file,bool reading,unsigned version){
+void Engine::transfer_snapshot(FILE* file,bool reading,unsigned version,bool four_groups){
  detail::StateArchive archive(file,reading,version);
  detail::NativeSnapshot(archive,*impl_->sound).transfer();
  impl_->sound->campaign.transfer_snapshot(archive);
@@ -98,7 +98,12 @@ void Engine::transfer_snapshot(FILE* file,bool reading,unsigned version){
  impl_->ai.transfer_snapshot(archive);
  impl_->battle.transfer_snapshot(archive);
  impl_->memory.transfer_snapshot(archive);
- archive.fields(impl_->selected,impl_->groups,impl_->fog,impl_->alert_hp,
+ archive.fields(impl_->selected);
+ if(four_groups){
+  for(auto& group:impl_->groups)group.clear();
+  for(unsigned i=0;i<4;++i)archive.fields(impl_->groups[i]);
+ }else archive.fields(impl_->groups);
+ archive.fields(impl_->fog,impl_->alert_hp,
                 impl_->alert_ids,impl_->alert_frame,impl_->alert);
  if(version>=3){
   impl_->desktop.transfer(archive);
@@ -207,13 +212,16 @@ bool Engine::replay_step(){
 }
 bool Engine::journal_matches(const savegame::Reader& reader) const {
  if(reader.pending || frame()!=reader.end_frame)return false;
- if(!reader.legacy || !impl_->sound->campaign.active)return state_digest()==reader.digest;
+ // Saves from before December 2026 hashed four control groups instead of ten.
+ constexpr unsigned old_groups=4;
+ if(state_digest()==reader.digest || state_digest(unsigned(impl_->initial_scenario),false,old_groups)==reader.digest)return true;
+ if(!reader.legacy || !impl_->sound->campaign.active)return false;
  // V1 stored a digest of the mission's catalogue position, which may move.
  const auto current=campaign::index(unsigned(impl_->initial_scenario));
  const bool old_ai_digest=impl_->rules==savegame::Rules::early_bw_zerg;
- if(state_digest(current,old_ai_digest)==reader.digest)return true;
+ if(state_digest(current,old_ai_digest,old_groups)==reader.digest)return true;
  for(unsigned i=0;i<campaign::count;++i)
-  if(i!=current && state_digest(i,old_ai_digest)==reader.digest)return true;
+  if(i!=current && state_digest(i,old_ai_digest,old_groups)==reader.digest)return true;
  return false;
 }
 bool Engine::load_save(const char* root,const char* path,const char* session,const char* extracted,SaveView& view,const std::function<bool(unsigned,unsigned)>& progress){
@@ -247,11 +255,13 @@ bool Engine::load_journal(const char* root,const char* path,const char* session,
  const auto version=h.field(savegame::snapshot_version_field);
  if(session && version && version<=savegame::snapshot_version){
   const long offset=long(savegame::header_size+h.journal_bytes());
-  try {
+  // Version 2 was written with four control groups at first, then with ten.
+  // The first reading that does not match the file starts over once.
+  for(bool four_groups=false;;four_groups=true)try {
    detail::require_snapshot(std::fseek(reader.file.get(),offset,SEEK_SET)==0);
-   transfer_snapshot(reader.file.get(),true,version);
+   transfer_snapshot(reader.file.get(),true,version,four_groups);
    if(std::ftell(reader.file.get())!=offset+h.field(savegame::snapshot_size_field))throw std::runtime_error("Snapshot length mismatch");
-   if(frame()!=reader.end_frame || state_digest()!=reader.digest)throw std::runtime_error("Restored state differs from saved state");
+   if(frame()!=reader.end_frame || (four_groups?state_digest(unsigned(impl_->initial_scenario),false,4):state_digest())!=reader.digest)throw std::runtime_error("Restored state differs from saved state");
    reader.file.reset();
    if(!impl_->journal.clone(path,session,h))throw std::runtime_error("Cannot create resumed session journal");
    impl_->sound->count=0;impl_->sound->dropped=0;
@@ -259,6 +269,11 @@ bool Engine::load_journal(const char* root,const char* path,const char* session,
    return true;
   } catch(const std::exception& e){
    impl_->loaded=false;
+   if(version<=2 && !four_groups && reader.file){
+    std::vector<uint8_t> again;savegame::Header same;
+    if(checked_save(path,same,impl_->message,sizeof impl_->message,true,&again) &&
+       load_with_rules(root,map_path.c_str(),Scenario(info.scenario),&info.setup,{},savegame::rules(h),&again))continue;
+   }
    std::snprintf(impl_->message,sizeof impl_->message,"Mission snapshot: %.155s",e.what());
    return false;
   }

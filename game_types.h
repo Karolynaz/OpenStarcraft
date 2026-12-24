@@ -139,11 +139,13 @@ struct player_t {
 
 struct sight_values_t {
 	struct maskdat_node_t {
-		size_t prev;
-		size_t prev2;
-		int relative_tile_index;
-		int x;
-		int y;
+		// Compact: a sight refresh walks these tables once per unit, and the
+		// 3DS has only 16 KiB of L1 data cache. Ranges stay within 12 tiles.
+		uint16_t prev;
+		uint16_t prev2; // 0xffff: none
+		int16_t relative_tile_index;
+		int8_t x;
+		int8_t y;
 	};
 	int max_width, max_height;
 	int min_width, min_height;

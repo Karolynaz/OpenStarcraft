@@ -199,6 +199,9 @@ struct state_base_copyable {
 
 	int update_tiles_countdown;
 	uint32_t creep_revision = 0;
+	// Creep revision at which each 16x16 tile block last changed. Not saved:
+	// a restored game rescans the whole map once.
+	std::array<uint32_t, 256> creep_blocks{};
 
 	int order_timer_counter;
 	int secondary_order_timer_counter;
@@ -353,8 +356,15 @@ struct state_base_non_copyable {
 	struct unit_finder_box {
 		rect bb{{-1, -1}, {-1, -1}};
 		std::array<bool, 4> visited{};
+		uint16_t cell = 0xffff;
+		uint16_t owner = 0;
 	};
 	std::array<unit_finder_box, 1700> unit_finder_boxes{};
+	// Which owners have a unit in the finder per 256x256 pixel cell (by the
+	// top left corner of its box). Idle units use it to skip target searches
+	// where no enemy can be found.
+	std::array<uint16_t, 32 * 32> presence_mask{};
+	std::array<std::array<uint16_t, 12>, 32 * 32> presence_count{};
 
 	const unit_t* consider_collision_with_unit_bug;
 	const unit_t* prev_bullet_source_unit;
@@ -1924,6 +1934,12 @@ struct state_functions {
 		const unit_t* attacking_unit = unit_attacking_unit(u);
 		bool can_turn = u_can_turn(attacking_unit);
 		std::array<static_vector<unit_t*, 0x10>, 6> targets {};
+		if (!enemy_may_be_in(u, bounds)) {
+#ifdef OPENBW_CHECK_CACHES
+			for (unit_t* target : find_units_noexpand(bounds)) if (target != u && unit_target_is_enemy(u, target)) error("enemy presence cache missed a unit");
+#endif
+			return targets;
+		}
 		for (unit_t* target : find_units_noexpand(bounds)) {
 			if (target == u) continue;
 			if (!unit_target_is_enemy(u, target)) continue;
@@ -2991,6 +3007,7 @@ struct state_functions {
 		st.player_units[u->owner].remove(*u);
 		u->owner = owner;
 		st.player_units[owner].push_front(*u);
+		presence_update(u);
 		increment_unit_counts(u, 1);
 		if (u_completed(u)) add_completed_unit(u, 1, increment_score);
 		if (is_morphing) u_unset_status_flag(u, unit_t::status_flag_completed);
@@ -3022,6 +3039,7 @@ struct state_functions {
 	void set_sprite_owner(unit_t* u, int owner) {
 		if (u->sprite->owner != owner) u->sprite->owner = owner;
 		if (u->subunit && u->subunit->sprite->owner != owner) u->subunit->sprite->owner = owner;
+		presence_update(u);
 	}
 
 	void reinitialize_unit_type(unit_t* u, const unit_type_t* unit_type) {
@@ -3059,6 +3077,7 @@ struct state_functions {
 		u->air_strength = get_unit_strength(u, false);
 		u->ground_strength = get_unit_strength(u, true);
 		u->sprite->owner = prev_sprite_owner;
+		presence_update(u);
 		u_unset_status_flag(u, unit_t::status_flag_disabled);
 		u_unset_status_flag(u, unit_t::status_flag_iscript_nobrk);
 		u_set_status_flag(u, unit_t::status_flag_order_not_interruptible, !prev_order_type->can_be_interrupted);
@@ -12634,6 +12653,16 @@ struct state_functions {
 		}
 		const bool interior=tile_x>=margin && tile_y>=margin &&
 			tile_x+margin<game_st.map_tile_width && tile_y+margin<game_st.map_tile_height;
+		// visible, explored and flags are read and written as one word.
+		static_assert(sizeof(tile_t) == 4, "tile_t is packed into one word");
+		const uint32_t word_mask = 0xffff0000u | (uint32_t)(uint8_t)visibility_mask << 8 | (uint32_t)(uint8_t)visibility_mask;
+		auto reveal_tile = [&](tile_t& tile) {
+			uint32_t word;
+			std::memcpy(&word, &tile, 4);
+			word &= word_mask;
+			std::memcpy(&tile, &word, 4);
+			return word;
+		};
 		auto reveal=[&](auto check_bounds) {
 			if (!in_air) {
 				size_t index = 0;
@@ -12643,10 +12672,7 @@ struct state_functions {
 					vision_propagation[index] = 0xff;
 					if (check_bounds && (tile_x + cur.x >= game_st.map_tile_width ||
 					    tile_y + cur.y >= game_st.map_tile_height)) continue;
-					auto& tile = base_tile[cur.relative_tile_index];
-					tile.visible &= visibility_mask;
-					tile.explored &= visibility_mask;
-					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+					vision_propagation[index] = reveal_tile(base_tile[cur.relative_tile_index]);
 				}
 				end += sight_vals.ext_masked_count;
 				for (; index != end; ++index) {
@@ -12655,12 +12681,9 @@ struct state_functions {
 					if (check_bounds && (tile_x + cur.x >= game_st.map_tile_width ||
 					    tile_y + cur.y >= game_st.map_tile_height)) continue;
 					if (vision_propagation[cur.prev] & required_tile_mask) {
-						if (cur.prev2 == (size_t)~0 || (vision_propagation[cur.prev2] & required_tile_mask)) continue;
+						if (cur.prev2 == 0xffff || (vision_propagation[cur.prev2] & required_tile_mask)) continue;
 					}
-					auto& tile = base_tile[cur.relative_tile_index];
-					tile.visible &= visibility_mask;
-					tile.explored &= visibility_mask;
-					vision_propagation[index] = (uint32_t)tile.flags << 16 | (uint32_t)tile.explored << 8 | (uint32_t)tile.visible;
+					vision_propagation[index] = reveal_tile(base_tile[cur.relative_tile_index]);
 				}
 			} else {
 				// This seems bugged; even for air units, if you only traverse ext_masked_count nodes,
@@ -12670,9 +12693,7 @@ struct state_functions {
 				for (; cur != end; ++cur) {
 					if (check_bounds && (tile_x + cur->x >= game_st.map_tile_width ||
 					    tile_y + cur->y >= game_st.map_tile_height)) continue;
-					auto& tile = base_tile[cur->relative_tile_index];
-					tile.visible &= visibility_mask;
-					tile.explored &= visibility_mask;
+					reveal_tile(base_tile[cur->relative_tile_index]);
 				}
 			}
 		};
@@ -15855,6 +15876,36 @@ struct state_functions {
 		if (st.unit_counts[u->owner][u->unit_type->id] < 0) st.unit_counts[u->owner][u->unit_type->id] = 0;
 	}
 
+	static size_t presence_axis(int v) {
+		return v < 0 ? 0 : std::min(size_t(v) / 256, size_t(31));
+	}
+	void presence_set(size_t unit_index, size_t cell, size_t owner) const {
+		auto& box = st.unit_finder_boxes[unit_index];
+		if (box.cell == cell && box.owner == owner) return;
+		if (box.cell != 0xffff && --st.presence_count[box.cell][box.owner] == 0) st.presence_mask[box.cell] &= ~(1 << box.owner);
+		box.cell = uint16_t(cell);
+		box.owner = uint16_t(owner);
+		if (cell != 0xffff && st.presence_count[cell][owner]++ == 0) st.presence_mask[cell] |= 1 << owner;
+	}
+	// Call whenever the finder box, owner or sprite owner of a unit changes.
+	void presence_update(const unit_t* u) const {
+		const rect& bb = u->unit_finder_bounding_box;
+		if (bb.to.x == -1 || !u->sprite) return presence_set(u->index, 0xffff, 0);
+		// Same owner as unit_target_is_enemy uses.
+		presence_set(u->index, presence_axis(bb.from.y) * 32 + presence_axis(bb.from.x), u->owner == 11 ? u->sprite->owner : u->owner);
+	}
+	// False only when find_units_noexpand(bounds) cannot return an enemy of u.
+	bool enemy_may_be_in(const unit_t* u, rect bounds) const {
+		unsigned enemies = 0;
+		for (size_t i = 0; i != 12; ++i) if (st.alliances[u->owner][i] == 0) enemies |= 1u << i;
+		const size_t x0 = presence_axis(bounds.from.x - game_st.max_unit_width - 32), x1 = presence_axis(bounds.to.x);
+		const size_t y0 = presence_axis(bounds.from.y - game_st.max_unit_height - 32), y1 = presence_axis(bounds.to.y);
+		for (size_t y = y0; y <= y1; ++y)
+			for (size_t x = x0; x <= x1; ++x)
+				if (st.presence_mask[y * 32 + x] & enemies) return true;
+		return false;
+	}
+
 	void unit_finder_insert(unit_t* u) {
 		if (ut_turret(u)) return;
 
@@ -15885,6 +15936,7 @@ struct state_functions {
 		remove(st.unit_finder_y, u->unit_finder_bounding_box.to.y);
 		u->unit_finder_bounding_box = {{-1, -1}, {-1, -1}};
 		st.unit_finder_boxes[u->index].bb = u->unit_finder_bounding_box;
+		presence_update(u);
 	}
 
 	void unit_finder_insert(unit_t* u, rect bb) {
@@ -15902,6 +15954,7 @@ struct state_functions {
 		insert(st.unit_finder_y, bb.from.y, bb.to.y);
 		u->unit_finder_bounding_box = bb;
 		st.unit_finder_boxes[u->index].bb = bb;
+		presence_update(u);
 	}
 	void unit_finder_reinsert(unit_t* u, rect bb) {
 		if (unit_finder_search_index) error("attempt to modify unit finder while search is active");
@@ -15949,15 +16002,19 @@ struct state_functions {
 		}
 		u->unit_finder_bounding_box = bb;
 		st.unit_finder_boxes[u->index].bb = bb;
+		presence_update(u);
 	}
 
 	// Snapshot restore and state copies set the authoritative unit fields.
 	void rebuild_unit_finder_boxes() const {
 		for (auto& box : st.unit_finder_boxes) box = {};
+		st.presence_mask = {};
+		st.presence_count = {};
 		for (auto* vec : {&st.unit_finder_x, &st.unit_finder_y}) {
 			for (auto& e : *vec) {
 				e.index = uint32_t(e.u->index);
 				st.unit_finder_boxes[e.index].bb = e.u->unit_finder_bounding_box;
+				presence_update(e.u);
 			}
 		}
 	}
@@ -16680,6 +16737,7 @@ struct state_functions {
 		else u->order_type = get_order_type(Orders::Nothing);
 		set_secondary_order(u, get_order_type(Orders::Nothing));
 		u->unit_finder_bounding_box = { {-1, -1}, {-1, -1} };
+		presence_set(u->index, 0xffff, 0);
 		st.unit_finder_boxes[u->index] = {};
 		st.player_units[owner].push_front(*u);
 		increment_unit_counts(u, 1);
@@ -19855,7 +19913,10 @@ struct state_functions {
 
 	void set_tile_creep(xy_t<size_t> tile_pos, bool has_creep = true) {
 		size_t index = tile_pos.y * game_st.map_tile_width + tile_pos.x;
-		if (bool(st.tiles[index].flags & tile_t::flag_has_creep) != has_creep) ++st.creep_revision;
+		if (bool(st.tiles[index].flags & tile_t::flag_has_creep) != has_creep) {
+			++st.creep_revision;
+			st.creep_blocks[(tile_pos.y / 16 * 16 + tile_pos.x / 16) & 255] = st.creep_revision;
+		}
 		if (has_creep) st.tiles[index].flags |= tile_t::flag_has_creep;
 		else st.tiles[index].flags &= ~tile_t::flag_has_creep;
 
@@ -20221,6 +20282,9 @@ struct state_copier {
 		r.unit_finder_y = st.unit_finder_y;
 		for (auto& v : r.unit_finder_y) remap_unit(v.u);
 		r.unit_finder_boxes = st.unit_finder_boxes;
+		r.presence_mask = st.presence_mask;
+		r.presence_count = st.presence_count;
+		r.creep_blocks = st.creep_blocks;
 
 		r.consider_collision_with_unit_bug = st.consider_collision_with_unit_bug;
 		remap_unit(r.consider_collision_with_unit_bug);
@@ -21512,7 +21576,7 @@ struct game_load_functions : state_functions {
 									else if (prev_y < 0) ++prev_y;
 									if (std::abs(prev_x) == std::abs(prev_y) || (this_x == 0 && direction_x[dir]) || (this_y == 0 && direction_y[dir])) {
 										this_entry->prev = index(at(prev_y * v.max_width + prev_x).maskdat_node);
-										this_entry->prev2 = (size_t)-1;
+										this_entry->prev2 = 0xffff;
 									} else {
 										this_entry->prev = index(at(prev_y * v.max_width + prev_x).maskdat_node);
 										int prev2_x = prev_x;
@@ -22497,29 +22561,37 @@ grp_t read_grp(reader_T&& r) {
 		for (size_t y = 0; y != f.size.y; ++y) {
 			auto line_r = base_r;
 			line_r.skip(file_offset + line_offset_r.template get<uint16_t>());
-			f.line_data_offset.push_back(data.size());
+			const size_t line_begin = data.size();
+			f.line_data_offset.push_back(line_begin);
+			// A run never takes more than two bytes per pixel here.
+			data.resize(line_begin + f.size.x * 2 + 2);
+			uint8_t* out = data.data() + line_begin;
 			for (size_t x = 0; x != f.size.x;) {
-				auto v = line_r.template get<uint8_t>();
+				uint8_t v = line_r.template get<uint8_t>();
+				const size_t room = f.size.x - x;
 				if (v & 0x80) {
 					v &= 0x7f;
-					if (v > f.size.x - x) v = (uint8_t)(f.size.x - x);
-					data.push_back(0x80 | v);
-					x += v;
+					if (v > room) v = (uint8_t)room;
+					*out++ = 0x80 | v;
 				} else if (v & 0x40) {
 					v &= 0x3f;
-					if (v > f.size.x - x) v = (uint8_t)(f.size.x - x);
-					data.push_back(0x40 | v);
-					data.push_back(line_r.template get<uint8_t>());
-					x += v;
+					if (v > room) v = (uint8_t)room;
+					*out++ = 0x40 | v;
+					*out++ = line_r.template get<uint8_t>();
 				} else {
-					if (v > f.size.x - x) v = (uint8_t)(f.size.x - x);
-					data.push_back(v);
-					for (size_t i = 0; i != v; ++i) {
-						data.push_back(line_r.template get<uint8_t>());
-					}
-					x += v;
+					if (v > room) v = (uint8_t)room;
+					*out++ = v;
+					line_r.get_bytes(out, v);
+					out += v;
+				}
+				x += v;
+				if (size_t(data.data() + data.size() - out) < 66) {
+					const size_t used = out - data.data();
+					data.resize(data.size() + 128);
+					out = data.data() + used;
 				}
 			}
+			data.resize(out - data.data());
 		}
 		f.data_container.assign(data.begin(), data.end());
 	}

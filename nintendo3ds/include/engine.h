@@ -282,13 +282,13 @@ private:
     bool load_with_rules(const char* root,const char* path,Scenario scenario,const MatchSetup* setup,const std::function<void()>& progress,savegame::Rules rules,const std::vector<std::uint8_t>* saved_map=nullptr);
     void prepare_portrait(unsigned id) const;
     bool decode_sprite(unsigned image,unsigned frame,unsigned owner,std::uint16_t* out,std::size_t capacity,unsigned atlas_x,unsigned atlas_y,bool atlas) const;
-    void transfer_snapshot(FILE* file,bool reading,unsigned version);
+    void transfer_snapshot(FILE* file,bool reading,unsigned version,bool four_groups=false);
     bool load_journal(const char* root,const char* path,const char* session,const char* extracted,SaveView& view,const std::function<bool(unsigned,unsigned)>& progress);
     bool apply_journal_commands(savegame::Reader& reader);
     bool journal_matches(const savegame::Reader& reader) const;
     bool replay_step();
     bool simulate_frame();
-    std::uint32_t state_digest(unsigned campaign_identity,bool old_ai_digest=false) const;
+    std::uint32_t state_digest(unsigned campaign_identity,bool old_ai_digest=false,unsigned groups=~0u) const;
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

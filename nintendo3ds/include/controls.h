@@ -26,7 +26,7 @@ public:
     float cursor_x = 200, cursor_y = 120;
     float camera_x = 0, camera_y = 0;
     // Camera touch bounds match the supplied bottom-screen HUD.
-    static constexpr int minimap_x = 206, minimap_y = 130, minimap_w = 96, minimap_h = 96;
+    static constexpr int minimap_x = 208, minimap_y = 128, minimap_w = 92, minimap_h = 92;
     void map_size(unsigned tile_width, unsigned tile_height) {
         width_ = std::max(400.0f, tile_width * 32.0f);
         height_ = std::max(240.0f, tile_height * 32.0f);

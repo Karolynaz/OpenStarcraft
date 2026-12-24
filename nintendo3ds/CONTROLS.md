@@ -170,6 +170,8 @@ unit name/kills, 64×64 wireframe, HP/shields and up to four native 36×34
 upgrade icons. Busy buildings show a cancellable five-slot production grid
 in that panel instead of upgrades. Command icons use native 36×34 pixels
 in the upper-right four-plus-five grid, with uniform 12px key labels.
-The 60×56 portrait is at (122,130), with the clock below it and the aspect-fit minimap in the 96×96 area at (206,130).
+The 60×56 portrait is at (122,130), with the clock below it and the aspect-fit minimap in the 92×92 area at (208,128).
+Selection rows are 33 pixels high from y=20 and the production grid starts at
+y=145, so nothing touches the lower border of the Terran frame.
 Rendering and touch routing share these coordinates. Existing key chords
 and catalogue/world input precedence are unchanged.

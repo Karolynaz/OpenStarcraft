@@ -51,9 +51,12 @@ build/scheduler-test: tests/scheduler.cpp include/scheduler.h | build
 	$(HOST_CXX) -std=c++14 -Iinclude tests/scheduler.cpp -o $@
 build/controls-test: tests/controls.cpp include/controls.h | build
 	$(HOST_CXX) -std=c++14 -Iinclude tests/controls.cpp -o $@
+build/redraw-gate-test: tests/redraw_gate.cpp include/redraw_gate.h | build
+	$(HOST_CXX) -std=c++14 -Iinclude tests/redraw_gate.cpp -o $@
 build/input-test: tests/input.cpp include/input.h | build
 	$(HOST_CXX) -std=c++14 -Iinclude tests/input.cpp -o $@
-test: build/host-sim build/scheduler-test build/controls-test build/input-test build/frame-pacer-test
+test: build/host-sim build/scheduler-test build/controls-test build/input-test build/frame-pacer-test build/redraw-gate-test
+	./build/redraw-gate-test
 	./build/frame-pacer-test
 	./build/scheduler-test
 	./build/controls-test
@@ -397,4 +400,6 @@ build/audio-onset-test: tests/audio_onset.cpp tests/fake3ds/3ds.h source/audio.c
 test-audio-onset: build/audio-onset-test
 	ASAN_OPTIONS=detect_leaks=0 ./build/audio-onset-test
 
-build/main.o: ../nintendo3ds/art/orbit.h ../nintendo3ds/art/orbit.rgba5551
+build/main.o: ../nintendo3ds/art/orbit.h ../nintendo3ds/art/orbit.rgba5551 art/buttons.rgba5551
+art/buttons.rgba5551: tools/menu_buttons.py ../mac/tools/menu_frames.py
+	@echo "note: rerun tools/menu_buttons.py in Blender to refresh $@"

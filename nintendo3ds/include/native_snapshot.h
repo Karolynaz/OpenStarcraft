@@ -254,6 +254,7 @@ class NativeSnapshot {
     }
 
     void object(bwgame::unit_t& unit);
+    void plain(bwgame::unit_t& unit);
     void world_fields();
 
 public:
@@ -262,6 +263,29 @@ public:
 
     void transfer();
 };
+
+inline void NativeSnapshot::plain(bwgame::unit_t& unit) {
+    archive_.fields(unit.owner, unit.order_state, unit.main_order_timer,
+        unit.ground_weapon_cooldown, unit.air_weapon_cooldown, unit.spell_cooldown,
+        unit.shield_points, unit.order_queue_count, unit.order_process_timer,
+        unit.unknown_0x086, unit.attack_notify_timer, unit.last_event_timer,
+        unit.last_event_color, unit.rank_increase, unit.kill_count,
+        unit.last_attacking_player, unit.secondary_order_timer, unit.user_action_flags,
+        unit.cloak_counter, unit.movement_state, unit.energy, unit.damage_overlay_state,
+        unit.hp_construction_rate, unit.shield_construction_rate, unit.remaining_build_time,
+        unit.previous_hp, unit.loaded_units, unit.status_flags, unit.carrying_flags,
+        unit.wireframe_randomizer, unit.secondary_order_state, unit.move_target_timer,
+        unit.detected_flags, unit.pathing_collision_counter, unit.pathing_flags,
+        unit.unused_0x106, unit.is_being_healed, unit.terrain_no_collision_bounds,
+        unit.remove_timer, unit.defensive_matrix_hp, unit.defensive_matrix_timer,
+        unit.stim_timer, unit.ensnare_timer, unit.lockdown_timer, unit.irradiate_timer,
+        unit.stasis_timer, unit.plague_timer, unit.storm_timer, unit.irradiate_owner,
+        unit.parasite_flags, unit.cycle_counter, unit.blinded_by, unit.maelstrom_timer,
+        unit.acid_spore_count, unit.acid_spore_time, unit.next_hit_near_target_position_index,
+        unit.air_strength, unit.ground_strength, unit.repulse_flags, unit.repulse_direction,
+        unit.repulse_index, unit.unit_finder_bounding_box, unit.unit_finder_visited,
+        unit.unit_finder_index_from, unit.unit_finder_index_to);
+}
 
 inline void NativeSnapshot::object(bwgame::unit_t& unit) {
     using namespace bwgame;
@@ -284,26 +308,7 @@ inline void NativeSnapshot::object(bwgame::unit_t& unit) {
     archive_.sequence(unit.build_queue, 5, [&](auto& type) { ref(type); });
     archive_.sequence(unit.build_queue_limbo, 5, [&](auto& type) { ref(type); });
 
-    archive_.fields(unit.owner, unit.order_state, unit.main_order_timer,
-        unit.ground_weapon_cooldown, unit.air_weapon_cooldown, unit.spell_cooldown,
-        unit.shield_points, unit.order_queue_count, unit.order_process_timer,
-        unit.unknown_0x086, unit.attack_notify_timer, unit.last_event_timer,
-        unit.last_event_color, unit.rank_increase, unit.kill_count,
-        unit.last_attacking_player, unit.secondary_order_timer, unit.user_action_flags,
-        unit.cloak_counter, unit.movement_state, unit.energy, unit.damage_overlay_state,
-        unit.hp_construction_rate, unit.shield_construction_rate, unit.remaining_build_time,
-        unit.previous_hp, unit.loaded_units, unit.status_flags, unit.carrying_flags,
-        unit.wireframe_randomizer, unit.secondary_order_state, unit.move_target_timer,
-        unit.detected_flags, unit.pathing_collision_counter, unit.pathing_flags,
-        unit.unused_0x106, unit.is_being_healed, unit.terrain_no_collision_bounds,
-        unit.remove_timer, unit.defensive_matrix_hp, unit.defensive_matrix_timer,
-        unit.stim_timer, unit.ensnare_timer, unit.lockdown_timer, unit.irradiate_timer,
-        unit.stasis_timer, unit.plague_timer, unit.storm_timer, unit.irradiate_owner,
-        unit.parasite_flags, unit.cycle_counter, unit.blinded_by, unit.maelstrom_timer,
-        unit.acid_spore_count, unit.acid_spore_time, unit.next_hit_near_target_position_index,
-        unit.air_strength, unit.ground_strength, unit.repulse_flags, unit.repulse_direction,
-        unit.repulse_index, unit.unit_finder_bounding_box, unit.unit_finder_visited,
-        unit.unit_finder_index_from, unit.unit_finder_index_to);
+    plain(unit);
     require_snapshot(unit.owner >= 0 && unit.owner < 12);
 
     if (functions_.unit_is_fighter(&unit)) {
@@ -427,6 +432,14 @@ inline void NativeSnapshot::transfer() {
             // must never resolve as live units through a stale generation ID.
             unit.order_type = nullptr;
             unit.sprite = nullptr;
+        }
+        // Creating a unit does not reset every value of its recycled slot:
+        // flying drift, speed and movement state carry over to the next unit.
+        if (free && archive_.version()>=7) {
+            plain(unit);
+            archive_.fields(unit.next_movement_waypoint, unit.next_target_waypoint,
+                            unit.current_speed, unit.velocity, unit.current_velocity_direction,
+                            unit.desired_velocity_direction);
         }
     });
     pool_objects(st.sprites_container, 2500, [&](auto& sprite, bool free) {
