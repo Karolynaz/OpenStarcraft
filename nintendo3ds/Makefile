@@ -7,13 +7,13 @@ HOST_CXX ?= c++
 ARM_CXX := $(DEVKITARM)/bin/arm-none-eabi-g++
 export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITARM)/bin:$(PATH)
 ARCH := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-COMMON := -std=gnu++14 -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections -Iinclude -I.. -Ibuild
+COMMON := -DOPENBW_MAC_LOBBY -std=gnu++14 -O2 -g -fno-strict-aliasing -ffunction-sections -fdata-sections -Iinclude -I.. -Ibuild
 # OpenBW uses both typeid and exceptions. Do not copy the SDK template's
 # -fno-rtti/-fno-exceptions options into this build.
-ARM_LTO ?= -flto
+ARM_LTO ?= -flto=auto
 ARM_FLAGS := $(COMMON) $(ARCH) $(ARM_LTO) -mword-relocations -D__3DS__ -I$(DEVKITPRO)/libctru/include
 HEADERS := $(wildcard include/*.h ../*.h)
-OBJECTS := build/main.o build/engine.o build/graphics.o build/audio.o build/csv_log.o
+OBJECTS := build/main.o build/tactics.o build/engine.o build/graphics.o build/audio.o build/csv_log.o
 LIBS := -L$(DEVKITPRO)/libctru/lib -lcitro2d -lcitro3d -lctru -lm
 
 .PHONY: all check-toolchain verify-arm11 host test prepare-graphics test-graphics prepare-audio test-audio test-csv test-sprite-cache test-mpq-audio prepare-arena prepare-arena-graphics clean
@@ -63,9 +63,10 @@ test: build/host-sim build/scheduler-test build/controls-test build/input-test b
 	./build/input-test
 	./build/host-sim --self-test
 	python3 tests/preflight.py
+	python3 tests/menu_skin.py
 clean:
 	rm -rf build out
--include build/main.d build/engine.d build/graphics.d build/audio.d build/csv_log.d
+-include build/main.d build/tactics.d build/engine.d build/graphics.d build/audio.d build/csv_log.d
 
 build/audio-export: tools/audio_export.cpp tools/asset_closure.h source/engine.cpp tests/gameplay.h tests/battle.h tests/gas.h tests/terran.h tests/terran_build.h tests/protoss.h tests/protoss_build.h tests/zerg.h tests/zerg_build.h $(HEADERS) build/source_id.h | build
 	$(HOST_CXX) $(COMMON) tools/audio_export.cpp source/engine.cpp -o $@
@@ -198,8 +199,8 @@ build/main.o build/engine.o: build/source_id.h
 
 build/frontend-export: tools/frontend_export.cpp tools/original_archive.h $(HEADERS) | build
 	$(HOST_CXX) $(COMMON) tools/frontend_export.cpp -o $@
-build/frontend-test: tests/frontend.cpp include/frontend.h include/pause_menu.h include/skirmish.h include/result_screen.h include/campaign_catalogue.h include/engine.h | build
-	$(HOST_CXX) -std=c++14 -O1 -g -fsanitize=address -Iinclude tests/frontend.cpp -o $@
+build/frontend-test: tests/frontend.cpp $(HEADERS) | build
+	$(HOST_CXX) -std=c++14 -O1 -g -fsanitize=address -DOPENBW_MAC_LOBBY -Iinclude tests/frontend.cpp -o $@
 .PHONY: test-frontend
 test-frontend: build/frontend-test
 	./build/frontend-test
@@ -400,6 +401,22 @@ build/audio-onset-test: tests/audio_onset.cpp tests/fake3ds/3ds.h source/audio.c
 test-audio-onset: build/audio-onset-test
 	ASAN_OPTIONS=detect_leaks=0 ./build/audio-onset-test
 
-build/main.o: ../nintendo3ds/art/orbit.h ../nintendo3ds/art/orbit.rgba5551 art/buttons.rgba5551
-art/buttons.rgba5551: tools/menu_buttons.py ../mac/tools/menu_frames.py
-	@echo "note: rerun tools/menu_buttons.py in Blender to refresh $@"
+build/main.o: art/menu-font.a8 art/menu-font.h ../nintendo3ds/art/orbit.h ../nintendo3ds/art/orbit.rgba5551 art/menu-layers.bin art/menu-layers.h
+art/menu-layers.bin: tools/menu_layers.py tools/pack_layers.py
+	@echo "note: rerun tools/menu_layers.py in Blender, then tools/pack_layers.py, to refresh $@"
+
+# Optional private audio. Reuse the Mac decoder against the local MPQs.
+ifneq ($(wildcard local-data/menu.pcm),)
+build/main.o: ARM_FLAGS += -DMENU_CUES
+build/main.o: local-data/menu.pcm
+endif
+.PHONY: menu-sounds
+menu-sounds:
+	$(MAKE) -C ../mac build/menu-sounds
+	../mac/build/menu-sounds local-data/3ds/openbw local-data/menu.pcm
+
+build/save-slots-test: tests/save_slots.cpp source/engine.cpp $(HEADERS) build/source_id.h | build
+	$(HOST_CXX) $(COMMON) -O1 -g -fsanitize=address -fno-omit-frame-pointer tests/save_slots.cpp source/engine.cpp -o $@
+.PHONY: test-save-slots
+test-save-slots: build/save-slots-test
+	ASAN_OPTIONS=detect_leaks=0 ./build/save-slots-test "$(ASSET_ROOT)" local-data/3ds/openbw/campaign/zerg01.chk

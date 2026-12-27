@@ -35,6 +35,8 @@ struct MatchSetup {
   if(play)a[0]=a[1]=1;
   return a;
  }
+ // Closes every other slot, whatever the size of the lobby.
+ void sides(int first,int second,int third=-1){races.fill(-1);races[0]=first;races[1]=second;races[2]=third;}
  bool extended() const {
   for(unsigned p=0;p<lobby_slots;++p)if(races[p]>=0 && (p>=3 || teams[p]>=3))return true;
   return false;

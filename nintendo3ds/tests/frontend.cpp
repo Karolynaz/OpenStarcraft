@@ -3,76 +3,104 @@
 #include "pause_menu.h"
 #include "result_screen.h"
 #include <cassert>
+#include <cstring>
 #include <fstream>
 #include <unistd.h>
-int main(){using namespace port3ds;
- using P=PauseMenu::Page;
- assert(!PauseMenu::overlay(P::none) && !PauseMenu::overlay(P::catalogue));
- for(P page:{P::system,P::options,P::dev,P::ai_tests,P::scenarios,P::legacy,P::notice,P::end_confirm,P::result,P::save_slots,P::load_slots}){
-  assert(PauseMenu::overlay(page));for(unsigned i=0;i<PauseMenu::count(page);++i){auto r=PauseMenu::row(i,PauseMenu::count(page));assert(r.y>=48 && r.y+r.h<230);assert(PauseMenu::hit(r.x+1,r.y+1,PauseMenu::count(page))==int(i));}
+using namespace port3ds;
+// Every widget must fit the bottom screen, answer to its own centre and
+// leave its neighbours alone.
+static void check_page(const MenuPage& p){
+ assert(p.key);
+ for(auto& w:p.items){
+  assert(w.box.x>=0 && w.box.y>=0 && w.box.x+w.box.w<=320 && w.box.y+w.box.h<=240 && w.box.w>0 && w.box.h>0);
+  for(auto& o:p.items)if(&o!=&w && o.enabled && w.enabled && o.kind!=Widget::area && w.kind!=Widget::area)
+   if(!(w.box.x+w.box.w<=o.box.x || o.box.x+o.box.w<=w.box.x || w.box.y+w.box.h<=o.box.y || o.box.y+o.box.h<=w.box.y)){std::printf("overlap: page %d widgets %d and %d\n",p.key,w.id,o.id);assert(false);}
  }
- P page=P::legacy;page=PauseMenu::back(page);assert(page==P::scenarios);page=PauseMenu::back(page);assert(page==P::dev);page=PauseMenu::back(page);assert(page==P::options);page=PauseMenu::back(page);assert(page==P::system && PauseMenu::overlay(page));page=PauseMenu::back(page);assert(!PauseMenu::overlay(page));
- assert(PauseMenu::back(P::ai_tests)==P::dev);
- assert(PauseMenu::back(P::notice)==P::system && PauseMenu::back(P::end_confirm)==P::system && PauseMenu::back(P::result)==P::result);
- Frontend picker;picker.dialog=Frontend::Dialog::load_slots;picker.load_enabled[2]=true;picker.activate(120);assert(picker.load_requested_slot==~0u);picker.activate(122);assert(picker.load_requested_slot==2);picker.back();assert(picker.dialog==Frontend::Dialog::none);
- // Empty slots must not change the save index when a card slides to the front.
- Frontend carousel;
- carousel.load_enabled[1]=carousel.load_enabled[4]=true;
- carousel.open_slots();
- assert(carousel.card_count()==2 && carousel.cards.first==0);
- carousel.activate(carousel.hit(150,80));
- assert(carousel.cards.first==1 && carousel.load_requested_slot==~0u);
- carousel.advance(.3f);
- assert(carousel.cards.position==1);
- carousel.direction(3);
- assert(carousel.cards.first==0);
- carousel.direction(1);
- carousel.confirm();
- assert(carousel.load_requested_slot==4);
- assert(std::strstr(orbit::synopsis(campaign::index(campaign::tutorial_scenario)),"magistrate"));
- assert(std::strstr(orbit::synopsis(0),"Raynor"));
+ MenuUi ui;ui.show(p);ui.skip();
+ for(auto& w:p.items)if(w.enabled && w.kind!=Widget::area)assert(ui.hit(w.box.x+w.box.w/2,w.box.y+w.box.h/2)==w.id);
+}
+static void settle(Frontend& f){for(int i=0;i<8;++i){f.refresh();f.advance(.2f);}f.refresh();}
+static void tap(Frontend& f,int id){settle(f);const auto* w=f.ui.page.find(id);assert(w && w->enabled);f.touch(w->box.x+w->box.w/2,w->box.y+w->box.h/2);}
+int main(){
+ using D=Frontend::Dialog;using P=PauseMenu::Page;
+ // ---- Pause pages
+ {
+  PauseMenu pause;PauseMenu::Context context;Settings settings;
+  for(unsigned p=1;p<lobby_slots;++p)context.players.push_back(p);
+  assert(!PauseMenu::overlay(P::none) && !PauseMenu::overlay(P::catalogue) && !pause.build(settings,context).key);
+  for(P page:{P::system,P::alliances,P::mission,P::surrender,P::dev,P::ai_tests,P::scenarios,P::legacy,P::result,P::notice,P::saves}){
+   pause.page=page;assert(PauseMenu::overlay(page));
+   const auto built=pause.build(settings,context);check_page(built);assert(built.rises==(page!=P::result));
+  }
+  pause.options.begin(settings,0);pause.page=P::options;
+  for(int tab=0;tab<5;++tab){pause.options.act(settings,{MenuPage::tab_id+tab,0});check_page(pause.build(settings,context));}
+  context.defeat=true;pause.page=P::result;check_page(pause.build(settings,context));
+  assert(pause.build(settings,context).find(PauseMenu::result_third));
+  P page=P::legacy;
+  for(P next:{P::scenarios,P::dev,P::options,P::system,P::none}){page=PauseMenu::back(page);assert(page==next);}
+  assert(PauseMenu::back(P::ai_tests)==P::dev && PauseMenu::back(P::surrender)==P::mission && PauseMenu::back(P::result)==P::result);
+  // START, A returns to the battle at once.
+  pause.page=P::system;pause.ui.show(pause.build(settings,context));pause.ui.skip();
+  assert(pause.ui.confirm().id==PauseMenu::resume);
+  assert(pause.ui.direction(0).id<0 && pause.ui.confirm().id==PauseMenu::end_mission);
+ }
+ // ---- Menu controller: motion, drop-downs, sliders, scrolling
+ {
+  MenuPage p;p.key=7;
+  auto& list=p.add(1,Widget::field,{20,40,100,22},"","B");list.names={"A","B","C"};list.level=1;
+  auto& bar=p.add(2,Widget::slider,{20,90,200,20},"");bar.steps=6;bar.level=3;
+  MenuUi ui;ui.show(p);assert(ui.phase==MenuUi::entering && ui.cue==1 && ui.slide()==1);
+  assert(ui.touch(30,50).id<0); // Nothing answers while the panel is far away.
+  ui.advance(1);assert(ui.phase==MenuUi::idle && ui.slide()==0);
+  assert(ui.touch(30,50).id<0 && ui.popup==1 && ui.popup_row==1);
+  const auto box=ui.popup_box();assert(box.y+box.h<=240);
+  const auto picked=ui.touch(box.x+20,box.y+4+int(MenuUi::row_height*2)+3);assert(picked.id==1 && picked.value==2 && ui.popup<0);
+  const auto slid=ui.touch(211,99);assert(slid.id==2 && slid.value==6);
+  ui.focus(2);assert(ui.direction(3).value==2);
+  MenuPage other;other.key=8;other.add(3,Widget::control,{60,60,100,26},"OK");
+  ui.show(other);assert(ui.phase==MenuUi::leaving && ui.shown().key==7);ui.advance(.3f);assert(ui.phase==MenuUi::entering && ui.shown().key==8);
+  ui.show(MenuPage{});ui.advance(1);ui.advance(1);assert(!ui.shown().key);
+ }
  Frontend pagination;pagination.briefing={"one two three four five six seven eight nine ten eleven twelve"};pagination.briefing_voices={1400};pagination.paginate_briefing([](const char* text){return float(std::strlen(text));},12,2);assert(pagination.briefing.size()==4 && pagination.briefing_voices==std::vector<unsigned>({1400,1400,1400,1400}));std::string joined;for(const auto& page:pagination.briefing){assert(std::count(page.begin(),page.end(),'\n')<2);if(!joined.empty())joined+=' ';joined+=page;}std::replace(joined.begin(),joined.end(),'\n',' ');assert(joined=="one two three four five six seven eight nine ten eleven twelve");
- char tmp[]="/tmp/openbw-menu-XXXXXX";const char* d=mkdtemp(tmp);assert(d);std::string root=std::string(d)+"/";mkdir((root+"maps").c_str(),0700);mkdir((root+"maps/folder").c_str(),0700);std::ofstream(root+"maps/test.scx").put('x');std::ofstream(root+"maps/folder/nested.scm").put('x');std::ofstream(root+"maps/no.txt").put('x');for(unsigned i=0;i<6;++i)std::ofstream(root+"maps/zz"+std::to_string(i)+".scx").put('x');
- Frontend f;f.init(root.c_str());assert(f.hit(int(f.x),int(f.y))==3);assert(f.brood && f.race==1 && f.maps.size()==8 && f.maps[0].name=="folder/nested.scm");
- assert(f.hit(160,16)==-1);
+
+ char tmp[]="/tmp/openbw-menu-XXXXXX";const char* d=mkdtemp(tmp);assert(d);const std::string root=std::string(d)+"/";
+ for(auto name:{"maps","maps/folder","campaign"})mkdir((root+name).c_str(),0700);
+ for(auto name:{"maps/test.scx","maps/folder/nested.scm","maps/no.txt"})std::ofstream(root+name).put('x');
+ for(unsigned i=0;i<6;++i)std::ofstream(root+"maps/zz"+std::to_string(i)+".scx").put('x');
  for(unsigned i=0;i<ai_observer_tests.size();++i){
-  const auto watch=ai_observer_tests[i].match();
-  assert(watch.enabled && watch.observer && watch.races[0]>=0);
-  if(i==3){
-   assert(watch.teams[1]==watch.teams[2] && watch.teams[0]!=watch.teams[1]);
-   assert((watch.side_difficulty==std::array<int,3>{{1,0,0}}));
-   assert((watch.races==std::array<int,3>{{1,2,0}}));
-  }else assert(watch.races[0]==watch.races[1] && watch.races[2]==-1);
+  const auto watch=ai_observer_tests[i].match();assert(watch.enabled && watch.observer && watch.races[0]>=0);
+  if(i==3)assert(watch.teams[1]==watch.teams[2] && watch.teams[0]!=watch.teams[1] && watch.races[2]==0);
+  else assert(watch.races[0]==watch.races[1] && watch.races[2]==-1);
  }
- f.activate(5);assert(f.load && !f.play && f.dialog==Frontend::Dialog::none);f.load=false;
- // Title menu: Options holds the language; the chevrons slide between the episode pages.
- f.activate(4);assert(f.dialog==Frontend::Dialog::options);f.activate(161);f.activate(32);assert(f.language==1 && f.dialog==Frontend::Dialog::none);
- assert(f.page==1);f.activate(157);assert(f.page==0);f.advance(1);assert(f.hit(160,100)==151 && f.hit(56,100)==150 && f.hit(306,86)==156);f.activate(156);assert(f.page==1 && f.hit(160,100)<0);f.advance(1);assert(f.hit(160,100)==154);f.activate(157);f.advance(1);
- f.x=160;f.y=100;f.hover=f.hit(160,100);assert(f.hover==151);f.direction(1);assert(f.hover==152);f.direction(1);assert(f.page==1);f.advance(1);f.hover=f.hit(int(f.x),int(f.y));assert(f.hover==153);f.direction(2);assert(f.hover==5);f.direction(1);assert(f.hover==3);f.direction(1);assert(f.hover==4);f.direction(0);assert(f.hover==155);f.page=0;f.advance(1);
- f.brood=false;f.save();Frontend saved;saved.init(root.c_str());assert(!saved.brood && saved.language==1 && saved.page==0 && !saved.save_failed);
- assert(saved.music_volume==100 && saved.effects_volume==100);
- f.music_volume=30;f.effects_volume=60;f.save();
- saved.init(root.c_str());assert(saved.music_volume==30 && saved.effects_volume==60);
- f.activate(150);assert(f.dialog==Frontend::Dialog::campaign_missions && f.mission_choices.size()==1);f.activate(130);assert(f.dialog==Frontend::Dialog::error);f.back();mkdir((root+"campaign").c_str(),0700);{std::ofstream brief(root+"campaign/terran01.brief");brief<<"Objectives\fBriefing";}{std::ofstream voices(root+"campaign/terran01.brief-audio");voices<<"0\n1400\n";}f.activate(150);f.activate(130);assert(f.dialog==Frontend::Dialog::briefing && f.briefing.size()==2 && f.briefing_sound()==0);f.activate(110);assert(f.briefing_page==1 && f.briefing_sound()==1400);f.back();assert(f.briefing_page==0);f.activate(110);f.activate(110);assert(f.play && f.campaign_start && f.scenario()==16 && !f.match(1).enabled);f.play=f.campaign_start=false;{std::ofstream progress(root+"campaign/progress.cfg");progress<<"OPENBW_CAMPAIGN1\nterran=1\n";}Frontend completed;completed.init(root.c_str());assert(completed.completed[0]);
- {std::ofstream brief(root+"campaign/terran02.brief");brief<<"Second mission";}completed.brood=false;completed.activate(150);assert(completed.mission_choices.size()==2 && completed.episode_resume==6);
- completed.direction(2);assert(completed.hover==131);completed.confirm();assert(completed.mission==0);
- completed.back();completed.activate(150);completed.activate(130);assert(completed.mission==6 && completed.dialog==Frontend::Dialog::briefing);assert(completed.hit(26,38)==112 && completed.hit(294,38)==113);completed.direction(3);assert(completed.mission==0 && completed.briefing.size()==2);completed.direction(1);assert(completed.mission==6 && completed.briefing.size()==1 && completed.briefing_sound()==0);completed.activate(110);assert(completed.scenario()==22 && completed.play);{std::ofstream brief(root+"campaign/terran03.brief");brief<<"Evacuation";}{std::ofstream brief(root+"campaign/terran04.brief");brief<<"Installation";}completed.play=false;completed.completed[6]=true;completed.activate(150);completed.activate(130);assert(completed.mission==9 && completed.dialog==Frontend::Dialog::briefing);completed.direction(1);assert(completed.mission==12);completed.direction(3);assert(completed.mission==9);std::remove((root+"campaign/terran04.brief").c_str());std::remove((root+"campaign/terran03.brief").c_str());std::remove((root+"campaign/terran02.brief").c_str());
+ Frontend f;f.init(root.c_str());settle(f);check_page(f.ui.page);
+ assert(f.brood && f.race==1 && f.maps.size()==8 && f.dialog==D::none);
+ f.activate(Frontend::episodes);assert(f.dialog==D::campaign_missions && !f.brood && f.card_count()==1);settle(f);check_page(f.ui.page);
+ f.activate(Frontend::mission_start);assert(f.dialog==D::error);settle(f);check_page(f.ui.page);f.back(); // No briefing file yet.
+ {std::ofstream brief(root+"campaign/terran01.brief");brief<<"Objectives\fBriefing";}
+ {std::ofstream brief(root+"campaign/terran02.brief");brief<<"Second mission";}
+ {std::ofstream voices(root+"campaign/terran01.brief-audio");voices<<"0\n1400\n";}
+ {Frontend next;next.init(root.c_str());next.open_briefing(0);assert(next.dialog==D::briefing && next.briefing.size()==2);settle(next);check_page(next.ui.page);
+  next.activate(Frontend::brief_next);assert(next.briefing_page==1 && !next.play);next.back();assert(next.briefing_page==0);
+  next.activate(Frontend::brief_next);next.activate(Frontend::brief_next);assert(next.play && next.campaign_start);
+  assert(next.complete_mission(next.scenario(),""));
+  Frontend later;later.init(root.c_str());later.open_episode(campaign::opening(false,1));assert(later.completed[0] && later.episode_resume!=0);
+  std::remove(later.progress_path().c_str());}
  Frontend episodes;episodes.init(root.c_str());
  episodes.open_episode_complete(campaign::index(55));
  assert(episodes.dialog==Frontend::Dialog::episode_complete && !episodes.campaign_finished);
- episodes.confirm();assert(episodes.dialog==Frontend::Dialog::campaign_missions && episodes.episode_opening==campaign::opening(false,0));
- episodes.open_episode_complete(campaign::index(56));episodes.confirm();
+ episodes.activate(Frontend::next_episode);assert(episodes.dialog==Frontend::Dialog::campaign_missions && episodes.episode_opening==campaign::opening(false,0));
+ episodes.open_episode_complete(campaign::index(56));episodes.activate(Frontend::next_episode);
  assert(episodes.episode_opening==campaign::opening(false,2));
  episodes.open_episode_complete(campaign::index(52));
- assert(episodes.campaign_finished);episodes.confirm();assert(episodes.dialog==Frontend::Dialog::none);
+ assert(episodes.campaign_finished);episodes.activate(Frontend::next_episode);assert(episodes.dialog==Frontend::Dialog::none);
  episodes.open_episode_complete(campaign::index(unsigned(Scenario::bw_protoss_campaign_8)));
  assert(episodes.brood && !episodes.campaign_finished);
- episodes.confirm();assert(episodes.episode_opening==campaign::opening(true,1));
+ episodes.activate(Frontend::next_episode);assert(episodes.episode_opening==campaign::opening(true,1));
  episodes.open_episode_complete(campaign::index(unsigned(Scenario::bw_terran_campaign_8)));
- episodes.confirm();assert(episodes.episode_opening==campaign::opening(true,0));
+ episodes.activate(Frontend::next_episode);assert(episodes.episode_opening==campaign::opening(true,0));
  episodes.open_episode_complete(campaign::index(campaign::omega_scenario));
  assert(episodes.brood && episodes.campaign_finished);
- episodes.confirm();assert(episodes.dialog==Frontend::Dialog::none);
+ episodes.activate(Frontend::next_episode);assert(episodes.dialog==Frontend::Dialog::none);
  assert(episodes.complete_mission(22,"Terran03.scx"));
  assert(episodes.complete_mission(16,"Terran02.scx"));
  assert(episodes.next_missions[1]=="terran03");
@@ -252,18 +280,83 @@ int main(){using namespace port3ds;
  assert(countdown<campaign::count && campaign::adjacent(insurgent,1)==countdown);
  assert(ResultScreen::next_mission(campaign::missions[insurgent].scenario,true,"")==countdown);
  std::remove((root+"campaign/expprotoss06.brief").c_str());
- f.activate(154);f.activate(130);assert(f.dialog==Frontend::Dialog::error);f.activate(31);assert(f.dialog==Frontend::Dialog::error);f.back();
- for(unsigned i=0;i<3;++i){const auto r=f.title_buttons[i];assert(r.w>=84 && r.h>=24 && r.y+r.h<=240 && f.hit(r.x+2,r.y+2)==(i==0?5:i==1?3:4));}
- f.activate(3);assert(f.leaving && f.screen==Frontend::Screen::campaign && f.hit(80,220)==-1);f.advance(.19f);assert(f.screen==Frontend::Screen::campaign && f.slide()>0);f.activate(4);assert(f.dialog==Frontend::Dialog::none);f.advance(.19f);assert(f.screen==Frontend::Screen::custom && f.slide()==1 && f.hit(290,97)==-1);f.stick(0,0,.19f);assert(f.slide()>.12f && f.slide()<.13f);f.stick(0,0,.19f);assert(f.slide()==0 && f.hit(290,97)==45);
- assert(f.hit(20,198)==13 && f.hit(180,198)==10 && f.hit(20,230)==-1);
- assert(f.hit(200,74)==60);f.activate(60);assert(f.dialog==Frontend::Dialog::map_list);f.activate(91);assert(f.scroll==5);f.activate(71);assert(f.selected_map==6 && f.preview_dirty && f.dialog==Frontend::Dialog::none);f.activate(60);f.direction(2);assert(f.hover==72);f.activate(f.hover);assert(f.selected_map==7);f.selected_map=0;
- assert(f.preview_dirty);f.preview.valid=true;f.preview.players=8;assert(f.capacity()==3 && f.ai_available(1));f.activate(43);assert(f.selected_map==1);f.activate(42);assert(f.selected_map==0);f.activate(40);assert(f.game_type==2 && !f.custom_row_enabled(2) && !f.custom_row_enabled(5));f.activate(41);assert(f.game_type==0);
- f.ai={{3,3}};f.activate(48);assert(f.ai[1]==2);f.activate(49);assert(f.ai[1]==3);f.activate(49);assert(f.ai[1]==4 && std::string(f.ai_name(1))=="Off");auto m=f.match(123);assert(m.enabled && m.races[2]==-1 && m.races[1]>=0 && m.races[1]<3);
- f.preview.players=2;f.ai[1]=3;f.activate(49);assert(f.ai[1]==3 && std::string(f.ai_name(1))=="Off" && f.match(123).races[2]==-1 && f.hit(290,143)==-1);
- f.preview.players=3;f.ai={{4,3}};assert(f.match(123).races[1]==-1 && f.match(123).races[2]>=0);f.ai={{4,4}};m=f.match(123);assert(m.races[1]==-1 && m.races[2]==-1);
- for(unsigned race=0;race<3;++race){f.race=race;assert(f.match(1).races[0]==int(race));f.show_portraits=race!=1;f.save();Frontend again;again.init(root.c_str());assert(again.race==race && again.show_portraits==(race!=1));}
- f.x=200;f.y=97;f.direction(1);assert(f.race==0);f.direction(3);assert(f.race==2);f.direction(2);assert(f.y==120);
- f.activate(51);assert(f.difficulty==1 && f.match(1).difficulty==AiDifficulty::medium);Frontend stored;stored.init(root.c_str());assert(stored.difficulty==1);f.x=200;f.y=166;f.direction(1);assert(f.difficulty==0);f.direction(0);assert(f.y==143);
- assert(f.match(1).teams[1]==f.match(1).teams[2]);f.game_type=1;assert(f.match(1).game_type==1 && f.match(1).teams[1]!=f.match(1).teams[2]);f.dialog=Frontend::Dialog::error;assert(f.hit(160,190)==32);f.activate(32);assert(f.dialog==Frontend::Dialog::none);f.activate(10);assert(f.play);f.back();assert(f.leaving && f.screen==Frontend::Screen::custom);f.advance(.38f);assert(f.screen==Frontend::Screen::campaign && f.transition==0);f.advance(.38f);f.back();f.activate(33);assert(f.quit);
- for(unsigned i=0;i<6;++i)std::remove((root+"maps/zz"+std::to_string(i)+".scx").c_str());std::remove((root+"maps/test.scx").c_str());std::remove((root+"maps/no.txt").c_str());std::remove((root+"maps/folder/nested.scm").c_str());rmdir((root+"maps/folder").c_str());rmdir((root+"maps").c_str());std::remove((root+"player1.cfg").c_str());std::remove((root+"campaign/terran01.brief").c_str());std::remove((root+"campaign/terran01.brief-audio").c_str());std::remove((root+"campaign/progress.cfg").c_str());rmdir((root+"campaign").c_str());rmdir(root.c_str());
- puts("Version/profile + recursive maps + panel animation/input gate + bidirectional settings + random/off/2-/3-/8-slot AI cap PASS");}
+
+ // ---- Title and custom games
+ f.activate(Frontend::episodes+4);settle(f);
+ assert(f.dialog==D::campaign_missions && f.brood);f.back();
+ tap(f,Frontend::play_custom);assert(f.dialog==D::map_list);settle(f);check_page(f.ui.page);
+ assert(f.browser.size()==8 && f.browser[0].path=="folder/" && f.browser[0].file<0);
+ // Folder in, and back out with B.
+ f.activate(Frontend::map_rows);assert(f.folder=="folder/" && f.browser.size()==2 && f.map_selected() && f.preview_dirty);
+ f.back();assert(f.dialog==D::map_list && f.folder.empty());
+ f.ui.skip();settle(f);f.ui.focus(Frontend::map_rows+1);
+ const auto first=f.selected_map;f.direction(2);assert(f.map_row==2 && f.selected_map!=first); // The highlight is the choice.
+ for(int i=0;i<6;++i){f.refresh();f.direction(2);}
+ assert(f.map_row==7 && f.map_top==3);
+ // Filters look into every folder.
+ f.activate(Frontend::map_filter,3);assert(f.capacity_filter==4 && f.browser.empty());
+ for(int i=0;i<8;++i)f.filter_step([&](const std::string& path){return path.find("nested")!=std::string::npos?4u:2u;});
+ assert(f.browser.size()==1 && f.browser[0].path=="folder/nested.scm");
+ f.back();assert(!f.capacity_filter && f.dialog==D::map_list);
+ f.map_key(Frontend::MapKey::find);assert(f.entry==Frontend::Entry::find);f.entered("ZZ3");
+ assert(f.browser.size()==1 && f.browser[0].path=="zz3.scx");
+ f.map_key(Frontend::MapKey::star);f.back();f.map_key(Frontend::MapKey::stars);assert(f.browser.size()==1);
+ {Frontend again;again.init(root.c_str());assert(again.favorites==std::vector<std::string>({"zz3.scx"}));}
+ f.map_key(Frontend::MapKey::star);f.map_key(Frontend::MapKey::stars);
+ for(unsigned seed=0;seed<20;++seed){f.map_key(Frontend::MapKey::random,seed);assert(f.map_selected());}
+ // Without a readable map there is no lobby.
+ f.preview.valid=false;f.activate(Frontend::start);assert(f.dialog==D::map_list);
+ f.preview.valid=true;f.preview.players=8;f.activate(Frontend::start);assert(f.dialog==D::lobby && f.slots()==lobby_slots);
+ for(int tab=0;tab<3;++tab){f.activate(MenuPage::tab_id+tab);settle(f);check_page(f.ui.page);}
+ f.activate(MenuPage::tab_id);
+ assert(f.match(123).enabled && f.match(123).races[1]>=0 && f.match(123).races[1]<3);
+ f.activate(Frontend::lobby_race+1,4);assert(f.match(123).races[1]==-1);
+ f.activate(Frontend::lobby_race+1,2);f.activate(Frontend::lobby_level+1,1);
+ auto m=f.match(1);assert(m.races[1]==2 && m.difficulty==AiDifficulty::medium && m.side_difficulty[1]==1);
+ for(unsigned race=0;race<3;++race){f.activate(Frontend::lobby_race,int(race));assert(f.match(1).races[0]==int(race));}
+ f.activate(Frontend::lobby_funds,2);assert(f.match(1).minerals==500);
+ f.activate(Frontend::lobby_color+1,int(f.setup.colors[0]));assert(f.setup.colors[0]!=f.setup.colors[1]);
+ f.setup.game_type=1;assert(f.match(1).teams[0]!=f.match(1).teams[1]);
+ f.setup.game_type=2;assert(f.match(1).minerals==50);settle(f);assert(!f.ui.page.find(Frontend::lobby_race));
+ f.setup.game_type=0;f.preview.players=2;for(unsigned p=2;p<lobby_slots;++p)assert(f.match(1).races[p]==-1);
+ f.activate(Frontend::start);assert(f.play);f.play=false;
+ {Frontend again;again.init(root.c_str());assert(again.restore_custom());assert(again.maps[again.selected_map].name==f.maps[f.selected_map].name && again.setup.funds==2 && again.setup.opponents[1]==2);}
+ f.back();assert(f.dialog==D::map_list);f.back();assert(f.dialog==D::none);
+ // ---- Title keys: the row slides to the other expansion
+ f.page=0;f.page_pos=0;settle(f);f.ui.focus(Frontend::episodes+2);
+ f.direction(1);assert(f.page==1 && f.ui.hover==Frontend::episodes+3);
+ tap(f,Frontend::page_left);assert(f.page==0);settle(f);
+ tap(f,Frontend::quit_title);assert(f.dialog==D::exit);f.back();assert(f.dialog==D::none && !f.quit);
+ f.back();assert(f.dialog==D::exit);settle(f);check_page(f.ui.page);f.confirm();assert(f.dialog==D::none);
+ f.back();tap(f,Frontend::quit_game);assert(f.quit);f.quit=false;f.dialog=D::none;
+ // ---- Options and their file
+ tap(f,Frontend::options_button);assert(f.dialog==D::options);
+ for(int tab=0;tab<5;++tab){f.activate(MenuPage::tab_id+tab);settle(f);check_page(f.ui.page);}
+ f.activate(OptionsMenu::language,1);f.activate(OptionsMenu::cancel);assert(f.options.language==0 && f.dialog==D::none);
+ f.activate(Frontend::options_button);f.activate(OptionsMenu::language,1);f.activate(OptionsMenu::ok);assert(f.options.language==1 && f.dialog==D::none);
+ f.options.music=30;f.options.effects=60;f.options.portraits=false;f.options.name="Zoja";f.options.gameplay.flags^=1ull<<Gameplay::Train;f.save();
+ {Frontend again;again.init(root.c_str());const auto& o=again.options;
+  assert(o.music==30 && o.effects==60 && !o.portraits && o.name=="Zoja" && o.language==1 && o.gameplay.flags==f.options.gameplay.flags);}
+ // ---- Saved games
+ tap(f,Frontend::load_button);assert(f.load && !f.load_replays && !f.play);f.load=false;
+ mkdir((root+"saves").c_str(),0700);
+ for(int i=0;i<7;++i)std::ofstream(root+"saves/game "+std::to_string(i)+".ob3").put('x');
+ std::ofstream(root+"saves/session.ob3").put('x');
+ f.saves.begin(SaveMenu::Mode::load,root+"saves/",[](const char* path,SaveInfo& info,char*,std::size_t){info.scenario=16;return !std::strstr(path,"game 3");});
+ f.dialog=D::load_slots;settle(f);check_page(f.ui.page);assert(f.saves.list.slots.size()==7);
+ f.direction(2);assert(f.saves.selected==1);
+ for(int i=0;i<9;++i){f.refresh();f.direction(2);}
+ assert(f.saves.selected==6 && f.saves.top==2);
+ int locked=-1;for(int i=0;i<7;++i)if(f.saves.list.slots[i].name=="game 3")locked=i;
+ f.saves.selected=locked;settle(f);assert(!f.ui.page.find(SaveMenu::open)->enabled);
+ f.saves.selected=(locked+1)%7;f.activate(SaveMenu::open);
+ assert(!f.watch && f.load_path==f.saves.slot()->path);
+ for(int i=0;i<7;++i)std::remove((root+"saves/game "+std::to_string(i)+".ob3").c_str());
+ std::remove((root+"saves/session.ob3").c_str());rmdir((root+"saves").c_str());
+ for(unsigned i=0;i<6;++i)std::remove((root+"maps/zz"+std::to_string(i)+".scx").c_str());
+ for(auto name:{"maps/test.scx","maps/no.txt","maps/folder/nested.scm","player1.cfg","favorite-maps.txt","last-custom.txt","campaign/terran01.brief","campaign/terran01.brief-audio","campaign/terran02.brief"})std::remove((root+name).c_str());
+ std::remove(f.progress_path().c_str());
+ for(auto name:{"maps/folder","maps","campaign"})rmdir((root+name).c_str());
+ rmdir(d);
+ puts("Pause pages + menu controller + campaign routes + map browser + lobby + options + saves PASS");
+}

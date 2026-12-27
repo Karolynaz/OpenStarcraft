@@ -8,6 +8,11 @@ struct HudLayout {
  static constexpr unsigned selection_slots=12;
  static unsigned selection_cards(unsigned total){return total>selection_slots?selection_slots-1:total;}
  static Rect selection(unsigned i){return {19+int(i%2)*41,20+int(i/2)*33,36,33};}
+ // Pages of a large squad share the last cell, which shows the rest.
+ static unsigned page_first(unsigned page,unsigned total){
+  const unsigned cards=selection_cards(total);return total<=cards?0:page%((total+cards-1)/cards)*cards;
+ }
+ static Rect cargo(unsigned i){return {19+int(i%4)*20,184+int(i/4)*18,19,17};}
  static Rect upgrade(unsigned i){return {25+int(i%2)*41,146+int(i/2)*37,36,34};}
  static Rect portrait(){return {122,130,60,56};}
  static Rect clock(){return {120,190,64,20};}

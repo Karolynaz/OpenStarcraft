@@ -245,7 +245,7 @@ public:
     std::size_t image_types(unsigned* output, std::size_t capacity) const;
     std::uint32_t terrain_signature() const;
     // Desktop renderer access: read-only native bwgame::state and the unit
-    // indices of the current selection. Never used by the 3DS build.
+    // indices of the current selection. On 3DS only source/tactics.cpp uses it.
 #ifdef OPENBW_MAC_LOBBY
     struct CombatScore { unsigned kills=0,razed=0,unit_points=0,building_points=0; };
     CombatScore combat_score(unsigned player) const;
@@ -262,6 +262,8 @@ public:
     };
     enum Control { rally_path, worker_path, toggle_spell, repeat_train, swap_queue, automation, drop_one };
     bool control(unsigned op,unsigned id,int x=0,int y=0);
+    // Console portrait of whoever sends a mission message.
+    SpriteView speaker_portrait(unsigned type) const;
     const UnitPolicy* policy(unsigned id)const;
     unsigned tasks(unsigned id)const;
 #endif

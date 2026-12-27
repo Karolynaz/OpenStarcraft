@@ -22,9 +22,11 @@ inline void draw_unit_bars(const UnitView& u,int cx,int cy,Graphics& graphics,co
  row(at,u.hp,u.max_hp,u.hp*3>=u.max_hp*2?1:u.hp*3>=u.max_hp?2:3);at+=4;
  if(u.max_energy)row(at,u.energy,u.max_energy,5);
 }
+// Thin blue edge of the original command buttons; hot while focused.
+inline void hud_edge(UiRect r,bool lit=false,bool enabled=true){ui_border(r,lit?ink::hot:enabled?ink::rgb(0x2e5eac):ink::rgb(0x2a3448));}
 inline void draw_group_cell(HudLayout::Rect cell){
  C2D_DrawRectSolid(cell.x,cell.y,0,cell.w,cell.h,C2D_Color32(9,21,44,255));
- ui_border({cell.x,cell.y,cell.w,cell.h},C2D_Color32(46,94,172,255));
+ hud_edge({cell.x,cell.y,cell.w,cell.h});
 }
 inline void draw_group_wireframe(const UnitView& u,Graphics& graphics,const Engine& engine,HudLayout::Rect cell){
  draw_group_cell(cell);
@@ -69,7 +71,7 @@ inline void draw_selection_info(const SelectionInfo& info,Graphics& graphics,con
  else if(info.supply_provided){std::snprintf(text,sizeof text,"Supply %d/%d",info.supply_used,info.supply_total);selection_text(art,text,134);}
  if(info.work!=WorkKind::none){
   const unsigned slots=info.work==WorkKind::training?5:1;
-  for(unsigned i=0;i<slots;++i){const auto c=ProductionPanel::cell(i);ui_border({c.x,c.y,c.w,c.h},blue);
+  for(unsigned i=0;i<slots;++i){const auto c=ProductionPanel::cell(i);hud_edge({c.x,c.y,c.w,c.h});
    const unsigned icon=i==0?info.work_icon:info.queue[i];
    if(i==0 || i<info.queue_count)graphics.ui_image(engine.command_icon(icon),c.x+3,c.y+1,22.f/36,engine);
    else {std::snprintf(text,sizeof text,"%u",i+1);panel_text(art,text,c.x+12,c.y+5,'B',12);}

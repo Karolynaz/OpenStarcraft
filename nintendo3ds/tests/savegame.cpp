@@ -69,7 +69,7 @@ int main(int argc,char** argv){assert(argc==4);const std::string tmp="/tmp/sc3ds
  puts("Save queue/cancel/selection/groups/fog/camera + exact continuation + re-save/backup + corrupt preflight PASS");
  }
  {
- Engine a;MatchSetup setup;setup.enabled=setup.observer=true;setup.races={{1,2,0}};setup.teams={{0,1,1}};setup.side_difficulty={{1,0,0}};
+ Engine a;MatchSetup setup;setup.enabled=setup.observer=true;setup.sides(1,2,0);setup.teams={{0,1,1}};setup.side_difficulty={{1,0,0}};
  assert(a.load(argv[1],argv[2],Scenario::gas_battle,&setup));assert(a.start_recording(session.c_str()));ticks(a,20000);assert(a.save_game(slot.c_str(),view));Engine b;SaveView loaded;assert(b.load_save(argv[1],slot.c_str(),session2.c_str(),map.c_str(),loaded));compare(a,b,720);puts("Mixed AI teams/tech/scouts/transport plans/RNG replay + 720-frame exact continuation PASS");
  }
  {

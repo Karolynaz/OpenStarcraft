@@ -12,62 +12,53 @@
 #include "map_preview.h"
 #include "skirmish.h"
 #include "campaign_catalogue.h"
+#include "menu_page.h"
+#include "settings.h"
+#include "save_menu.h"
 #include "../art/orbit.h"
 namespace port3ds {
-struct UiRect {int x,y,w,h;bool hit(int px,int py)const{return px>=x && py>=y && px<x+w && py<y+h;}};
-// Native-screen geometry supplied by Figma110:789 and107:758.
-// Menu buttons: drawing and touch share these rectangles.
-struct MenuLayout {
- static UiRect dialog(){return {10,22,300,202};}
- static UiRect ok(){return {105,184,110,28};}
- static UiRect left(){return {36,184,116,28};}
- static UiRect right(){return {168,184,116,28};}
- static UiRect picker(){return {4,4,312,232};}
- static UiRect picker_start(){return {54,195,102,29};}
- static UiRect picker_cancel(){return {164,195,102,29};}
- static UiRect map_previous(){return {24,188,60,25};}
- static UiRect map_cancel(){return {105,188,110,25};}
- static UiRect map_next(){return {236,188,60,25};}
- static UiRect map_row(unsigned i){return {24,62+int(i)*25,272,24};}
- static UiRect option(unsigned i){return {34,76+int(i)*38,252,31};}
- static UiRect episode(unsigned i){return {65,140+int(i)*36,190,30};}
- static UiRect version(unsigned i){return {34,64+int(i)*58,252,54};}
- static UiRect custom(){return {8,24,304,171};}
- static UiRect custom_cancel(){return {18,198,130,30};}
- static UiRect custom_ok(){return {172,198,130,30};}
-};
+// Windows of tools/menu_layers.py; drawing and touch share these rectangles.
 struct BriefingLayout {
  static UiRect face(unsigned slot){const UiRect slots[]={{25,144,73,67},{39,20,73,67},{134,20,73,67},{222,41,73,67}};return slots[std::min(slot,3u)];}
- static UiRect cancel(){return {112,206,96,28};}
- static UiRect start(){return {216,206,96,28};}
- static UiRect text(){return {43,52,340,163};}
+ static UiRect cancel(){return {114,204,92,26};}
+ static UiRect start(){return {218,204,92,26};}
+ static UiRect text(){return {38,44,324,168};}
+};
+// What the custom game screens edit; also kept in last-custom.txt.
+struct LobbySetup {
+ std::string map;
+ unsigned race=1,game_type=0,funds=0,start=0,pace=0;
+ std::array<int,lobby_slots> opponents;    // Race per slot, 3 random, -1 off; slot 0 is the player.
+ std::array<unsigned,lobby_slots> teams,colors,levels;
+ LobbySetup(){opponents.fill(3);teams.fill(1);teams[0]=0;levels.fill(0);for(unsigned i=0;i<lobby_slots;++i)colors[i]=i;}
 };
 struct Frontend {
- enum class Screen {campaign,custom};enum class Dialog {none,version,unsupported,exit,error,map_list,briefing,story,load_slots,campaign_missions,episode_complete,options};
- Screen screen=Screen::campaign;Dialog dialog=Dialog::none;
+ enum class Dialog {none,exit,error,map_list,lobby,briefing,story,load_slots,campaign_missions,episode_complete,options};
+ enum Id {
+  play_custom=3,options_button=4,load_button=5,start=10,lobby_back=13,close=32,quit_game=33,
+  brief_next=110,brief_back=111,brief_previous_mission=112,brief_next_mission=113,brief_start=116,
+  mission_start=130,card_left=136,card_right=137,next_episode=140,episode_menu=141,
+  episodes=150,page_right=156,page_left=157,quit_title=158,cards_first=170,
+  map_filter=820,map_mode,lobby_race=830,lobby_level=840,lobby_team=850,lobby_color=860,lobby_funds=870,lobby_start,lobby_pace,
+  map_rows=1000
+ };
+ enum class Entry {none,name,find};
+ Dialog dialog=Dialog::none;
  bool brood=true,play=false,load=false,quit=false,save_failed=false;
- bool saved_notice=false,campaign_start=false;
- std::array<std::string,5> load_labels;std::array<bool,5> load_enabled{};unsigned load_requested_slot=~0u;
+ bool campaign_start=false,new_3ds=false;
+ Entry entry=Entry::none;      // The caller opens the keyboard and answers with entered().
+ std::string load_path;        // A chosen save or replay.
+ bool watch=false,load_replays=false;
+ std::string save_preview;     // Map picture of the highlighted save, once it has been read.
+ std::function<void(unsigned,UiRect)> orbit; // Draws a mission planet on the top screen.
+ Settings options;OptionsMenu options_menu;SaveMenu saves;
+ MenuUi ui;
  unsigned episode_opening=0, episode_resume=0;
  bool episode_finished=false, campaign_finished=false, bonus_unlocked=false;
  std::vector<unsigned> mission_choices;
  orbit::Carousel cards;
- std::vector<unsigned> slots;
- std::array<SaveInfo,5> slot_info{};
- bool replay_picker=false;
- bool picking()const{return dialog==Dialog::campaign_missions || dialog==Dialog::load_slots;}
- int card_count()const{return int(dialog==Dialog::load_slots?slots.size():mission_choices.size());}
- void begin_picker(Dialog type){
-  dialog=type;
-  cards={};
-  x=109;y=206;hover=130;
- }
- void open_slots(){
-  slots.clear();
-  for(unsigned i=0;i<5;++i)if(load_enabled[i])slots.push_back(i);
-  begin_picker(Dialog::load_slots);
-  if(slots.empty()){x=213;hover=32;}
- }
+ int card_count()const{return int(mission_choices.size());}
+ const char* tr(const char* en,const char* lt)const{return options.tr(en,lt);}
  bool chapter_completed(unsigned mission_index)const{
   for(unsigned i=0;i<campaign::count;++i)
    if(completed[i] && campaign::same_chapter(i,mission_index))return true;
@@ -98,7 +89,7 @@ struct Frontend {
    if(completed[j] || j==episode_resume || (campaign::bonus(entry) && bonus_unlocked))
     mission_choices.push_back(j);
   }
-  begin_picker(Dialog::campaign_missions);
+  dialog=Dialog::campaign_missions;cards={};
   if(chapter_completed(opening)){
    auto it=std::find(mission_choices.begin(),mission_choices.end(),episode_resume);
    if(it!=mission_choices.end())cards.position=cards.first=int(it-mission_choices.begin());
@@ -107,7 +98,7 @@ struct Frontend {
  void open_episode_complete(unsigned index){
   mission=index;const auto& entry=campaign::missions[index];
   brood=entry.brood;campaign_finished=entry.race==(brood?0u:2u);
-  dialog=Dialog::episode_complete;x=160;y=157;hover=140;
+  dialog=Dialog::episode_complete;
  }
  void return_from_presentation(){
   const auto& current=campaign::missions[mission];
@@ -118,7 +109,7 @@ struct Frontend {
  std::vector<std::string> briefing;std::vector<unsigned> briefing_voices;unsigned briefing_page=0;bool briefing_paginated=false;
  // Shared by pagination and drawing: top-screen text must never be clipped
  // using the old, smaller bottom-screen paragraph dimensions.
- static constexpr float briefing_font=.60f,briefing_width=340.f;
+ static constexpr float briefing_font=.60f,briefing_width=324.f;
  static constexpr unsigned briefing_rows=9;
  std::string story,location,objectives;std::vector<std::string> story_lines;
  std::vector<unsigned> briefing_portraits,briefing_times,briefing_groups,briefing_slots;
@@ -148,7 +139,7 @@ struct Frontend {
   }
  }
  void scroll_story(float delta){story_scroll=std::max(0.f,std::min(std::max(0.f,float(story_lines.size())*story_line_height-story_view_height),story_scroll+delta));story_pause=3;}
- void begin_briefing(bool entrance=true){dialog=Dialog::briefing;x=270;y=194;hover=116;briefing_page=0;briefing_done=briefing.empty();briefing_elapsed=0;briefing_exit=0;briefing_started=false;briefing_entry=entrance?0:briefing_entry_seconds;++briefing_serial;}
+ void begin_briefing(bool entrance=true){dialog=Dialog::briefing;briefing_page=0;briefing_done=briefing.empty();briefing_elapsed=0;briefing_exit=0;briefing_started=false;briefing_entry=entrance?0:briefing_entry_seconds;++briefing_serial;}
  void replay_briefing(){if(rich_briefing && !briefing_loading && dialog==Dialog::briefing && briefing_ready())begin_briefing(false);}
  void update_presentation(float dt,bool speaking,bool voice_active=false){
   if(dialog==Dialog::story){story_pause=std::max(0.f,story_pause-dt);if(!story_pause)story_scroll=std::min(std::max(0.f,float(story_lines.size())*story_line_height-story_view_height),story_scroll+dt*9);}
@@ -183,50 +174,167 @@ struct Frontend {
   briefing.swap(pages);briefing_voices.swap(voices);briefing_portraits.swap(portraits);briefing_times.swap(times);briefing_groups.swap(groups);briefing_slots.swap(slots);briefing_cast.swap(casts);briefing_page=0;briefing_paginated=true;
  }
 
- unsigned race=1,speed=4,game_type=0,subtype=0,scroll=0,selected_map=0;
- std::array<unsigned,2> ai{{3,3}};
- unsigned difficulty=0;bool show_portraits=true;unsigned music_volume=100,effects_volume=100;
- static constexpr unsigned row_count=6;
- bool custom_row_enabled(unsigned row)const{return row<2 || (game_type!=2 && (row<3 || row==5 || ai_available(row-3)));}
- static int row_y(unsigned row){return 51+int(row)*23;}
+
+ unsigned race=1,difficulty=0,selected_map=0;
  char error[192]{};
- bool leaving=false;Screen destination=Screen::campaign;
- MapPreview preview;bool preview_dirty=true;float transition=1;
- float x=160,y=214;int hover=-1;
+ MapPreview preview;bool preview_dirty=true;
  std::string directory,base,settings,user_root,asset_root;
  std::string campaign_folder()const{return asset_root.empty()?base+"/../campaign/":asset_root+"campaign/";}
  std::string progress_path()const{return (user_root.empty()?base+"/../":user_root)+"campaign/progress.cfg";}
  struct Map{std::string name;bool folder;std::string root;};std::vector<Map> maps;
  static const char* race_name(unsigned r){return r==0?"Zerg":r==2?"Protoss":"Terran";}
  unsigned scenario()const{if(campaign_start)return campaign::missions[mission].scenario;return race==0?15:race==2?13:4;}
- unsigned capacity()const{return preview.valid?std::min(3u,preview.players):0;}
- bool ai_available(unsigned i)const{return capacity()>i+1;}
- const char* ai_name(unsigned i)const{return !ai_available(i) || ai[i]==4?"Off":ai[i]==3?"Random":race_name(ai[i]);}
- std::string map_path()const{if(campaign_start)return campaign_folder()+campaign::missions[mission].key+".chk";return selected_map<maps.size()?(maps[selected_map].root.empty()?directory:maps[selected_map].root)+"/"+maps[selected_map].name:"";}
- MatchSetup match(unsigned seed)const{MatchSetup m;if(campaign_start)return m;m.enabled=true;m.game_type=game_type;if(game_type==0)m.teams={{0,1,1}};m.difficulty=difficulty?AiDifficulty::medium:AiDifficulty::easy;m.races[0]=int(race);for(unsigned i=0;i<2;++i){seed=seed*1664525u+1013904223u;m.races[i+1]=!ai_available(i) || ai[i]==4?-1:ai[i]==3?int((seed>>16)%3):int(ai[i]);}return m;}
- // Title menu (Screen::campaign): the six
- // episodes three at a time (the chevrons slide to the other three) and
- // Load / Play Custom / Options. Ids: episodes 150-155, chevrons 156/157,
- // Load 5, Play Custom 3, Options 4.
- unsigned page=0,language=0;float page_pos=0;
- std::array<UiRect,3> title_buttons{{{16,186,86,30},{106,186,108,30},{218,186,86,30}}};
- const char* tr(const char* en,const char* lt)const{return language==1?lt:en;}
+ std::string map_path(unsigned i)const{return i<maps.size()?(maps[i].root.empty()?directory:maps[i].root)+"/"+maps[i].name:"";}
+ std::string map_path()const{return campaign_start?campaign_folder()+campaign::missions[mission].key+".chk":map_path(selected_map);}
+
+ // ---- Custom game: folders, filters, favourites and the lobby ------------
+ struct MapRow {std::string path;int file;};
+ std::vector<MapRow> browser;
+ std::string folder,map_query;
+ std::vector<std::string> favorites;
+ bool favorites_only=false;
+ unsigned capacity_filter=0,filter_next=0;
+ std::vector<int> player_counts;
+ int map_row=0,map_top=0,lobby_tab=0,configured_map=-1;
+ LobbySetup setup;
+ static constexpr int visible_maps=5;
+ static bool read_lines(const std::string& path,std::vector<std::string>& out){
+  out.clear();FILE* f=std::fopen(path.c_str(),"r");if(!f)return false;
+  char line[300];while(std::fgets(line,sizeof line,f)){std::string s=line;while(!s.empty() && (s.back()=='\n' || s.back()=='\r'))s.pop_back();if(!s.empty())out.push_back(s);}
+  std::fclose(f);return true;
+ }
+ static std::string lower(std::string s){for(char& c:s)c=char(std::tolower(static_cast<unsigned char>(c)));return s;}
+ bool favorite(const std::string& name)const{return std::find(favorites.begin(),favorites.end(),name)!=favorites.end();}
+ bool flat()const{return capacity_filter || favorites_only || !map_query.empty();}
+ bool listed(unsigned i)const{
+  return (!favorites_only || favorite(maps[i].name)) && (map_query.empty() || lower(maps[i].name).find(map_query)!=std::string::npos);
+ }
+ // Folder entries end in '/'. Any filter searches all folders at once.
+ void browse(const std::string& path){
+  folder=flat()?"":path;browser.clear();filter_next=0;map_top=map_row=0;
+  if(!folder.empty())browser.push_back({"..",-1});
+  if(flat()){
+   if(!capacity_filter)for(unsigned i=0;i<maps.size();++i)if(listed(i))browser.push_back({maps[i].name,int(i)});
+  }else{
+   std::string last;
+   for(const auto& m:maps)if(!m.name.compare(0,folder.size(),folder)){
+    const auto end=m.name.find('/',folder.size());
+    if(end==std::string::npos || m.name.substr(0,end+1)==last)continue;
+    last=m.name.substr(0,end+1);browser.push_back({last,-1});
+   }
+   for(unsigned i=0;i<maps.size();++i)if(!maps[i].name.compare(0,folder.size(),folder) && maps[i].name.find('/',folder.size())==std::string::npos)
+    browser.push_back({maps[i].name,int(i)});
+  }
+  int row=-1;
+  for(int i=0;i<int(browser.size());++i)if(browser[i].file==int(selected_map))row=i;
+  if(row<0)for(int i=0;i<int(browser.size()) && row<0;++i)if(browser[i].file>=0)row=i;
+  select_row(std::max(0,row));
+ }
+ void select_row(int row){
+  if(browser.empty()){map_row=map_top=0;preview.valid=false;return;}
+  map_row=std::max(0,std::min(row,int(browser.size())-1));
+  map_top=std::max(std::min(map_top,map_row),map_row-visible_maps+1);
+  if(browser[map_row].file>=0 && (browser[map_row].file!=int(selected_map) || !preview.valid)){
+   selected_map=unsigned(browser[map_row].file);preview_dirty=true;
+  }
+ }
+ bool map_selected()const{return map_row<int(browser.size()) && browser[map_row].file>=0;}
+ // Player counts are read from the maps, so the filter fills a few rows per frame.
+ template<class Count> void filter_step(Count count,unsigned steps=2){
+  if(!capacity_filter || dialog!=Dialog::map_list)return;
+  player_counts.resize(maps.size(),-1);
+  while(filter_next<maps.size() && steps){
+   const unsigned i=filter_next++;
+   if(!listed(i))continue;
+   if(player_counts[i]<0){player_counts[i]=int(count(map_path(i)));--steps;}
+   if(player_counts[i]!=int(capacity_filter))continue;
+   const bool first=browser.empty();browser.push_back({maps[i].name,int(i)});
+   if(first)select_row(0);
+  }
+ }
+ void show_maps(){dialog=Dialog::map_list;campaign_start=false;if(browser.empty() && !flat()){
+   const auto slash=configured_map>=0 && selected_map<maps.size()?maps[selected_map].name.find_last_of('/'):std::string::npos;
+   browse(slash==std::string::npos?"":maps[selected_map].name.substr(0,slash+1));}}
+ void show_lobby(){
+  if(!preview.valid || selected_map>=maps.size())return;
+  if(configured_map!=int(selected_map)){
+   configured_map=int(selected_map);setup.start=0;
+   for(unsigned p=1;p<lobby_slots;++p)if(setup.opponents[p]<0 && p<slots())setup.opponents[p]=3;
+  }
+  lobby_tab=0;dialog=Dialog::lobby;
+ }
+ unsigned slots()const{return preview.valid?std::min(lobby_slots,std::max(1u,preview.players)):1;}
+ MatchSetup match(unsigned seed)const{
+  MatchSetup m;if(campaign_start)return m;
+  static const unsigned amounts[]={50,200,500,1000};
+  m.enabled=true;m.game_type=setup.game_type;
+  if(m.game_type==0)m.teams=setup.teams;
+  if(m.game_type!=2){m.minerals=amounts[setup.funds&3];m.start_slot=setup.start<slots()?setup.start:0;m.pace=setup.pace;}
+  m.colors=setup.colors;
+  auto random=[&]{seed=seed*1664525u+1013904223u;return int((seed>>16)%3);};
+  m.races.fill(-1);m.races[0]=setup.race==3?random():int(setup.race);
+  for(unsigned p=0;p<lobby_slots;++p)m.side_difficulty[p]=int(setup.levels[p]);
+  for(unsigned p=1;p<slots();++p)m.races[p]=setup.opponents[p]==3?random():setup.opponents[p];
+  m.difficulty=setup.levels[1]?AiDifficulty::medium:AiDifficulty::easy;
+  return m;
+ }
+ void remember_custom()const{
+  FILE* f=std::fopen((user_root+"last-custom.txt").c_str(),"w");if(!f)return;
+  std::fprintf(f,"%s\n%u %u %u %u %u",setup.map.c_str(),setup.race,setup.game_type,setup.funds,setup.start,setup.pace);
+  for(unsigned p=0;p<lobby_slots;++p)std::fprintf(f," %d %u %u %u",setup.opponents[p],setup.teams[p],setup.colors[p],setup.levels[p]);
+  std::fclose(f);
+ }
+ bool restore_custom(){
+  FILE* f=std::fopen((user_root+"last-custom.txt").c_str(),"r");if(!f)return false;
+  LobbySetup s;char name[300]={};
+  bool ok=std::fgets(name,sizeof name,f) && std::fscanf(f,"%u%u%u%u%u",&s.race,&s.game_type,&s.funds,&s.start,&s.pace)==5 &&
+   s.race<=3 && s.game_type<=2 && s.funds<=3 && s.start<8 && s.pace<=2;
+  for(unsigned p=0;ok && p<lobby_slots;++p)ok=std::fscanf(f,"%d%u%u%u",&s.opponents[p],&s.teams[p],&s.colors[p],&s.levels[p])==4 &&
+   s.opponents[p]>=-1 && s.opponents[p]<=3 && s.teams[p]<8 && s.colors[p]<8 && s.levels[p]<2;
+  std::fclose(f);
+  s.map=name;while(!s.map.empty() && (s.map.back()=='\n' || s.map.back()=='\r'))s.map.pop_back();
+  const auto it=std::find_if(maps.begin(),maps.end(),[&](const Map& m){return m.name==s.map;});
+  if(!ok || it==maps.end())return false;
+  capacity_filter=0;favorites_only=false;map_query.clear();
+  selected_map=unsigned(it-maps.begin());setup=s;configured_map=int(selected_map);preview_dirty=true;
+  const auto slash=s.map.find_last_of('/');browse(slash==std::string::npos?"":s.map.substr(0,slash+1));
+  return true;
+ }
+ enum class MapKey {star,stars,random,last,find};
+ void map_key(MapKey key,unsigned seed=0){
+  if(dialog!=Dialog::map_list)return;
+  if(key==MapKey::find){entry=Entry::find;return;}
+  if(key==MapKey::last){restore_custom();return;}
+  if(key==MapKey::star){
+   if(!map_selected())return;
+   const auto& name=maps[selected_map].name;
+   if(favorite(name))favorites.erase(std::remove(favorites.begin(),favorites.end(),name),favorites.end());else favorites.push_back(name);
+   if(FILE* f=std::fopen((user_root+"favorite-maps.txt").c_str(),"w")){for(auto& n:favorites)std::fprintf(f,"%s\n",n.c_str());std::fclose(f);}
+   return;
+  }
+  if(key==MapKey::stars){favorites_only=!favorites_only;browse("");return;}
+  std::vector<int> files;for(int i=0;i<int(browser.size());++i)if(browser[i].file>=0)files.push_back(i);
+  if(!files.empty())select_row(files[seed%files.size()]);
+ }
+ void entered(const std::string& text){
+  if(entry==Entry::name && !text.empty()){options.name=text.substr(0,24);save();}
+  if(entry==Entry::find){map_query=lower(text.substr(0,40));browse("");}
+  entry=Entry::none;
+ }
+
+ // ---- Title: six episodes, three at a time ---------------------------------
+ unsigned page=0;float page_pos=0;
  static unsigned episode_race(unsigned e){static const unsigned r[]={1,0,2,2,1,0};return r[e%6];}
  static int episode_center(unsigned slot){return 160+(int(slot%3)-1)*93;}
- static UiRect episode_rect(unsigned slot){return {episode_center(slot)-49,20,98,146};}
- static UiRect chevron_rect(bool next){return next?UiRect{288,54,32,64}:UiRect{0,54,32,64};}
+ static UiRect episode_rect(unsigned slot){return {episode_center(slot)-46,20,92,146};}
  float eased_page()const{const float t=std::max(0.f,std::min(1.f,page_pos));return t*t*(3-2*t);}
- void navigate(Screen to){if(leaving || transition<1 || screen==to)return;destination=to;leaving=true;transition=1;}
  void advance(float dt){
-  cards.advance(dt);
+  cards.advance(dt);ui.advance(dt);
   page_pos=page_pos<page?std::min(float(page),page_pos+dt/.38f):std::max(float(page),page_pos-dt/.38f);
-  if(leaving){transition=std::max(0.f,transition-dt/.38f);if(transition<.00001f){screen=destination;leaving=false;transition=0;if(screen==Screen::custom)preview_dirty=true;}}
-  else transition=std::min(1.f,transition+dt/.38f);
  }
- float slide()const{float left=1-transition;return left*left*left;}
  void scan(){
   preview_dirty=true;
-  maps.clear();scroll=selected_map=0;
+  maps.clear();selected_map=0;
   std::function<void(const std::string&,const std::string&,unsigned)> visit=[&](const std::string& root,const std::string& prefix,unsigned depth){
    if(depth>8 || maps.size()>=256)return;
    if(auto* d=opendir((root+"/"+prefix).c_str())){while(auto* e=readdir(d)){
@@ -246,7 +354,8 @@ struct Frontend {
   // Installed bundles keep authored assets read-only; user-added custom maps
   // and all profile/progress files remain on the SD card.
   if(userdata){const auto custom=user_root+"maps";if(auto* dir=opendir(custom.c_str())){closedir(dir);directory=custom;}}
-  if(FILE* f=std::fopen(settings.c_str(),"r")){unsigned v,r;if(std::fscanf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u",&v,&r)==2){brood=v==1;race=r<3?r:1;}char line[128];while(std::fgets(line,sizeof line,f)){unsigned value;if(std::sscanf(line,"difficulty=%u",&value)==1)difficulty=value==1?1:0;if(std::sscanf(line,"portraits=%u",&value)==1)show_portraits=value!=0;if(std::sscanf(line,"music=%u",&value)==1)music_volume=std::min(100u,value);if(std::sscanf(line,"effects=%u",&value)==1)effects_volume=std::min(100u,value);if(std::sscanf(line,"language=%u",&value)==1)language=value==1?1:0;}std::fclose(f);}else save();page=brood?1:0;page_pos=float(page);scan();
+  if(FILE* f=std::fopen(settings.c_str(),"r")){unsigned v,r;if(std::fscanf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u",&v,&r)==2){brood=v==1;race=r<3?r:1;}char line[192];while(std::fgets(line,sizeof line,f)){unsigned value;if(std::sscanf(line,"difficulty=%u",&value)==1)difficulty=value==1?1:0;else options.read(line);}std::fclose(f);}else save();page=brood?1:0;page_pos=float(page);scan();
+  setup.race=race;setup.levels.fill(difficulty);read_lines(user_root+"favorite-maps.txt",favorites);
   if(FILE* progress=std::fopen(progress_path().c_str(),"r")){
    char line[80];
    while(std::fgets(line,sizeof line,progress)){
@@ -306,57 +415,8 @@ struct Frontend {
  }
  void save(){
   const auto temp=settings+".tmp";FILE* f=std::fopen(temp.c_str(),"w");if(!f){save_failed=true;return;}
-  const bool ok=std::fprintf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u\nname=Player1\ndifficulty=%u\nportraits=%u\nmusic=%u\neffects=%u\nlanguage=%u\n",brood?1:0,race,difficulty,show_portraits?1:0,music_volume,effects_volume,language)>0;
+  const bool ok=std::fprintf(f,"OPENBW_PROFILE1\nversion=%u\nrace=%u\ndifficulty=%u\n",brood?1:0,race,difficulty)>0 && options.write(f);
   const bool closed=std::fclose(f)==0;save_failed=!ok || !closed || std::rename(temp.c_str(),settings.c_str())!=0;
- }
- void stick(int dx,int dy,float dt){
-  if(dialog==Dialog::story){if(std::abs(dy)>20)scroll_story(-dy*dt);advance(dt);return;}
-  auto axis=[](int v){return std::abs(v)<=20?0.f:std::copysign(std::min(1.f,(std::abs(v)-20)/136.f),float(v));};x=std::max(0.f,std::min(319.f,x+axis(dx)*190*dt));y=std::max(0.f,std::min(239.f,y-axis(dy)*190*dt));advance(dt);hover=hit(int(x),int(y));}
- int hit(int px,int py)const{
-  if(leaving || transition<1)return -1;
-  if(picking()){
-   if(MenuLayout::picker_cancel().hit(px,py))return 32;
-   if(!card_count())return -1;
-   if(MenuLayout::picker_start().hit(px,py))return 130;
-   if(py<43 || py>119)return -1;
-   if(px<32)return cards.first?136:-1;
-   if(px>=288)return cards.first+1<card_count()?137:-1;
-   const int index=int(std::floor(cards.position+(px-32)/86.f));
-   return index<card_count()?170+index:-1;
-  }
-  if(dialog==Dialog::episode_complete){
-   if(MenuLayout::episode(0).hit(px,py))return 140;
-   if(!campaign_finished && MenuLayout::episode(1).hit(px,py))return 141;
-   return -1;
-  }
-  if(dialog==Dialog::story)return -1;
-  if(dialog==Dialog::briefing && rich_briefing){if(!briefing_ready())return -1;if(BriefingLayout::cancel().hit(px,py))return 111;if(BriefingLayout::start().hit(px,py))return 116;const bool zerg=campaign::play_race(campaign::missions[mission])==0;return UiRect{208,zerg?97:118,112,zerg?143:122}.hit(px,py)?116:-1;}
-  if(dialog==Dialog::briefing){if(campaign::adjacent(mission,1)!=mission){if(UiRect{15,30,24,24}.hit(px,py))return 112;if(UiRect{281,30,24,24}.hit(px,py))return 113;}if(UiRect{178,198,124,28}.hit(px,py))return 110;return UiRect{18,198,124,28}.hit(px,py)?111:-1;}
-  if(dialog==Dialog::map_list){
-   for(unsigned i=0;i<5;++i)if(scroll+i<maps.size() && MenuLayout::map_row(i).hit(px,py))return 70+i;
-   if(MenuLayout::map_previous().hit(px,py))return 90;if(MenuLayout::map_next().hit(px,py))return 91;
-   return MenuLayout::map_cancel().hit(px,py)?32:-1;
-  }
-  if(dialog==Dialog::version){if(MenuLayout::version(0).hit(px,py))return 30;if(MenuLayout::version(1).hit(px,py))return 31;if(MenuLayout::ok().hit(px,py))return 32;return -1;}
-  if(dialog==Dialog::unsupported || dialog==Dialog::error)return MenuLayout::ok().hit(px,py)?32:-1;
-  if(dialog==Dialog::exit){if(MenuLayout::left().hit(px,py))return 33;return MenuLayout::right().hit(px,py)?32:-1;}
-  if(dialog==Dialog::options){if(MenuLayout::option(1).hit(px,py))return 162;if(MenuLayout::option(0).hit(px,py))return 161;return MenuLayout::ok().hit(px,py)?32:-1;}
-  if(screen==Screen::campaign){
-   static const int ids[]={5,3,4};for(unsigned i=0;i<3;++i)if(title_buttons[i].hit(px,py))return ids[i];
-   if(page_pos!=float(page))return -1;
-   if(chevron_rect(page==0).hit(px,py))return page==0?156:157;
-   for(unsigned i=0;i<3;++i)if(episode_rect(i).hit(px,py))return int(150+page*3+i);
-  }else{
-   if(transition<1)return -1;
-
-   for(unsigned row=0;row<row_count;++row){if(!custom_row_enabled(row))continue;
-    if(UiRect{112,row_y(row)-3,23,20}.hit(px,py))return 40+row*2;
-    if(UiRect{277,row_y(row)-3,23,20}.hit(px,py))return 41+row*2;
-    if(UiRect{139,row_y(row)-3,135,20}.hit(px,py))return row==1?60:41+row*2;
-   }
-   if(MenuLayout::custom_cancel().hit(px,py))return 13;
-   if(MenuLayout::custom_ok().hit(px,py))return 10;
-  }return -1;
  }
  void open_briefing(unsigned index){mission=index;briefing.clear();briefing_voices.clear();briefing_portraits.clear();briefing_times.clear();briefing_groups.clear();briefing_cast.clear();briefing_slots.clear();story.clear();story_lines.clear();location.clear();objectives.clear();rich_briefing=briefing_done=briefing_loading=false;story_scroll=0;story_pause=3;briefing_elapsed=0;briefing_page=0;++briefing_serial;briefing_paginated=false;const auto path=campaign_folder()+campaign::missions[mission].key+".brief";FILE* file=std::fopen(path.c_str(),"rb");
     if(!file){std::snprintf(error,sizeof error,"Mission data for \"%s\" (%s) is missing. Prepare the campaign package again.",campaign::missions[mission].title,campaign::missions[mission].key);dialog=Dialog::error;return;}
@@ -375,107 +435,294 @@ struct Frontend {
       if(cast_file)std::fclose(cast_file);std::fclose(meta);if(valid){briefing.swap(spoken);briefing_voices.swap(voices);rich_briefing=true;}
     }}
     briefing_started=false;
-    dialog=rich_briefing?Dialog::story:Dialog::briefing;x=240;y=215;if(rich_briefing)hover=-1;
+    dialog=rich_briefing?Dialog::story:Dialog::briefing;
  }
- void activate(int id){
-  if(id<0 || leaving || transition<1)return;
-  if(picking()){
-   if(id==32){back();return;}
-   if(dialog==Dialog::load_slots && id>=120 && id<125 && load_enabled[id-120]){
-    load_requested_slot=id-120;
-    return;
+
+ // ---- What each window contains -------------------------------------------
+ MenuPage build()const{
+  const int key=int(dialog)+1;
+  MenuPage p;p.key=key;
+  switch(dialog){
+  case Dialog::none:{
+   for(unsigned i=0;i<3 && page_pos==float(page);++i)p.add(episodes+int(page*3+i),Widget::area,episode_rect(i),"");
+   if(page_pos==float(page))p.add(page?page_left:page_right,Widget::area,page?UiRect{0,54,28,64}:UiRect{292,54,28,64},"");
+   p.add(quit_title,Widget::area,{282,4,30,28},"");
+   p.buttons({{load_button,tr("Load Saved","Įkelti")},{play_custom,tr("Play Custom","Žaisti")},{options_button,tr("Options","Nustatymai")}});
+   break;
+  }
+  case Dialog::campaign_missions:{
+   const auto& m=campaign::missions[episode_opening];
+   static const char* roman[]={"I","II","III","IV","V","VI"};
+   p.panel=Layer::board;p.title=std::string(race_name(m.race))+" - Episode "+roman[episode_opening%6];p.title_y=33;
+   // The chosen card first: it is where the pointer starts.
+   for(int i=0;i<card_count();++i){
+    const int x=card_x(i);
+    if(x+80>28 && x<292)p.add(cards_first+i,Widget::area,{std::max(28,x),52,std::min(292,x+80)-std::max(28,x),72},"").active=i==cards.first;
    }
-   if(!card_count())return;
-   if(id==130){
-    if(dialog==Dialog::load_slots)load_requested_slot=slots[cards.first];
-    else open_briefing(mission_choices[cards.first]);
-   }else if(id==136 || id==137)cards.select(cards.first+(id==136?-1:1),card_count());
-   else if(id>=170 && id<170+card_count())cards.select(id-170,card_count());
+   if(cards.first>0)p.add(card_left,Widget::area,{14,52,14,72},"");
+   if(cards.first+1<card_count())p.add(card_right,Widget::area,{292,52,14,72},"");
+   p.buttons({{mission_start,"Start"},{close,"Cancel"}});
+   if(card_count()){
+    const unsigned id=mission_choices[cards.first];
+    p.line(campaign::missions[id].title,28,127,ink::hot,-1,264);
+    p.line(orbit::synopsis(id),28,142,ink::light,-1,264,3,TextLine::small);
+   }
+   break;
+  }
+  case Dialog::load_slots:p=saves.page(key,false);break;
+  case Dialog::map_list:{
+   p.panel=Layer::board;p.title="Select map";p.title_y=31;
+   std::vector<std::string> sizes={"All sizes"};for(int n=2;n<=8;++n)sizes.push_back(std::to_string(n)+" players");
+   auto& size=p.add(map_filter,Widget::field,{24,49,134,20},"",sizes[capacity_filter?capacity_filter-1:0]);size.names=sizes;size.level=capacity_filter?int(capacity_filter)-1:0;
+   const std::vector<std::string> modes={"Melee","Free For All","Use Map Settings"};
+   auto& mode=p.add(map_mode,Widget::field,{162,49,134,20},"",modes[setup.game_type]);mode.names=modes;mode.level=int(setup.game_type);
+   for(int i=0;i<visible_maps && map_top+i<int(browser.size());++i){
+    const auto& b=browser[map_top+i];
+    std::string name=b.file<0?(b.path==".."?"..":b.path.substr(folder.size(),b.path.size()-folder.size()-1)):b.path.substr(b.path.find_last_of('/')+1);
+    if(b.file>=0){const auto dot=name.find_last_of('.');if(dot!=std::string::npos)name.resize(dot);if(favorite(b.path))name="* "+name;}
+    auto& w=p.add(map_rows+i,Widget::row,{24,72+i*21,262,20},name);
+    w.active=map_top+i==map_row;w.level=b.file<0?1:0;
+   }
+   if(browser.empty())p.line(capacity_filter && filter_next<maps.size()?"Searching...":"No maps found",155,112,ink::light,0);
+   p.top=map_top;p.bar={294,72,177,visible_maps,std::max(0,int(browser.size())-visible_maps)};
+   p.buttons({{start,"Next"},{close,"Cancel"}});
+   p.items[p.items.size()-2].enabled=!map_selected() || preview.valid;
+   break;
+  }
+  case Dialog::lobby:lobby_page(p);break;
+  case Dialog::options:p=options_menu.page(options,key,false,new_3ds);break;
+  case Dialog::episode_complete:{
+   p.panel=Layer::end;p.title=campaign_finished?(brood?"Brood War complete":"StarCraft complete"):"Episode complete";p.title_y=58;
+   p.line(campaign::missions[mission].title,160,84,ink::light,0,180);
+   p.add(next_episode,Widget::control,{72,116,176,26},campaign_finished?"Campaign Menu":"Next Episode");
+   if(!campaign_finished)p.add(episode_menu,Widget::control,{72,150,176,26},"Campaign Menu");
+   break;
+  }
+  case Dialog::briefing:
+   if(rich_briefing){
+    if(briefing_loading)break;
+    p.add(brief_start,Widget::button,BriefingLayout::start(),"Start");
+    p.add(brief_back,Widget::button,BriefingLayout::cancel(),"Cancel");
+    const bool zerg=campaign::play_race(campaign::missions[mission])==0;
+    p.add(brief_start,Widget::area,{208,zerg?97:118,112,zerg?106:85},"");
+   }else{
+    p.panel=Layer::board;p.title=campaign::missions[mission].title;p.title_y=33;
+    p.line(objectives.empty()?orbit::synopsis(mission):objectives,28,60,ink::light,-1,264,6);
+    p.line(std::to_string(briefing_page+1)+" / "+std::to_string(briefing.size()),160,160,ink::text,0);
+    p.buttons({{brief_next,briefing_page+1<briefing.size()?"Next":"Begin"},{brief_back,"Back"}});
+   }
+   break;
+  case Dialog::story:break;
+  case Dialog::error:
+   p.panel=Layer::notice;p.title="Cannot start";p.title_y=62;
+   p.line(error,48,84,ink::light,-1,224,4,TextLine::small);p.add(close,Widget::control,{104,156,112,26},"OK");
+   break;
+  case Dialog::exit:
+   p.panel=Layer::notice;p.title=tr("Exit StarCraft?","Išeiti iš žaidimo?");p.title_y=84;
+   p.add(quit_game,Widget::control,{48,144,108,26},tr("Exit","Išeiti"));p.add(close,Widget::control,{164,144,108,26},tr("Cancel","Atšaukti")).active=true;
+   break;
+  }
+  return p;
+ }
+ int card_x(int i)const{return 36+int((i-cards.position)*86);}
+ int row_y(unsigned p)const{const int step=slots()>6?15:19;return 54+int(p)*step;}
+ void lobby_page(MenuPage& p)const{
+  p.panel=Layer::lobby;p.title="Lobby";p.title_x=56;p.title_y=19;
+  p.buttons({{start,"Start"},{lobby_back,"Back"}});
+  if(setup.game_type==2){
+   p.add_tabs({"Players","Rules","Teams"},106,-1);for(auto& w:p.items)if(w.kind==Widget::tab)w.enabled=false;
+   p.tabs=0;
+   p.line("Use Map Settings",160,62,ink::heading,0,0,1,TextLine::title);
+   p.line(preview.title,160,90,ink::hot,0,264);
+   p.line("This scenario controls players, races, teams and AI.",32,118,ink::light,-1,256,3);
    return;
   }
-  if(dialog==Dialog::episode_complete){
-   if(id==140 && !campaign_finished){
+  p.add_tabs({"Players","Rules","Teams"},106,lobby_tab);
+  auto field=[&](int id,UiRect r,std::vector<std::string> names,int level){
+   auto& w=p.add(id,Widget::field,r,"",names.at(unsigned(level)));w.names=std::move(names);w.level=level;
+  };
+  if(lobby_tab==1){
+   std::vector<std::string> starts;for(unsigned i=1;i<=slots();++i)starts.push_back("Position "+std::to_string(i));
+   p.line("Starting minerals",24,48,ink::light);field(lobby_funds,{160,44,136,22},{"50","200","500","1000"},int(setup.funds));
+   p.line("Player start",24,78,ink::light);field(lobby_start,{160,74,136,22},starts,int(std::min(setup.start,slots()-1)));
+   p.line("Computer strategy",24,108,ink::light);field(lobby_pace,{160,104,136,22},{"Standard","Early pressure","Build up"},int(setup.pace));
+   static const char* strategy[]={"Standard timing for each difficulty.","Earlier attacks and shorter breaks between waves.","More workers and larger, later attack waves."};
+   p.line(strategy[setup.pace],24,140,ink::light,-1,272,2,TextLine::small);
+   return;
+  }
+  const bool sides=lobby_tab==2;const int h=slots()>6?15:18;
+  if(!sides || !setup.game_type)p.line(sides?"Team":"Race",126,40,ink::light,-1,0,1,TextLine::small);
+  p.line(sides?"Color":"Difficulty",218,40,ink::light,-1,0,1,TextLine::small);
+  for(unsigned i=0;i<slots();++i){
+   const int y=row_y(i);const bool closed=i && setup.opponents[i]<0;
+   p.line(i?"Computer "+std::to_string(i):options.name,24,y+(h-13)/2,closed?ink::off:ink::text,-1,98,1,TextLine::small);
+   if(!sides){
+    std::vector<std::string> races={"Zerg","Terran","Protoss","Random"};if(i)races.push_back("Off");
+    field(lobby_race+int(i),{122,y,90,h},races,closed?4:i?setup.opponents[i]:int(setup.race));
+    if(i && !closed)field(lobby_level+int(i),{216,y,80,h},{"Easy","Normal"},int(setup.levels[i]));
+   }else if(closed)p.line("Off",126,y+(h-13)/2,ink::light,-1,0,1,TextLine::small);
+   else{
+    if(setup.game_type)p.line("Solo",126,y+(h-13)/2,ink::light,-1,0,1,TextLine::small);
+    else field(lobby_team+int(i),{122,y,90,h},{"Team 1","Team 2","Team 3","Team 4","Team 5","Team 6","Team 7","Team 8"},int(setup.teams[i]));
+    field(lobby_color+int(i),{216,y,80,h},{"Red","Blue","Teal","Purple","Orange","Brown","White","Yellow"},int(setup.colors[i]));
+   }
+  }
+ }
+ // ---- Actions ---------------------------------------------------------------
+ void activate(int id,int value=0){activate(MenuAction{id,value});}
+ void activate(MenuAction a){
+  const int id=a.id;
+  if(id<0)return;
+  switch(dialog){
+  case Dialog::none:
+   if(id==load_button){load=true;load_replays=false;}
+   else if(id==play_custom)show_maps();
+   else if(id==options_button){options_menu.begin(options,4);dialog=Dialog::options;}
+   else if(id==page_right || id==page_left)page=id==page_right;
+   else if(id==quit_title)dialog=Dialog::exit;
+   else if(id>=episodes && id<episodes+6){
+    const unsigned e=unsigned(id-episodes);brood=e>=3;page=e/3;save();
+    open_episode(campaign::opening(brood,episode_race(e)));
+   }
+   return;
+  case Dialog::campaign_missions:
+   if(id==close)dialog=Dialog::none;
+   else if(!card_count())return;
+   else if(id==mission_start)open_briefing(mission_choices[cards.first]);
+   else if(id==card_left || id==card_right)cards.select(cards.first+(id==card_left?-1:1),card_count());
+   else if(id>=cards_first && id<cards_first+card_count()){
+    if(id-cards_first==cards.first)open_briefing(mission_choices[cards.first]);else cards.select(id-cards_first,card_count());
+   }
+   return;
+  case Dialog::load_slots:{
+   const int button=saves.act(a);
+   if(button==SaveMenu::cancel)back();
+   else if(button==SaveMenu::left){load=true;load_replays=true;}
+   else if(button==SaveMenu::open && saves.slot() && saves.slot()->available){load_path=saves.slot()->path;watch=saves.mode==SaveMenu::Mode::replays;}
+   return;
+  }
+  case Dialog::map_list:
+   if(id==close)dialog=Dialog::none;
+   else if(id==map_filter){capacity_filter=a.value?unsigned(a.value)+1:0;browse("");}
+   else if(id==map_mode)setup.game_type=unsigned(a.value);
+   else if(id==MenuPage::scroll_id){
+    const int step=a.value-map_top;map_top=std::max(0,std::min(std::max(0,int(browser.size())-visible_maps),a.value));
+    if(step)select_row(std::max(map_top,std::min(map_top+visible_maps-1,map_row+step)));
+   }else if(id>=map_rows && id<map_rows+visible_maps){
+    const int row=map_top+id-map_rows;
+    if(row>=int(browser.size()))return;
+    if(row!=map_row || browser[row].file<0){select_row(row);if(browser[row].file<0)open_folder();}
+    else show_lobby();
+   }else if(id==start){if(map_selected())show_lobby();else open_folder();}
+   return;
+  case Dialog::lobby:lobby_action(a);return;
+  case Dialog::options:
+   switch(options_menu.act(options,a)){
+   case OptionsMenu::Result::closed:case OptionsMenu::Result::cancelled:save();dialog=Dialog::none;break;
+   case OptionsMenu::Result::name:entry=Entry::name;break;
+   case OptionsMenu::Result::replays:save();load=true;load_replays=true;break;
+   case OptionsMenu::Result::changed:save();break;
+   default:break;
+   }
+   return;
+  case Dialog::episode_complete:
+   if(id==next_episode && !campaign_finished){
     const unsigned current_race=campaign::missions[mission].race;
     const unsigned next_race=brood?(current_race==2?1:0):(current_race==1?0:2);
     open_episode(campaign::opening(brood,next_race));
-   }
-   else if(id==140 || id==141)dialog=Dialog::none;
+   }else if(id==next_episode || id==episode_menu)dialog=Dialog::none;
    return;
-  }
-  if(dialog==Dialog::story){if(id==112 || id==113)open_briefing(campaign::adjacent(mission,id==112?-1:1));else if(id==115 || id==110)begin_briefing();else if(id==111)return_from_presentation();return;}
-  if(dialog==Dialog::briefing && rich_briefing){if(briefing_loading)return;if(id==111)return_from_presentation();else if(briefing_ready() && id==116){briefing_loading=true;briefing_exit=0;campaign_start=true;play=false;}return;}
-  if(dialog==Dialog::briefing){if(id==112 || id==113){open_briefing(campaign::adjacent(mission,id==112?-1:1));return;}if(id==110){if(briefing_page+1<briefing.size()){++briefing_page;briefing_started=false;}else {dialog=Dialog::none;campaign_start=true;play=true;}}else if(id==111)back();return;}
-  if(dialog==Dialog::map_list){if(id>=70 && id<75 && scroll+unsigned(id-70)<maps.size()){selected_map=scroll+unsigned(id-70);preview_dirty=true;dialog=Dialog::none;}else if(id==90 || id==91){if(id==90)scroll=scroll>=5?scroll-5:0;else if(scroll+5<maps.size())scroll+=5;}else if(id==32)dialog=Dialog::none;return;}
-  if(dialog==Dialog::options){if(id==162){replay_picker=true;load=true;}else if(id==161){language=1-language;save();}else if(id==32)dialog=Dialog::none;return;}
-  if(dialog!=Dialog::none){if(dialog==Dialog::version && (id==30 || id==31)){brood=id==31;save();dialog=Dialog::none;}else if(id==33 && dialog==Dialog::exit)quit=true;else if(id==32)dialog=Dialog::none;return;}
-  if(screen==Screen::campaign){if(id==5){replay_picker=false;load=true;}else if(id>=150 && id<156){
-   const unsigned e=unsigned(id-150);brood=e>=3;save();
-   open_episode(campaign::opening(brood,episode_race(e)));
-  }else if(id==156 || id==157){page=id==156?1:0;const auto r=episode_rect(1);x=float(r.x+r.w/2);y=float(r.y+r.h/2);}
-  else if(id==3){campaign_start=false;navigate(Screen::custom);}else if(id==4){dialog=Dialog::options;x=160;y=93;hover=161;}}
-  else if(id==60){scroll=selected_map/5*5;dialog=Dialog::map_list;x=160;y=77+(selected_map-scroll)*24;}
-  else if(id>=40 && id<52)adjust(unsigned(id-40)/2,id%2?1:-1);
-  else if(id==10 && preview.valid && selected_map<maps.size() && !maps[selected_map].folder){save();play=true;}
-  else if(id==13)navigate(Screen::campaign);
-
- }
- void adjust(unsigned row,int direction){
-  auto cycle=[&](unsigned value,unsigned count){return (value+count+direction)%count;};
-  if(!custom_row_enabled(row))return;
-  if(row==0)game_type=cycle(game_type,3);
-  else if(row==1){
-   if(maps.empty())return;unsigned index=selected_map;
-   for(unsigned n=0;n<maps.size();++n){index=cycle(index,unsigned(maps.size()));if(!maps[index].folder){selected_map=index;preview_dirty=true;break;}}
-  }else if(row==2){race=cycle(race,3);save();}
-  else if(row<5 && ai_available(row-3))ai[row-3]=cycle(ai[row-3],5);
-  else if(row==5){difficulty=cycle(difficulty,2);save();}
- }
- void direction(unsigned direction){
-  if(picking()){
-   if(!card_count()){x=215;y=209;hover=32;return;}
-   if(direction==1 || direction==3)activate(direction==1?137:136);
-   else if(direction==2 && y>180){cards.select(0,card_count());x=72;y=80;hover=131;return;}
-   x=105;y=209;hover=130;return;
-  }
-  if(dialog==Dialog::options){
-   int row=hover==162?1:hover==32?2:0;
-   row=(row+(direction==0 || direction==3?2:1))%3;
-   x=160;y=row==0?91:row==1?129:198;hover=hit(int(x),int(y));return;
-  }
-  if(dialog==Dialog::episode_complete){if(!campaign_finished){const bool first=y<175;x=160;y=first?191:155;hover=first?141:140;}return;}
-  if(dialog==Dialog::story){if(direction==0 || direction==2)scroll_story(direction==0?-36:36);return;}
-  if(dialog==Dialog::briefing && rich_briefing)return;
-  if(dialog==Dialog::briefing && (direction==1 || direction==3)){activate(direction==1?113:112);return;}
-  if(screen==Screen::custom && dialog==Dialog::map_list && !leaving && transition==1){
-   if(maps.empty())return;
-   if(direction==1 || direction==3){activate(direction==1?91:90);x=160;y=74;}
-   else {unsigned row=y<62 || y>=187?0:unsigned(y-62)/25;unsigned index=std::min(scroll+row,unsigned(maps.size()-1));index=(index+maps.size()+(direction==0?-1:1))%maps.size();scroll=index/5*5;x=160;y=74+(index-scroll)*25;}
-   hover=hit(int(x),int(y));return;
-  }
-  if(screen==Screen::campaign && dialog==Dialog::none && !leaving && transition==1){
-   // Title menu: left/right along the episodes (sliding to the other page)
-   // or the buttons, up/down between the two rows.
-   static const int order[]={5,3,4};
-   int at=-1;for(int i=0;i<3;++i)if(hover==order[i])at=i;
-   auto focus=[&](UiRect r){x=float(r.x+r.w/2);y=float(r.y+r.h/2);};
-   const unsigned episode=hover>=150 && hover<156?unsigned(hover-150):page*3+1;
-   if(direction==1 || direction==3){const int d=direction==1?1:-1;
-    if(at>=0)focus(title_buttons[std::max(0,std::min(2,at+d))]);
-    else {const int e=std::max(0,std::min(5,int(episode)+d));page=unsigned(e)/3;focus(episode_rect(unsigned(e)%3));}
-   }else if(direction==2){
-    if(at<0)focus(title_buttons[episode%3]);
-   }else if(direction==0 && at>=0){
-    focus(episode_rect(unsigned(at)));
+  case Dialog::story:
+   if(id==brief_previous_mission || id==brief_next_mission)open_briefing(campaign::adjacent(mission,id==brief_previous_mission?-1:1));
+   else if(id==brief_next)begin_briefing();else if(id==brief_back)return_from_presentation();
+   return;
+  case Dialog::briefing:
+   if(rich_briefing){
+    if(briefing_loading)return;
+    if(id==brief_back)return_from_presentation();
+    else if(briefing_ready() && id==brief_start){briefing_loading=true;briefing_exit=0;campaign_start=true;play=false;}
+    return;
    }
-   hover=hit(int(x),int(y));return;
+   if(id==brief_previous_mission || id==brief_next_mission)open_briefing(campaign::adjacent(mission,id==brief_previous_mission?-1:1));
+   else if(id==brief_next){if(briefing_page+1<briefing.size()){++briefing_page;briefing_started=false;}else {dialog=Dialog::none;campaign_start=true;play=true;}}
+   else if(id==brief_back)back();
+   return;
+  case Dialog::exit:if(id==quit_game)quit=true;else if(id==close)dialog=Dialog::none;return;
+  case Dialog::error:if(id==close)dialog=Dialog::none;return;
   }
-  if(screen!=Screen::custom || dialog!=Dialog::none || leaving || transition<1)return;
-  unsigned row=0;float distance=999;
-  for(unsigned i=0;i<row_count;++i)if(std::abs(y-row_y(i))<distance){distance=std::abs(y-row_y(i));row=i;}
-  if(direction==1 || direction==3)adjust(row,direction==1?1:-1);
-  else {do{row=(row+row_count+(direction==0?-1:1))%row_count;}while(!custom_row_enabled(row));x=208;y=row_y(row);}hover=hit(int(x),int(y));
  }
- void confirm(){if(picking() && (hover==131 || hover==170+cards.first)){activate(130);return;}activate(dialog==Dialog::story?115:hit(int(x),int(y)));}
- void back(){if(dialog==Dialog::load_slots && replay_picker){dialog=Dialog::options;return;}if(briefing_loading)return;if(rich_briefing && presentation()){return_from_presentation();return;}if(dialog==Dialog::briefing && briefing_page){--briefing_page;return;}if(leaving || transition<1)return;if(dialog!=Dialog::none)dialog=Dialog::none;else if(screen==Screen::custom)navigate(Screen::campaign);else dialog=Dialog::exit;}
+ void open_folder(){
+  if(browser.empty())return;
+  auto path=browser[map_row].path;
+  if(path==".."){path=folder.substr(0,folder.size()-1);const auto slash=path.find_last_of('/');path=slash==std::string::npos?"":path.substr(0,slash+1);}
+  browse(path);
+ }
+ void lobby_action(MenuAction a){
+  const int id=a.id;const unsigned v=unsigned(std::max(0,a.value));
+  if(id==lobby_back){dialog=Dialog::map_list;return;}
+  if(id==start){
+   if(!preview.valid || selected_map>=maps.size())return;
+   setup.map=maps[selected_map].name;race=setup.race<3?setup.race:1;difficulty=setup.levels[lobby_slots>1?1:0];
+   remember_custom();save();play=true;return;
+  }
+  if(id>=MenuPage::tab_id && id<MenuPage::tab_id+3){lobby_tab=id-MenuPage::tab_id;return;}
+  if(id==lobby_funds)setup.funds=std::min(3u,v);
+  else if(id==lobby_start)setup.start=std::min(slots()-1,v);
+  else if(id==lobby_pace)setup.pace=std::min(2u,v);
+  else if(id>=lobby_race && id<lobby_race+int(lobby_slots)){
+   const unsigned p=unsigned(id-lobby_race);
+   if(p)setup.opponents[p]=v>=4?-1:int(v);else setup.race=std::min(3u,v);
+  }else if(id>=lobby_level && id<lobby_level+int(lobby_slots))setup.levels[unsigned(id-lobby_level)]=std::min(1u,v);
+  else if(id>=lobby_team && id<lobby_team+int(lobby_slots))setup.teams[unsigned(id-lobby_team)]=std::min(7u,v);
+  else if(id>=lobby_color && id<lobby_color+int(lobby_slots)){
+   const unsigned p=unsigned(id-lobby_color);
+   for(auto& c:setup.colors)if(c==v)c=setup.colors[p];
+   setup.colors[p]=std::min(7u,v);
+  }
+ }
+ // ---- Input ------------------------------------------------------------------
+ void refresh(){ui.show(build());}
+ void stick(int dx,int dy,float dt){
+  if(dialog==Dialog::story){if(std::abs(dy)>20)scroll_story(-dy*dt);}
+  else ui.stick(dx,dy,dt);
+  advance(dt);
+ }
+ void touch(int x,int y,bool held=false){activate(ui.touch(x,y,held));}
+ void direction(unsigned d){
+  if(dialog==Dialog::story){if(d==0 || d==2)scroll_story(d==0?-36:36);return;}
+  if(dialog==Dialog::campaign_missions && ui.popup<0 && (d==1 || d==3)){
+   const auto* w=ui.page.find(ui.hover);
+   if(!w || w->kind==Widget::area){cards.select(cards.first+(d==1?1:-1),card_count());refresh();ui.focus(cards_first+cards.first);return;}
+  }
+  if(dialog==Dialog::none && (d==1 || d==3) && ui.hover>=episodes && ui.hover<episodes+6){
+   // Past the third figure the row slides to the other expansion.
+   const int e=std::max(0,std::min(5,ui.hover-episodes+(d==1?1:-1)));
+   if(unsigned(e)/3!=page){page=unsigned(e)/3;page_pos=float(page);refresh();}
+   ui.focus(episodes+e);return;
+  }
+  if(dialog==Dialog::briefing && !rich_briefing && (d==1 || d==3) && ui.hover!=brief_next && ui.hover!=brief_back){activate(d==1?brief_next_mission:brief_previous_mission);return;}
+  const int from=ui.hover;
+  activate(ui.direction(d));
+  // The highlight is the choice in lists: one A then opens it.
+  if(ui.popup>=0 || ui.hover==from)return;
+  if(dialog==Dialog::map_list && ui.hover>=map_rows && ui.hover<map_rows+visible_maps){const int row=map_top+ui.hover-map_rows;if(row<int(browser.size()) && row!=map_row)select_row(row);}
+  if(dialog==Dialog::load_slots)saves.follow(ui.hover);
+ }
+ void shoulder(bool right){activate(ui.shoulder(right));}
+ void confirm(){
+  if(dialog==Dialog::story){activate(brief_next);return;}
+  activate(ui.confirm());
+ }
+ void back(){
+  if(ui.close_popup() || briefing_loading)return;
+  if(rich_briefing && presentation()){return_from_presentation();return;}
+  if(dialog==Dialog::briefing && briefing_page){--briefing_page;return;}
+  if(dialog==Dialog::map_list && flat()){favorites_only=false;map_query.clear();capacity_filter=0;browse("");return;}
+  if(dialog==Dialog::map_list && !folder.empty()){map_row=0;open_folder();return;}
+  if(dialog==Dialog::options){activate(OptionsMenu::cancel);return;}
+  if(dialog==Dialog::load_slots && saves.mode==SaveMenu::Mode::replays){load=true;load_replays=false;return;}
+  if(dialog==Dialog::briefing){return_from_presentation();return;}
+  dialog=dialog==Dialog::none?Dialog::exit:dialog==Dialog::lobby?Dialog::map_list:Dialog::none;
+ }
 };
 }

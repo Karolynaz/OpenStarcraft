@@ -196,10 +196,26 @@ it reads required paths directly below the supplied data root. Offline CASC
 extraction is not implemented or validated; renaming CASC blobs to MPQ cannot
 work. Loose filenames must match upstream's path spelling and case.
 
+## Menu art
+
+`nintendo3ds/tools/menu_layers.py` builds the menu metal in Blender with the
+materials and lights of the Mac menus, at the size of the console screens.
+`tools/pack_layers.py` compresses `art/menu/*.png` into `art/menu-layers.bin`,
+which is embedded in the program. After changing the geometry, from the
+repository root:
+
+```bash
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P nintendo3ds/tools/menu_layers.py
+```
+
+Names after `--` render only those layers. `tests/menu_skin.py` checks that
+every window frame is closed and that its red edge is one pixel thick.
+Tab widths of the results window are repeated in `include/pause_menu.h`.
+
 ## Moving saved games and campaign progress
 
-Close the game on both devices. Copy `saves/slot1.ob3` through
-`saves/slot5.ob3` (whichever exist), `campaign/progress.cfg`, and optionally
+Close the game on both devices. Copy the `.ob3` files of `saves/` and
+`replays/`, except `saves/session.ob3`, `campaign/progress.cfg`, and optionally
 `player1.cfg` from the old userdata root into the same relative paths on the
 destination. The 3DS userdata root is `sdmc:/3ds/openbw/`. Copy the files
 as-is. The `.ob3.bak` files are optional slot backups. The session journal

@@ -86,19 +86,43 @@ under `/3ds/openbw/portraits/`. They must be installed with the new executable
 and `ui/hud.bin`. The top screen shows mineral/gas/racial supply icons and green
 numbers; selected-unit names stay in the lower information panel.
 
+## Tactics shared with the Mac version (2026-12-27)
+
+SELECT works like Shift on the Mac. A short press still selects everything on
+screen; held together with another button it changes what that button does.
+
+| Input | Behavior |
+| --- | --- |
+| SELECT+X | Next idle worker |
+| SELECT+Y | Whole army |
+| SELECT+L | Next idle production building |
+| SELECT+R | Next unit type in the group; next base with no selection |
+| SELECT+B | Last event |
+| SELECT+A | Queue another order, or add/remove a unit |
+| SELECT+D-pad | Add the selection to a control group |
+| SELECT+training shortcut | Train five |
+| Hold a command card | Name, cost and description |
+| SELECT+hold a command card | Turn its automatic use on or off |
+| Touch the minimap while choosing a target | Give the order there |
+| Touch a unit aboard a transport | Unload it |
+
+With nothing selected the command area lists these commands as touch cards.
+Smart casting, shared production, building waypoints, automatic repair and the
+other options are in Options > Game. On the map list, Y marks a favorite, X
+filters favorites, R picks a random map, L returns to the last one and SELECT
+searches by name. While watching a replay, D-pad left/right changes the speed.
+
 ## Scenarios and pause menu
 
-Startup opens the title menu (lower screen): Singleplayer/Multiplayer tabs,
-the six campaign episodes as figures in a row (three at a time; tap the
-chevron or press D-pad left/right past the edge to slide to the others),
-and Load, Play Custom and Options below. D-pad up/down moves between the
-figures and the buttons; A or a tap opens one. Title Options sets the
-language (English or Lithuanian; only the title menu is translated so far).
-Play Custom uses selected map/races, up to two
-AI opponents and Easy/Medium difficulty. START → Options → Test scenarios
-contains race laboratories and all-unit observer battles. Labs have prerequisite
-buildings and explicit 10,000/10,000 funds, but native costs/research durations.
-Campaign map triggers run only in campaign mode, not custom melee/labs.
+Startup opens the title menu on the lower screen. The menus follow the Mac
+version: the same red-edged buttons, windows, tabs, drop-downs and sliders.
+Windows and buttons slide in from above or below, because the console screen
+has no room for the long side arms. The in-game Terran, Zerg and Protoss
+backgrounds of the lower screen are unchanged. Touch works everywhere; the
+D-pad moves the highlight, A confirms, B goes back and L/R change tabs.
+Play Custom chooses a map, then races, teams, colors and difficulty for up to
+eight players. START -> Options -> test scenarios contains race laboratories
+and all-unit observer battles. Campaign triggers run only in campaign mode.
 
 Observer battles follow combat without fog; pointer/minimap movement suspends
 automatic following for eight seconds. Prepared battles end on elimination,
@@ -109,14 +133,16 @@ on exit. Both screens dim while the game is paused.
 
 ## Saves and replays
 
-START -> Save Game offers five slots under `3ds/openbw/saves/`.
-START -> Load Game or title -> Load restores the selected slot. Load tries
-that slot's `.bak` file if the primary file fails preflight validation.
-B cancels reconstruction and returns to the title menu. Save while paused.
+START -> Save Game lists every save under `3ds/openbw/saves/`. New Save asks
+for a name; Overwrite replaces the highlighted one. START -> Load Game or
+Load Saved on the title opens the same list, and Replays there shows the
+matches kept in `3ds/openbw/replays/`. Save Replay is on the results screen
+(X after a lost mission); Options can also save every match automatically.
+Loading tries the `.bak` file if the save itself fails validation.
 
-In the title Load list, highlight a slot and press Y to watch from the
-beginning. START pauses or resumes the replay. Touch the minimap or move
-the cursor to explore. B exits to the title.
+While watching, START pauses, D-pad left/right changes the speed, the minimap
+or the cursor moves the view and B exits. Y on the results screen switches
+between the table and the graph.
 
 The save embeds the starting map, deterministic input journal and camera.
 Native simulation reconstructs resources, units, production, research, RNG,

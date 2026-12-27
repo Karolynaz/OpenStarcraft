@@ -110,3 +110,12 @@ SpriteView Engine::portrait()const{
  prepare_portrait(unsigned(portrait));
  return {0,0,65384,unsigned(portrait),11,false,false,0,255};
 }
+#ifdef OPENBW_MAC_LOBBY
+SpriteView Engine::speaker_portrait(unsigned type)const{
+ if(!ready() || type>=228)return {};
+ const int portrait=impl_->player->funcs().get_unit_type(UnitTypes(type))->portrait;
+ if(portrait<0 || portrait>=110)return {};
+ prepare_portrait(unsigned(portrait));
+ return {0,0,65384,unsigned(portrait),11,false,false,0,255};
+}
+#endif

@@ -114,6 +114,8 @@ build/export-pcx: tools/export_pcx.cpp build/engine.o build/sdl2.o
 # prepared shared bank, from your own MPQs. Keeps effects-all.bin.orig.
 build/extend-bank: tools/extend_bank.cpp build/engine.o build/sdl2.o
 	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -lz -o $@
+build/menu-sounds: ../nintendo3ds/tools/menu_sounds.cpp build/engine.o build/sdl2.o
+	$(CXX) $(CXXFLAGS) $< build/engine.o build/sdl2.o $(SDL_LIBS) -framework CoreText -framework CoreGraphics -framework CoreFoundation -lz -o $@
 # Title menu figurines at full size, from the SMK videos on your discs
 # (the folder with StarCraft.mpq / BroodWar.mpq). Needs ffmpeg.
 DISCS ?= ../data files
