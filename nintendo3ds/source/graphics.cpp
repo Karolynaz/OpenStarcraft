@@ -19,6 +19,8 @@ Graphics::~Graphics() { clear(); }
 void Graphics::clear() {
     if (page_count_ || cursor_texture_[0].data || cursor_texture_[1].data) C3D_FrameSync();
     for(auto& texture:marker_texture_){if(texture.data)C3D_TexDelete(&texture);texture={};}
+    if(star_texture_.data)C3D_TexDelete(&star_texture_);
+    star_texture_={};
     marker_slot_=0;marker_revision_=~std::uint64_t(0);
     fog_initialized_[0]=fog_initialized_[1]=false;
     for(auto& texture:fog_texture_){if(texture.data)C3D_TexDelete(&texture);texture={};}fog_slot_=0;fog_revision_=~0u;
@@ -134,6 +136,7 @@ bool Graphics::load(const Engine& engine,const char* root) {
             dst[((y/8)*64+x/8)*64+morton]=terrain_ram_.pixel(map_[(wy/32)*width_+wx/32],wx%32,wy%32);
         }
         C3D_TexFlush(&pages_[0]);
+        load_stars();
         finish_load();
         loaded_=true;
         std::snprintf(error_,sizeof error_,"Terrain in RAM + bounded GRP cache");
@@ -247,12 +250,35 @@ bool Graphics::stream_terrain(unsigned x0,unsigned y0,unsigned x1,unsigned y1,st
     terrain_view_=view;
     for(unsigned i=0;i<2;++i)if(dirty[i])C3D_TexFlush(&pages_[i]);return true;
 }
+// Holes in the platform become transparent only when there are stars to show.
+void Graphics::load_stars() {
+    if(terrain_ram_.stars.empty() || !C3D_TexInit(&star_texture_,64,128,GPU_RGBA5551))return;
+    auto* out=static_cast<uint16_t*>(star_texture_.data);
+    for(unsigned y=0;y<128;++y)for(unsigned x=0;x<64;++x){
+        const unsigned m=(x&1)|((y&1)<<1)|((x&2)<<1)|((y&2)<<2)|((x&4)<<2)|((y&4)<<3);
+        out[((y/8)*8+x/8)*64+m]=terrain_ram_.star_sheet[y*64+x];
+    }
+    C3D_TexSetFilter(&star_texture_,GPU_NEAREST,GPU_NEAREST);C3D_TexFlush(&star_texture_);
+    terrain_ram_.palette[0]=0;
+    std::vector<std::uint16_t>().swap(terrain_ram_.star_sheet);
+}
+// The nearer the layer, the faster it moves; the field repeats every 648x488.
+void Graphics::draw_stars(int cx,int cy,int width,int height) {
+    if(!star_texture_.data)return;
+    for(const auto& s:terrain_ram_.stars){
+        const int dx=cx*(5-s.layer)/10,dy=cy*(5-s.layer)/10;
+        const int left=((s.x-dx+s.w)%648+648)%648-s.w,top=((s.y-dy+s.h)%488+488)%488-s.h;
+        Tex3DS_SubTexture sub={s.w,s.h,s.u/64.f,1-s.v/128.f,(s.u+s.w)/64.f,1-(s.v+s.h)/128.f};
+        for(int y=top;y<height;y+=488)for(int x=left;x<width;x+=648)C2D_DrawImageAt({&star_texture_,&sub},x,y,0,nullptr,1,1);
+    }
+}
 void Graphics::terrain(int cx,int cy,std::uint64_t* read_ticks,int width,int height) {
     if(!ready()) return;
     const unsigned x0=std::max(0,cx/32), y0=std::max(0,cy/32);
     const unsigned x1=std::min(width_,static_cast<unsigned>(std::max(0,(cx+width+31)/32)));
     const unsigned y1=std::min(height_,static_cast<unsigned>(std::max(0,(cy+height+31)/32)));
     if(!terrain_lookup_.empty() && !stream_terrain(x0,y0,x1,y1,read_ticks))return;
+    draw_stars(cx,cy,width,height);
     // Terrain quads do not overlap; group by texture for bounded draw batches.
     for(unsigned page=0;page<terrain_pages_;++page)
         for(unsigned y=y0;y<y1;++y) for(unsigned x=x0;x<x1;++x) {

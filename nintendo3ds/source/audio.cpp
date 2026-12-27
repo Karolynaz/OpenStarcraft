@@ -362,5 +362,6 @@ bool Audio::active(unsigned id) const {
  return false;
 }
 bool Audio::contains(unsigned id)const{return id<audio_sound_limit && impl_->effect_index[id]>=0;}
+unsigned Audio::length_ms(unsigned id)const{return impl_->counters.ready && contains(id)?unsigned(std::uint64_t(impl_->effects[impl_->effect_index[id]].samples)*1000/22050):0;}
 const char* Audio::error() const {return impl_->message;}
 }

@@ -111,6 +111,11 @@ SpriteView Engine::portrait()const{
  return {0,0,65384,unsigned(portrait),11,false,false,0,255};
 }
 #ifdef OPENBW_MAC_LOBBY
+int Engine::speaker_portrait_id(unsigned type)const{
+ if(!ready() || type>=228)return -1;
+ const int portrait=impl_->player->funcs().get_unit_type(UnitTypes(type))->portrait;
+ return portrait>=0 && portrait<110?portrait:-1;
+}
 SpriteView Engine::speaker_portrait(unsigned type)const{
  if(!ready() || type>=228)return {};
  const int portrait=impl_->player->funcs().get_unit_type(UnitTypes(type))->portrait;

@@ -61,6 +61,30 @@ int main(){
   ui.show(other);assert(ui.phase==MenuUi::leaving && ui.shown().key==7);ui.advance(.3f);assert(ui.phase==MenuUi::entering && ui.shown().key==8);
   ui.show(MenuPage{});ui.advance(1);ui.advance(1);assert(!ui.shown().key);
  }
+ // ---- Keys: a held direction repeats; one wide tab, lists that follow
+ {
+  assert(MenuKeys::direction(false,false,false,false,20,-40)==-1 && MenuKeys::direction(false,false,false,false,20,90)==0);
+  assert(MenuKeys::direction(false,false,false,false,-120,30)==3 && MenuKeys::direction(false,false,true,false)==2);
+  MenuKeys keys;int steps=0;for(int i=0;i<60;++i)steps+=keys.step(2,1/60.f)==2;
+  assert(steps>=7 && steps<=9 && keys.step(-1,1/60.f)==-1 && keys.step(0,1/60.f)==0);
+  Settings settings;OptionsMenu menu;menu.begin(settings);MenuUi ui;
+  const auto show=[&]{const auto p=menu.page(settings,1,false,false);ui.show(p);ui.skip();check_page(ui.page);};
+  const auto act=[&](MenuAction a){if(a.id>=0)menu.act(settings,a);show();};
+  show();assert(ui.page.tabs==5 && ui.page.tab==0 && ui.page.bar.limit>0);
+  int seen=0;for(int i=0;i<80;++i){const int before=ui.hover;act(ui.direction(2));assert(ui.hover>=0);seen+=ui.hover!=before;}
+  assert(ui.page.top==ui.page.bar.limit || ui.page.find(OptionsMenu::ok));assert(seen>30);
+  for(int i=0;i<120 && !ui.on_tabs;++i)act(ui.direction(0));
+  assert(ui.on_tabs && ui.page.top==0);
+  act(ui.direction(3));assert(ui.page.tab==4 && ui.on_tabs);act(ui.direction(1));assert(ui.page.tab==0);
+  act(ui.shoulder(true));assert(ui.page.tab==1);act(ui.shoulder(false));assert(ui.page.tab==0);
+  ui.direction(2);assert(!ui.on_tabs && ui.hover>=0);
+ }
+ {
+  SpeechText speech;speech.wrap("one two three four\nfive six",9,[](const char* s){return float(std::strlen(s));});
+  assert(speech.lines==std::vector<std::string>({"one two","three","four","five six"}) && speech.words==6);
+  assert(speech.visible(0,1)=="one" && speech.visible(0,2)=="one two" && speech.visible(1,2).empty() && speech.visible(3,5)=="five");
+  assert(speech.scroll(0,1,2)==0 && speech.scroll(99,1,2)==2 && speech.shown(99,1)==6);
+ }
  Frontend pagination;pagination.briefing={"one two three four five six seven eight nine ten eleven twelve"};pagination.briefing_voices={1400};pagination.paginate_briefing([](const char* text){return float(std::strlen(text));},12,2);assert(pagination.briefing.size()==4 && pagination.briefing_voices==std::vector<unsigned>({1400,1400,1400,1400}));std::string joined;for(const auto& page:pagination.briefing){assert(std::count(page.begin(),page.end(),'\n')<2);if(!joined.empty())joined+=' ';joined+=page;}std::replace(joined.begin(),joined.end(),'\n',' ');assert(joined=="one two three four five six seven eight nine ten eleven twelve");
 
  char tmp[]="/tmp/openbw-menu-XXXXXX";const char* d=mkdtemp(tmp);assert(d);const std::string root=std::string(d)+"/";
@@ -74,7 +98,7 @@ int main(){
  }
  Frontend f;f.init(root.c_str());settle(f);check_page(f.ui.page);
  assert(f.brood && f.race==1 && f.maps.size()==8 && f.dialog==D::none);
- f.activate(Frontend::episodes);assert(f.dialog==D::campaign_missions && !f.brood && f.card_count()==1);settle(f);check_page(f.ui.page);
+ f.activate(Frontend::episodes);assert(f.dialog==D::campaign_missions && !f.brood && f.mission_count()==1);settle(f);check_page(f.ui.page);
  f.activate(Frontend::mission_start);assert(f.dialog==D::error);settle(f);check_page(f.ui.page);f.back(); // No briefing file yet.
  {std::ofstream brief(root+"campaign/terran01.brief");brief<<"Objectives\fBriefing";}
  {std::ofstream brief(root+"campaign/terran02.brief");brief<<"Second mission";}
@@ -325,8 +349,9 @@ int main(){
  // ---- Title keys: the row slides to the other expansion
  f.page=0;f.page_pos=0;settle(f);f.ui.focus(Frontend::episodes+2);
  f.direction(1);assert(f.page==1 && f.ui.hover==Frontend::episodes+3);
- tap(f,Frontend::page_left);assert(f.page==0);settle(f);
- tap(f,Frontend::quit_title);assert(f.dialog==D::exit);f.back();assert(f.dialog==D::none && !f.quit);
+ f.direction(3);assert(f.page==0 && f.ui.hover==Frontend::episodes+2);
+ tap(f,Frontend::page_right);assert(f.page==1);settle(f);assert(!f.ui.page.find(Frontend::page_right));
+ tap(f,Frontend::page_left);assert(f.page==0);settle(f);assert(!f.ui.page.find(Frontend::page_left));
  f.back();assert(f.dialog==D::exit);settle(f);check_page(f.ui.page);f.confirm();assert(f.dialog==D::none);
  f.back();tap(f,Frontend::quit_game);assert(f.quit);f.quit=false;f.dialog=D::none;
  // ---- Options and their file

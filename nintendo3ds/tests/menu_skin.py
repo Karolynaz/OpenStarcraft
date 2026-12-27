@@ -59,8 +59,8 @@ def runs(line):
 
 bad = []
 # The window of each layer: x0, y0, x1, y1 in screen pixels.
-windows = {'board': (14, 24, 306, 186), 'pause': (56, 13, 264, 226), 'end': (56, 46, 264, 196), 'notice': (34, 52, 286, 190),
-           'options': (14, 36, 306, 186), 'lobby': (14, 36, 306, 186), 'results': (14, 36, 306, 186), 'objectives': (32, 18, 368, 222),
+windows = {'board': (8, 16, 312, 184), 'pause': (48, 8, 272, 232), 'end': (56, 46, 264, 196), 'notice': (34, 52, 286, 190),
+           'options': (6, 30, 314, 185), 'lobby': (6, 30, 314, 185), 'results': (10, 66, 390, 228), 'objectives': (16, 8, 384, 232),
            'loading': (82, 92, 238, 148)}
 for name, (x0, y0, x1, y1) in windows.items():
     m = Picture(art / f'{name}.png')
@@ -79,9 +79,8 @@ for name, count in (('footer1', 1), ('footer2', 2), ('footer3', 3)):
     if not (edges == [1] * (2 * count)): bad.append((name, edges))
 m = Picture(art / 'control.png')
 if runs(m.getpixel((x, 12)) for x in range(m.width)) != [1, 1]: bad.append('control')
-for name in ('rim-top', 'rim-bottom'):  # The metal reaches every side of the screen.
+for name in ('footer1', 'footer2', 'footer3'):  # The legs reach the lower edge of the screen.
     m = Picture(art / f'{name}.png')
-    x0, y0, x1, y1 = m.box()
-    if not (x0 <= 1 and y0 <= 1 and x1 >= m.width - 1 and y1 >= m.height - 1): bad.append((name, x0, y0, x1, y1))
+    if m.box()[3] != m.height: bad.append((name, m.box()))
 assert not bad, bad
 print('Menu frames closed, red edges one pixel thick PASS')

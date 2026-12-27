@@ -32,7 +32,7 @@ def prepare(background, portrait_raw, root):
     shutil.copy2(root/'ui/hud-protoss.bin',root/'ui/hud.bin')
     manifest=json.loads(manifest_path.read_text());manifest['hud']=manifest['hud-protoss'].copy()
     manifest_path.write_text(json.dumps(manifest,indent=2)+'\n')
-    prepare_portraits(portrait_raw, root)
+    if portrait_raw:prepare_portraits(portrait_raw, root)
 
 def prepare_portraits(portrait_raw, root):
     folder=root/'portraits'
@@ -59,5 +59,5 @@ def prepare_portraits(portrait_raw, root):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('background',type=Path);p.add_argument('portrait_raw',type=Path);p.add_argument('root',type=Path)
-    a=p.parse_args();prepare(a.background,a.portrait_raw,a.root)
+    p.add_argument('background',type=Path);p.add_argument('root',type=Path);p.add_argument('--portraits',type=Path,help='original SMK directory; omit to keep the packed portraits')
+    a=p.parse_args();prepare(a.background,a.portraits,a.root)

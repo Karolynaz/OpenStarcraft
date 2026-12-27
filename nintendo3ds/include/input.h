@@ -13,6 +13,15 @@ public:
  void reset(){unit_=0;time_=0;}
  bool tap(std::uint32_t unit,std::uint64_t time){const bool twice=unit && unit==unit_ && time>=time_ && time-time_<=350000;unit_=twice?0:unit;time_=time;return twice;}
 };
+// L + R acts when it is let go: with SELECT it changes the zoom instead.
+class ShoulderChord {
+ bool held_=false,spent_=false;
+public:
+ bool read(bool l,bool r,bool other){
+  if(l && r){if(!held_)spent_=false;held_=true;spent_|=other;return false;}
+  const bool fires=held_ && !spent_;held_=false;return fires;
+ }
+};
 class InputRouter {
  int last_group_=-1;std::uint64_t last_time_=0;
 public:

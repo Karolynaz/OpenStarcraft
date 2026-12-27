@@ -95,62 +95,81 @@ class OptionsMenu {
   return list;
  }
 public:
- static constexpr int visible=8;
- enum Id {speed=700,pointer,scroll,music,effects,frame_rate,portraits,fast_cpu,language,name,auto_replay,replays,cheat,developer,
+ // Section names stand clear of the entries above and below them.
+ static constexpr int view=124,row=17,heading=27;
+ static int height(int i){return !rows()[i].heading?row:i?heading:heading-7;}
+ static int last_top(){int t=int(rows().size()),h=0;while(t>0 && h+height(t-1)<=view)h+=height(--t);return t;}
+ static int row_of(int key){for(int i=0;i<int(rows().size());++i)if(!rows()[i].heading && rows()[i].key==key)return i;return -1;}
+ void reveal(int key){
+  const int at=row_of(key);if(at<0)return;
+  // The name of a section appears together with its first entry.
+  const int first=at && rows()[at-1].heading?at-1:at;
+  if(first<top_){top_=first;return;}
+  int h=0;for(int i=top_;i<=at;++i)h+=height(i);
+  while(h>view)h-=height(top_++);
+ }
+ enum Id {speed=700,pointer,scroll,music,effects,frame_rate,portraits,fast_cpu,language,name,auto_replay,cheat,developer,
   defaults=730,ok,cancel,first=750};
- enum class Result {none,changed,closed,cancelled,name,replays,cheat,developer};
+ enum class Result {none,changed,closed,cancelled,name,cheat,developer};
  void begin(const Settings& s,int tab=0){original_=s;tab_=tab;top_=0;}
  int tab()const{return tab_;}
  MenuPage page(const Settings& s,int key,bool in_game,bool new_3ds)const{
-  MenuPage p;p.key=key;p.panel=Layer::options;p.rims=!in_game;
+  MenuPage p;p.key=key;p.panel=Layer::options;
   auto tr=[&](const char* en,const char* lt){return s.tr(en,lt);};
-  p.add_tabs({tr("Game","Žaisti"),tr("Speed","Greitis"),tr("Sound","Garsas"),tr("Video","Vaizdas"),tr("Profile","Profilis")},24,tab_);
+  const char* names[]={tr("Game","Žaisti"),tr("Speed","Greitis"),tr("Sound","Garsas"),tr("Video","Vaizdas"),tr("Profile","Profilis")};
+  p.add_selector(names,tab_);
+  // The contents keep clear of the red line on every side.
+  constexpr int left=28,right=292,wide=right-left,first_y=42;
   auto slider=[&](int id,int y,const char* label,std::string value,unsigned level,int steps){
-   p.line(label,24,y,ink::text);p.line(value,296,y,ink::light,1);
-   auto& w=p.add(id,Widget::slider,{24,y+13,272,18},"",value);w.level=int(level);w.steps=steps;
+   p.line(label,left,y,ink::text);p.line(value,right,y,ink::light,1);
+   auto& w=p.add(id,Widget::slider,{left,y+13,wide,18},"",value);w.level=int(level);w.steps=steps;
   };
   auto field=[&](int id,int y,const char* label,std::vector<std::string> names,int level){
-   auto& w=p.add(id,Widget::field,{150,y,146,22},label,names.at(level));w.names=std::move(names);w.level=level;
-   p.line(label,24,y+4,ink::text);
+   auto& w=p.add(id,Widget::field,{right-142,y,142,22},label,names.at(level));w.names=std::move(names);w.level=level;
+   p.line(label,left,y+4,ink::text);
   };
   auto check=[&](int id,int y,std::string label,bool on,bool enabled=true){
-   auto& w=p.add(id,Widget::check,{24,y,272,18},std::move(label));w.active=on;w.enabled=enabled;
+   auto& w=p.add(id,Widget::check,{left,y,wide,18},std::move(label));w.active=on;w.enabled=enabled;
   };
   if(tab_==0){
    const auto& list=rows();
-   for(int i=0;i<visible && top_+i<int(list.size());++i){
-    const auto& row=list[top_+i];const int y=40+i*17;
-    if(row.heading){p.line(row.heading,24,y+1,ink::section,-1,0,1,TextLine::caption);continue;}
+   int y=first_y;
+   for(int i=top_;i<int(list.size()) && y+height(i)<=first_y+view;y+=height(i++)){
+    const auto& row=list[i];
+    if(row.heading){p.line(row.heading,left,y+height(i)-20,ink::section,-1,0,1,TextLine::caption);continue;}
     const int key=row.key;const auto& g=s.gameplay;
     std::string label=key==Gameplay::Count?"Health bars":Gameplay::label(key);
-    auto& w=p.add(first+key,key==Gameplay::Count || key==Gameplay::Traffic?Widget::row:Widget::check,{24,y,250,17},label);
+    auto& w=p.add(first+key,key==Gameplay::Count || key==Gameplay::Traffic?Widget::row:Widget::check,{left,y,242,OptionsMenu::row},label);
     if(key==Gameplay::Count)w.value=Gameplay::bars(g.health);
     else if(key==Gameplay::Traffic)w.value=Gameplay::movements(g.movement);
     else w.active=g[Gameplay::Key(key)];
    }
-   p.top=top_;p.bar={288,40,40+visible*17,visible,int(list.size())-visible};
+   auto next=[&](int i,int step){while(i>=0 && i<int(list.size()) && list[i].heading)i+=step;return i>=0 && i<int(list.size())?first+list[i].key:-1;};
+   int last=top_,h=0;while(last<int(list.size()) && h+height(last)<=view)h+=height(last++);
+   p.above=next(top_-1,-1);p.below=next(last,1);
+   p.top=top_;p.bar={right-6,first_y,first_y+view,7,last_top()};
   }else if(tab_==1){
-   slider(speed,42,tr("Game Speed","Žaidimo greitis"),Settings::speed_name(s.speed),s.speed,6);
-   slider(pointer,89,tr("Pointer Speed","Žymeklio greitis"),std::to_string(s.pointer+1),s.pointer,6);
-   slider(scroll,136,tr("Edge Scroll Speed","Slinkimo greitis"),std::to_string(s.scroll+1),s.scroll,6);
+   slider(speed,44,tr("Game Speed","Žaidimo greitis"),Settings::speed_name(s.speed),s.speed,6);
+   slider(pointer,88,tr("Pointer Speed","Žymeklio greitis"),std::to_string(s.pointer+1),s.pointer,6);
+   slider(scroll,132,tr("Edge Scroll Speed","Slinkimo greitis"),std::to_string(s.scroll+1),s.scroll,6);
   }else if(tab_==2){
-   slider(music,52,tr("Music","Muzika"),std::to_string(s.music)+"%",s.music/10,10);
-   slider(effects,112,tr("Sound Effects","Efektai"),std::to_string(s.effects)+"%",s.effects/10,10);
-   for(int y:{85,145}){p.line(tr("off","išjungta"),24,y,ink::light,-1,0,1,TextLine::small);p.line(tr("max","garsiausiai"),296,y,ink::light,1,0,1,TextLine::small);}
+   slider(music,50,tr("Music","Muzika"),std::to_string(s.music)+"%",s.music/10,10);
+   slider(effects,108,tr("Sound Effects","Efektai"),std::to_string(s.effects)+"%",s.effects/10,10);
+   for(int y:{83,141}){p.line(tr("off","išjungta"),left,y,ink::light,-1,0,1,TextLine::small);p.line(tr("max","garsiausiai"),right,y,ink::light,1,0,1,TextLine::small);}
   }else if(tab_==3){
    field(frame_rate,48,tr("Frame Rate","Kadrai"),{"Auto","60 FPS","30 FPS"},int(s.frame_rate));
    check(portraits,84,tr("Unit portraits","Dalinių portretai"),s.portraits);
    check(fast_cpu,110,tr("New 3DS full speed (804 MHz)","New 3DS visas greitis (804 MHz)"),s.fast_cpu && new_3ds,new_3ds);
-   p.line(tr("3D slider zooms the battlefield.","3D slankiklis keičia mastelį."),24,148,ink::light,-1,0,1,TextLine::small);
+   p.line(tr("3D slider zooms the battlefield.","3D slankiklis keičia mastelį."),left,144,ink::light,-1,0,1,TextLine::small);
   }else{
-   field(language,44,tr("Language","Kalba"),{"English","Lietuvių"},int(s.language));
-   p.line(tr("Name","Vardas"),24,76,ink::text);
-   p.add(name,Widget::field,{150,72,146,22},"",s.name);
-   check(auto_replay,102,tr("Auto-save replays","Įrašyti pakartojimus"),s.auto_replay);
+   field(language,46,tr("Language","Kalba"),{"English","Lietuvių"},int(s.language));
+   p.line(tr("Name","Vardas"),left,78,ink::text);
+   p.add(name,Widget::field,{right-142,74,142,22},"",s.name);
+   check(auto_replay,104,tr("Auto-save replays","Įrašyti pakartojimus"),s.auto_replay);
    if(in_game){
-    p.add(cheat,Widget::field,{24,134,130,24},"",tr("Cheat code...","Kodas..."));
-    p.add(developer,Widget::field,{166,134,130,24},"",tr("Developer...","Kūrėjui..."));
-   }else p.add(replays,Widget::field,{24,134,130,24},"",tr("Watch Replays","Pakartojimai"));
+    p.add(cheat,Widget::field,{left,134,126,24},"",tr("Cheat code...","Kodas..."));
+    p.add(developer,Widget::field,{right-126,134,126,24},"",tr("Developer...","Kūrėjui..."));
+   }
   }
   p.buttons({{defaults,tr("Default","Pradiniai")},{ok,tr("OK","Gerai")},{cancel,tr("Cancel","Atšaukti")}});
   return p;
@@ -158,7 +177,8 @@ public:
  Result act(Settings& s,MenuAction a){
   const auto level=unsigned(std::max(0,a.value));
   if(a.id>=MenuPage::tab_id && a.id<MenuPage::tab_id+5){tab_=a.id-MenuPage::tab_id;top_=0;return Result::none;}
-  if(a.id==MenuPage::scroll_id){top_=std::max(0,std::min(int(rows().size())-visible,a.value));return Result::none;}
+  if(a.id==MenuPage::scroll_id){top_=std::max(0,std::min(last_top(),a.value));return Result::none;}
+  if(a.id==MenuPage::reveal_id){reveal(a.value-first);return Result::none;}
   if(a.id>=first && a.id<=first+Gameplay::Count){
    const int key=a.id-first;auto& g=s.gameplay;
    if(key==Gameplay::Count)g.health=(g.health+1)%4;
@@ -178,7 +198,6 @@ public:
   case language:s.language=level==1;return Result::changed;
   case auto_replay:s.auto_replay=!s.auto_replay;return Result::changed;
   case name:return Result::name;
-  case replays:return Result::replays;
   case cheat:return Result::cheat;
   case developer:return Result::developer;
   case defaults:{const auto keep=s.name;const auto lang=s.language;s=Settings{};s.name=keep;s.language=lang;return Result::changed;}

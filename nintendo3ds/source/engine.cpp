@@ -746,6 +746,27 @@ bool Engine::load_terrain(const char* data_root,TerrainData& output) const {
             }
             terrain.map.push_back(mega_ids[id]);
         }
+        if(game.tileset_index==1)try{
+            a_vector<uint8_t> spk;
+            if(exists(root+"parallax/star.spk"))read_file(spk,root+"parallax/star.spk");
+            else data_loading::data_files_directory(root)(spk,"parallax/star.spk");
+            auto word=[&](size_t p){if(p+2>spk.size())throw std::runtime_error("Star bounds");return unsigned(spk[p]|spk[p+1]<<8);};
+            std::vector<unsigned> known;std::vector<std::uint16_t> sheet(64*128);std::vector<TerrainData::Star> stars;
+            size_t p=12;
+            if(word(0)==5)for(unsigned layer=0;layer<5;++layer)for(unsigned n=word(2+layer*2);n--;p+=8){
+                const unsigned at=word(p+4)|word(p+6)<<16,w=word(at),h=word(at+2);
+                if(w>8 || h>8 || at+4+w*h>spk.size())throw std::runtime_error("Star size");
+                const unsigned cell=std::find(known.begin(),known.end(),at)-known.begin();
+                if(cell>=128)throw std::runtime_error("Too many stars");
+                const unsigned u=cell%8*8,v=cell/8*8;
+                if(cell==known.size()){
+                    known.push_back(at);
+                    for(unsigned y=0;y<h;++y)for(unsigned x=0;x<w;++x)if(const auto c=spk[at+4+y*w+x])sheet[(v+y)*64+u+x]=impl_->palette[c]|1;
+                }
+                stars.push_back({uint8_t(layer),uint8_t(u),uint8_t(v),uint8_t(w),uint8_t(h),uint16_t(word(p)),uint16_t(word(p+2))});
+            }
+            terrain.stars=std::move(stars);terrain.star_sheet=std::move(sheet);
+        }catch(const std::exception&){} // Without the file the holes stay black.
         output=std::move(terrain);
         return true;
     } catch(const std::exception& e) {
@@ -1011,8 +1032,8 @@ Snapshot Engine::snapshot(bool count_units,bool include_campaign_text) const {
             s.next_scenario=c.text(impl_->player->st(),c.next_scenario);
             s.objectives=campaign_objectives();
             s.transmission=campaign_transmission();
-            s.speaker=impl_->sound->campaign.speaker;s.radio_serial=impl_->sound->campaign.radio_serial;s.radio_frames=impl_->sound->campaign.radio_frames;
         }
+        s.speaker=c.speaker;s.radio_serial=c.radio_serial;s.radio_frames=c.radio_frames;
         s.mission_camera_serial=c.camera_serial;
         s.mission_camera_x=c.camera.x;
         s.mission_camera_y=c.camera.y;
@@ -1071,6 +1092,17 @@ SelectionInfo Engine::selection_info()const {
     if(f.ut_worker(u) && u->worker.powerup)out.carried_powerup=unsigned(u->worker.powerup->unit_type->id);
     out.building=f.ut_building(u);out.completed=f.u_completed(u);out.hp=u->hp.integer_part();out.max_hp=t->hitpoints.integer_part();
     if(t->has_shield){out.shields=u->shield_points.integer_part();out.max_shields=t->shield_points;}
+    if(f.ut_resource(u)){
+        out.resource=true;out.minerals=f.unit_is_mineral_field(u);out.resource_left=u->building.resource.resource_count;
+        for(auto* w:ptr(st.player_units[0]))if(f.ut_worker(w) && !f.unit_dead(w) &&
+            (w->worker.target_resource_unit==u || w->worker.gather_target==u || w->order_target.unit==u))++out.assigned;
+    }
+    if(f.unit_is_carrier(u)){out.interceptors=true;out.ammo=f.unit_interceptor_count(u);out.max_ammo=f.unit_max_interceptor_count(u);}
+    else if(f.unit_is_reaver(u)){out.ammo=f.unit_scarab_count(u);out.max_ammo=f.unit_max_scarab_count(u);}
+    if(out.own && out.completed && f.unit_provides_space(u)){
+        out.space_total=t->space_provided;
+        for(auto* passenger:f.loaded_units(u)){++out.passengers;out.space_used+=passenger->unit_type->space_required;}
+    }
     if(f.ut_has_energy(u)){out.energy=u->energy.integer_part();out.max_energy=f.unit_max_energy(u).integer_part();}
     out.armor=f.unit_armor(u).integer_part();out.kills=u->kill_count;out.armor_level=f.player_upgrade_level(u->owner,t->armor_upgrade);if(t->has_shield)out.shield_level=f.player_upgrade_level(u->owner,UpgradeTypes::Protoss_Plasma_Shields);
     auto add_icon=[&](int icon,int level){
@@ -1135,7 +1167,9 @@ SpriteView Engine::unit_wireframe(unsigned type,int hp,int max_hp,int shields,bo
     if(type>=228 || !impl_->icons)return {};
     const unsigned shield=shields>0?1:0;
     const unsigned damage=max_hp>0 && hp<max_hp?std::min(8,1+(max_hp-std::max(0,hp))*8/max_hp):0;
-    if(group && type<impl_->icons->group_wireframes.frames.size()){
+    // The small set says "BLANK" for buildings: show their large picture.
+    const bool building=impl_->player->funcs().ut_building(impl_->player->funcs().get_unit_type(UnitTypes(type)));
+    if(group && !(building && impl_->icons->has_wireframes) && type<impl_->icons->group_wireframes.frames.size()){
         const auto& tile=impl_->icons->group_wireframes.frames[type];
         if(tile.size.x && tile.size.y){
             return {0,0,group_wireframe_image,type+228*(damage+9*shield),11,false,false,0,255};
@@ -1963,6 +1997,9 @@ bool Engine::perform(unsigned code,int x,int y) {
         }
     }
     if(!ok)return fail("Unavailable: prerequisites, resources, energy or target");
+    // Units answer orders from the command card as they do those on the map.
+    if((kind==OptionKind::order || kind==OptionKind::build || kind==OptionKind::unload) && u->unit_type->first_yes_sound && !f.ut_building(u))
+        impl_->sound->play_sound(voice_line(u->unit_type->first_yes_sound,u->unit_type->last_yes_sound),{},u,false);
     impl_->command_message="Command accepted";return true;
 }
 bool Engine::move_selected(int x, int y) {

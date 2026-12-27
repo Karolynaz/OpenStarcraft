@@ -18,6 +18,7 @@ public:
     bool playing(unsigned id) const;
     bool active(unsigned id) const;
     bool contains(unsigned id) const;
+    unsigned length_ms(unsigned id) const; // 0 when the sound is not on the card.
     const char* error() const;
     void reset();
     void unload();

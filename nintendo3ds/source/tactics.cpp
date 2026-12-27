@@ -344,6 +344,7 @@ struct Tactics::Impl {
   }
  }
  void progress(){
+  const auto own=squad(false);
   for(auto* u:ptr(st().player_units[0])){
    if(!f().ut_building(u) || f().unit_dead(u) || f().us_hidden(u))continue;
    int total=0,left=0;
@@ -351,6 +352,8 @@ struct Tactics::Impl {
    else if(f().unit_is_upgrading(u)){total=f().upgrade_time_cost(0,u->building.upgrading_type);left=u->building.upgrade_research_time;}
    else{
     auto* w=f().u_completed(u)?u->current_build_unit:u;
+    // A building site shows its progress only while it is selected.
+    if(w==u && std::find(own.begin(),own.end(),u)==own.end())continue;
     if(!w || f().unit_dead(w))continue;
     total=w->unit_type->build_time;left=w->remaining_build_time;
    }
@@ -426,6 +429,14 @@ void Tactics::limit_buildings(){
  auto& m=*impl_;if(!m.live() || m.gameplay[Gameplay::Production])return;
  auto list=m.squad(false);
  if(list.size()>1 && m.f().ut_building(list.front()))m.choose({list.front()});
+}
+bool Tactics::builder_at_work(int x,int y)const{
+ const auto& m=*impl_;if(!m.live() || m.watching)return false;
+ const auto* site=m.unit_at(x,y,true);
+ if(!site || !m.f().ut_building(site) || m.f().u_completed(site))return false;
+ for(auto* u:ptr(m.st().player_units[0]))if(m.f().unit_is(u,UnitTypes::Terran_SCV) && !m.f().unit_dead(u) &&
+  u->order_type->id==Orders::ConstructingBuilding && (u->current_build_unit==site || u->order_target.unit==site))return true;
+ return false;
 }
 bool Tactics::pick_building(int x,int y,bool similar,bool add){
  auto& m=*impl_;if(!m.live() || m.watching || !m.gameplay[Gameplay::Production])return false;
@@ -816,6 +827,38 @@ void Tactics::power(unsigned placing,std::vector<Mark>& out)const{
  }
  for(auto* u:ptr(m.st().psionic_matrix_units))if(!u->owner && (!only || u==only))
   out.push_back({Mark::field,u->sprite->position.x,u->sprite->position.y,256,160,rgb(0x346dff,46),""});
+}
+const char* Tactics::site(unsigned id,const PlacementView& p,std::vector<Mark>& out)const{
+ auto& m=*impl_;if(!m.live() || id>=228 || !p.width)return nullptr;
+ auto& f=m.f();auto* type=f.get_unit_type(UnitTypes(id));
+ out.push_back({Mark::area,p.x,p.y,p.width,p.height,p.valid?rgb(0x20dc38,93):rgb(0xef3030,93),""});
+ if(!f.ut_building(type))return nullptr;
+ const char* reason=nullptr;
+ if(!p.valid)reason=f.unit_is_refinery(type)?"Select an available geyser":
+  f.ut_requires_psionic_matrix(type) && !f.is_in_psionic_matrix(0,xy(p.x+p.width/2,p.y+p.height/2))?"Requires Pylon power":
+  f.ut_requires_creep(type)?"Requires clear ground on creep":"Location blocked or unsuitable";
+ else{
+  bool checked=false;
+  catalogue::buildings([&](const auto& recipe){
+   if(checked || recipe.parent!=type->id)return;
+   auto* addon=f.get_unit_type(recipe.type);
+   if(!f.ut_addon(addon))return;
+   checked=true;
+   const xy at=xy{p.x,p.y}+addon->addon_position;
+   const bool clear=f.can_place_building(nullptr,0,addon,at+addon->placement_size/2,false,false);
+   out.push_back({Mark::area,at.x,at.y,addon->placement_size.x,addon->placement_size.y,clear?rgb(0x60c4ff,80):rgb(0xff8c30,80),""});
+   if(!clear)reason="No clear space for add-on";
+  });
+ }
+ if(f.unit_is_refinery(type)){
+  static UnitView units[Engine::unit_capacity];
+  const auto n=m.engine.visible_units(units,Engine::unit_capacity);
+  for(std::size_t i=0;i<n;++i)if(units[i].geyser){
+   const auto free=m.engine.placement_unit(id,units[i].x,units[i].y);
+   if(free.valid)out.push_back({Mark::frame,free.x,free.y,free.width,free.height,rgb(0x32ff24),""});
+  }
+ }
+ return reason;
 }
 bool Tactics::allied(unsigned p)const{auto& m=*impl_;return m.live() && p<8 && m.st().alliances[0][p] && m.st().alliances[p][0];}
 int Tactics::map_width()const{return impl_->live()?int(impl_->st().game->map_width):0;}

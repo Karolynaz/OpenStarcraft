@@ -55,8 +55,11 @@ build/redraw-gate-test: tests/redraw_gate.cpp include/redraw_gate.h | build
 	$(HOST_CXX) -std=c++14 -Iinclude tests/redraw_gate.cpp -o $@
 build/input-test: tests/input.cpp include/input.h | build
 	$(HOST_CXX) -std=c++14 -Iinclude tests/input.cpp -o $@
-test: build/host-sim build/scheduler-test build/controls-test build/input-test build/frame-pacer-test build/redraw-gate-test
+build/radio-queue-test: tests/radio_queue.cpp include/radio_queue.h include/engine.h | build
+	$(HOST_CXX) -std=c++14 -DOPENBW_MAC_LOBBY -Iinclude -I.. tests/radio_queue.cpp -o $@
+test: build/host-sim build/radio-queue-test build/scheduler-test build/controls-test build/input-test build/frame-pacer-test build/redraw-gate-test
 	./build/redraw-gate-test
+	./build/radio-queue-test
 	./build/frame-pacer-test
 	./build/scheduler-test
 	./build/controls-test
@@ -401,7 +404,7 @@ build/audio-onset-test: tests/audio_onset.cpp tests/fake3ds/3ds.h source/audio.c
 test-audio-onset: build/audio-onset-test
 	ASAN_OPTIONS=detect_leaks=0 ./build/audio-onset-test
 
-build/main.o: art/menu-font.a8 art/menu-font.h ../nintendo3ds/art/orbit.h ../nintendo3ds/art/orbit.rgba5551 art/menu-layers.bin art/menu-layers.h
+build/main.o: art/menu-font.a8 art/menu-font.h ../nintendo3ds/art/orbit.h art/mission-cards.bin art/mission-cards.h art/menu-layers.bin art/menu-layers.h
 art/menu-layers.bin: tools/menu_layers.py tools/pack_layers.py
 	@echo "note: rerun tools/menu_layers.py in Blender, then tools/pack_layers.py, to refresh $@"
 

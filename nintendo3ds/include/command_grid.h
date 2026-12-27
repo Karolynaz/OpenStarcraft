@@ -2,8 +2,8 @@
 namespace port3ds {
 struct CommandGrid {
  struct Cell{int x,y,w,h;};
- static Cell cell(unsigned i){return {122+int(i<4?i:i-4)*37,i<4?31:70,36,34};}
- static int badge_y(unsigned i){return cell(i).y+23;}
+ static Cell cell(unsigned i){return {119+int(i<4?i:i-4)*37,i<4?28:81,36,34};}
+ static int badge_y(unsigned i){return cell(i).y+27;}
  static const char* key(unsigned i){static const char* keys[]={"X","Y","L+A","L+B","L+X","L+Y","R+X","R+Y","L+R"};return i<9?keys[i]:"";}
  static int hit(int x,int y,unsigned count){for(unsigned i=0;i<count && i<9;++i){auto c=cell(i);if(x>=c.x && x<c.x+c.w && y>=c.y && y<badge_y(i)+12)return int(i);}return -1;}
  static unsigned move(unsigned i,unsigned direction,unsigned count){

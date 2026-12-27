@@ -26,8 +26,7 @@ struct PauseMenu {
  Page page=Page::none;
  MenuUi ui;OptionsMenu options;SaveMenu saves;
  std::string notice_title,notice_text;Page notice_back=Page::system;
- int result_tab=0,score_top=0,score_rows=0;float bars=1;
- static constexpr int visible_scores=5;
+ int result_tab=0;float bars=1;
  static bool overlay(Page p){return p!=Page::none && p!=Page::catalogue;}
  static Page back(Page p){
   switch(p){
@@ -51,8 +50,8 @@ struct PauseMenu {
   return more?second:first;
  }
  // Metal buttons of the console, centred between the title and the lower edge.
- static void stack(MenuPage& p,const std::vector<std::pair<int,std::string>>& list,int top=44,int bottom=218){
-  const int n=int(list.size()),step=std::min(33,(bottom-top)/std::max(1,n));
+ static void stack(MenuPage& p,const std::vector<std::pair<int,std::string>>& list,int top=40,int bottom=224){
+  const int n=int(list.size()),step=std::min(34,(bottom-top)/std::max(1,n));
   int y=top+(bottom-top-step*n)/2+(step-26)/2;
   for(auto& b:list){p.add(b.first,Widget::control,{74,y,172,26},b.second);y+=step;}
  }
@@ -60,7 +59,7 @@ struct PauseMenu {
   MenuPage p;p.key=page==Page::none || page==Page::catalogue?0:100+int(page);
   if(!p.key)return p;
   auto tr=[&](const char* en,const char* lt){return std::string(s.tr(en,lt));};
-  p.panel=Layer::pause;p.title_y=25;
+  p.panel=Layer::pause;p.title_y=19;
   switch(page){
   case Page::system:{
    p.title=tr("Game Menu","Žaidimo meniu");
@@ -84,12 +83,12 @@ struct PauseMenu {
    break;
   case Page::alliances:{
    p.title=tr("Alliances","Sąjungos");
-   int y=48;
+   int y=46;
    for(auto n:c.players){
     p.line("Computer "+std::to_string(n),76,y+5,ink::light);
     p.add(ally+int(n),Widget::field,{160,y,86,19},"",c.allied[n]?tr("Ally","Draugas"):tr("Enemy","Priešas"));y+=20;
    }
-   p.add(close,Widget::control,{104,192,112,26},"OK");
+   p.add(close,Widget::control,{104,194,112,26},"OK");
    break;
   }
   case Page::saves:p=saves.page(100+int(page)*2+int(saves.mode),true);break;
@@ -108,10 +107,10 @@ struct PauseMenu {
    stack(p,list);break;
   }
   case Page::ai_tests:case Page::scenarios:case Page::legacy:{
-   p.panel=Layer::board;p.rims=false;p.title_y=33;
+   p.panel=Layer::board;p.title_y=24;
    p.title=page==Page::ai_tests?"AI tests":page==Page::scenarios?"Test scenarios":"More scenarios";
    int i=0;
-   auto row=[&](const char* label){p.add(rows+i,Widget::row,{24,51+i*16,272,16},label).level=0;++i;};
+   auto row=[&](const char* label){p.add(rows+i,Widget::row,{24,46+i*16,272,16},label).level=0;++i;};
    if(page==Page::ai_tests)for(auto& t:ai_observer_tests)row(t.label);
    else for(auto& t:scenario_list(page==Page::legacy))row(t.first);
    if(page==Page::scenarios)row("More scenarios...");
@@ -121,25 +120,20 @@ struct PauseMenu {
   case Page::result:result_page(p,c);break;
   default:break;
   }
-  p.rises=page!=Page::result;p.rims=false;
+  p.rises=page!=Page::result;
   return p;
  }
+ // The score table is on the upper screen; only the buttons stay below.
+ // Left and right turn its pages until Down moves to the buttons.
+ static UiRect result_tab_box(int i){static const int x[]={34,123,190,286},w[]={77,55,84,80};return {x[i],46,w[i],20};}
  void result_page(MenuPage& p,const Context& c)const{
-  p.panel=Layer::results;p.rims=true;
-  // Same widths as the metal of tools/menu_layers.py.
-  static const int widths[]={63,43,67,63};
-  p.add_tabs({"Overview","Units","Structures","Resources"},24,result_tab,widths);
+  p.panel=Layer::count;p.tabs=4;p.tab=result_tab;p.tabs_first=true;
   if(c.defeat)p.buttons({{result_first,"Retry"},{result_second,"Load Game"},{result_third,"Missions"}});
   else if(c.save_failed)p.buttons({{result_first,"Retry Save"},{result_second,"Continue"}});
   else p.buttons({{result_first,c.replay_saved?"Replay Saved":"Save Replay"},{result_second,"OK"}});
-  for(auto& w:p.items)if(w.kind==Widget::button){
+  for(auto& w:p.items){
    if(!c.defeat && !c.save_failed && w.id==result_first)w.enabled=!c.replay_saved;
    w.active=w.id==(c.defeat || c.save_failed?result_first:result_second);
-  }
-  if(!c.chart){
-   p.top=score_top;p.bar={296,54,178,visible_scores,std::max(0,score_rows-visible_scores)};
-   for(int i=0;i<visible_scores && score_top+i<score_rows && p.bar.limit>0;++i)
-    p.add(rows+i,Widget::area,{20,53+i*25,264,25},"");
   }
  }
  bool select_tab(MenuAction a){

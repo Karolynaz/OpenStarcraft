@@ -57,9 +57,13 @@ public:
  void room(const Frontend& f,MenuAnimation& animation,unsigned tick){
   room_.draw("room",0,0);if(origin_==~0u)origin_=tick;
   const bool hover=f.ui.hover==Frontend::brief_start;if(hover!=hovered_){hovered_=hover;hover_origin_=tick;}
-  for(unsigned i=0;i<motions_.size();++i){const auto& m=motions_[i];if((m.flags&8) && !hover)continue;const auto* key=hover && m.hover[0]!='-'?m.hover:m.key;unsigned w,h;if(!animation.size(key,w,h))continue;
-   const bool hover_clip=(m.flags&8) || key==m.hover;
-   animation.draw(key,4+i,tick-(hover_clip?hover_origin_:origin_),m.x,m.y,((m.flags&2) && !hover)?.65f:1.f,m.w/w,m.h/h,m.flags&4);
+  // The planet and the crystal belong to Start: they move only under the
+  // highlight. The rest of the room is never still.
+  for(unsigned i=0;i<motions_.size();++i){const auto& m=motions_[i];
+   const bool start=m.widget==13,loops=m.flags&4,lit=start && hover;
+   if(start && !lit && ((m.flags&8) || !loops))continue;
+   const auto* key=lit && m.hover[0]!='-'?m.hover:m.key;unsigned w,h;if(!animation.size(key,w,h))continue;
+   animation.draw(key,4+i,start && !lit?0:tick-(lit?hover_origin_:origin_),m.x,m.y,((m.flags&2) && !hover)?.65f:1.f,m.w/w,m.h/h,loops);
   }
  }
  void portraits(const Frontend& f,MenuAnimation& animation,unsigned tick){

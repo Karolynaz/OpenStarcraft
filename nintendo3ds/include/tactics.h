@@ -17,7 +17,7 @@ public:
  };
  // World coordinates; the renderer applies camera and zoom.
  struct Mark {
-  enum Kind : unsigned char {ring,disc,bar,label,line,field} kind;
+  enum Kind : unsigned char {ring,disc,bar,label,line,field,area,frame} kind;
   int x,y,w,h;unsigned color;std::string text;
  };
  struct Notice {std::string title;int x,y;std::uint64_t until;};
@@ -40,6 +40,8 @@ public:
  bool cycle_type(bool reverse=false);
  void toggle_member(unsigned id);      // Focus one unit, or the whole squad again.
  bool pick_building(int x,int y,bool similar,bool add);
+ // An SCV is already working on the unfinished building at this point.
+ bool builder_at_work(int x,int y)const;
  bool pick_area(int x,int y,int w,int h,bool add);
  bool whole_army(bool idle=false);
  bool next_idle_worker(int& x,int& y);
@@ -73,6 +75,9 @@ public:
  bool ghost(unsigned type,const PlacementView&,SpriteView& out)const;
  bool marker(int x,int y,std::uint64_t age_us,SpriteView& out)const;
  void power(unsigned placing,std::vector<Mark>& out)const;
+ // Ground under the building, free geysers and room for an add-on. Returns
+ // why it cannot stand there, or nullptr.
+ const char* site(unsigned type,const PlacementView&,std::vector<Mark>& out)const;
  std::string member_line(const UnitView&)const;
 
  // ---- Every tick and frame

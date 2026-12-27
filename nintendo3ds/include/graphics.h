@@ -21,6 +21,9 @@ class Graphics {
  bool upload_terrain_tiles(const unsigned short* ids,std::size_t count,bool (&dirty)[2],std::uint64_t* read_ticks);
  bool stream_terrain(unsigned x0,unsigned y0,unsigned x1,unsigned y1,std::uint64_t* read_ticks);
  C3D_Tex marker_texture_[2]{};
+ C3D_Tex star_texture_{};
+ void load_stars();
+ void draw_stars(int cx,int cy,int width,int height);
  unsigned marker_slot_=0;
  std::uint64_t marker_revision_=~std::uint64_t(0);
  bool fog_initialized_[2]{};

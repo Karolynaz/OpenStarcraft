@@ -190,6 +190,13 @@ inline void field(UiRect r,bool active,bool lit){
  if(active)chamfer_fill(r,3,ink::active);
  chamfer(r,3,lit || active?ink::bright:ink::red);
 }
+// Limits drawing to a rectangle of a screen `width` pixels wide. The frame
+// buffers are rotated, hence the swapped axes.
+inline void clip_to(UiRect r,int width){
+ C2D_Flush();
+ C3D_SetScissor(GPU_SCISSOR_NORMAL,240-(r.y+r.h),width-(r.x+r.w),240-r.y,width-r.x);
+}
+inline void clip_off(){C2D_Flush();C3D_SetScissor(GPU_SCISSOR_DISABLE,0,0,0,0);}
 inline void triangle_down(int cx,int y,unsigned color){for(int k=0;k<5;++k)fill(cx-5+k,y+k,10-2*k,1,color);}
 inline void triangle_side(int cx,int cy,bool right,unsigned color,int size=8){
  for(int k=0;k<size;++k)fill(right?cx+size/2-1-k:cx-size/2+k,cy-k,1,2*k+1,color);

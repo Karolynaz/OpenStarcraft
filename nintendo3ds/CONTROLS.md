@@ -1,8 +1,8 @@
 # Physical controls and in-game HUD
 
 Current controls (2026-10-25) supersede the earlier Y/build, X/army and
-SELECT/pause layouts. The supplied Protoss skin is currently shared by all
-races; the command recipes and resource supply icon remain race-specific.
+SELECT/pause layouts. Each race has its own lower-screen frame, command
+recipes and supply icon.
 
 ## World controls
 
@@ -16,7 +16,7 @@ races; the command recipes and resource supply icon remain race-specific.
 | R+B | Stop selected units |
 | L+A | Choose attack-move destination (fourth movement slot) |
 | X / Y / L+X / L+Y | First four displayed powers |
-| L+R | Fifth displayed power, or next ability page if more than five |
+| L+R (on release) | Fifth displayed power, or next ability page if more than five |
 | Worker X / Y | Basic / advanced building catalogue |
 | Producer X / Y | Production/actions / other actions catalogue |
 | SELECT | Own mobile units on the current screen; building fallback |
@@ -25,6 +25,8 @@ races; the command recipes and resource supply icon remain race-specific.
 | R+D-pad direction | Recall group; repeat within 350 ms to center camera |
 | START | Pause and bottom-screen Game Menu; START/B returns |
 | Touch minimap | Move camera; aspect-fit blank margins ignore touches |
+| Touch the mountains above the minimap | Show or hide terrain on the minimap |
+| Touch the handshake above the minimap | Alliances (fixed in campaign missions); B returns to the battle |
 | Touch blinking red attack marker | Center on the recent attack (marker lasts ten simulation seconds) |
 | Touch a command/power | Same action as its displayed shortcut |
 | Touch a selected unit in a group | Reduce selection to that member |
@@ -72,19 +74,11 @@ place with Circle Pad and A, cancel with B. Refinery placement snaps to geysers.
 
 ## Layout and assets
 
-The lower screen uses the supplied 320×240 background and Figma node28:30:
-4+5 commands with native 23px single-key badges and 35×23px combination
-capsules (following the Diablo3Ds HUD), centered aspect-fit minimap, clock,
-60×56 original
-portrait, and the selected-unit/production panel. This panel uses native10px Roboto
-Bold glyphs, a64×64 wireframe at(17,153), HP then shields side by side at
-y219, and the name/stats column starting atx94. Armor/shield/ground/air upgrade
-levels remain text for now; there are no new upgrade icons. One portrait is
-uploaded on demand into the existing bounded sprite atlas; there is no video
-decoder or extra resident portrait texture bank. Private converted assets live
-under `/3ds/openbw/portraits/`. They must be installed with the new executable
-and `ui/hud.bin`. The top screen shows mineral/gas/racial supply icons and green
-numbers; selected-unit names stay in the lower information panel.
+See "Lower screen layout" at the end for the current arrangement. Command
+badges are native 23px single keys and 35×23px combination capsules (following
+the Diablo3Ds HUD). The top screen shows mineral/gas/racial supply icons and
+green numbers. Private converted assets live under `/3ds/openbw/portraits/`
+and `/3ds/openbw/ui/` and must be installed with the new executable.
 
 ## Tactics shared with the Mac version (2026-12-27)
 
@@ -186,18 +180,25 @@ Briefing narration and movies are separate pending work. Saves require the
 matching source build as before; completion progress is a separate file.
 
 
-### Lower screen layout (2026-11-06)
+### Lower screen layout (2026-12-27)
 
-The player race selects its own approved Terran/Protoss/Zerg background.
-The left panel shows up to twelve selected units in two columns. For larger
-groups it shows eleven units and a green count of the remaining selection.
-With one unit selected, it displays that
-unit name/kills, 64×64 wireframe, HP/shields and up to four native 36×34
-upgrade icons. Busy buildings show a cancellable five-slot production grid
-in that panel instead of upgrades. Command icons use native 36×34 pixels
-in the upper-right four-plus-five grid, with uniform 12px key labels.
-The 60×56 portrait is at (122,130), with the clock below it and the aspect-fit minimap in the 92×92 area at (208,128).
-Selection rows are 33 pixels high from y=20 and the production grid starts at
-y=145, so nothing touches the lower border of the Terran frame.
-Rendering and touch routing share these coordinates. Existing key chords
-and catalogue/world input precedence are unchanged.
+Top row: minimap on the left, commands on the right. Bottom row: unit
+information or the selected units on the left, clock and portrait on the right.
+
+| Area | Position (x, y, width, height) |
+| --- | --- |
+| Terrain / alliance buttons (touch only) | 11,20 and 59,20, each 44×24 |
+| Minimap | 11,47, 92×92 |
+| Commands | 4+5 cells from x=119, 37 apart, rows at y=28 and 81 |
+| Selected units | 6×2 cells from 11,157, 36×37 each |
+| Clock | 244,154, 64×20 |
+| Portrait | 246,175, 60×56 |
+
+One selected unit shows its wireframe and HP/shields on the left, then its
+name, state, progress bar and queue or upgrades. Rendering and touch routing
+share `include/hud_layout.h`. The frames are made from `art/hud/source/` with
+`tools/hud_frames.py` and packed with `tools/prepare_hud.py`.
+
+The previous arrangement (code, frames, app and pictures) is kept in
+`backups/apatinis-ui-pries-perdeliojima-2026-12-27/`; its SKAITYK.md says how
+to restore it.

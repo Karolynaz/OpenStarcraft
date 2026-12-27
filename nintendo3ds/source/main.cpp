@@ -9,6 +9,7 @@
 #include "input.h"
 #include "command_grid.h"
 #include "frontend_draw.h"
+#include "mission_art.h"
 #include "pause_menu.h"
 #include "result_draw.h"
 #include "campaign_movie.h"
@@ -17,6 +18,8 @@
 #include "audio.h"
 #include "menu_cues.h"
 #include "battle_draw.h"
+#include "radio_queue.h"
+#include "portrait_player.h"
 #include "csv_log.h"
 #include <cstdio>
 #include <cstring>
@@ -47,6 +50,11 @@ bool ask(const char* hint,std::string& value,unsigned limit){
  C2D_Prepare();
  if(ok)value=text;
  return ok;
+}
+// The D-pad and the left stick move the highlight of every menu.
+int menu_direction(const circlePosition& stick){
+ const u32 held=hidKeysHeld();
+ return port3ds::MenuKeys::direction(held&KEY_DUP,held&KEY_DRIGHT,held&KEY_DDOWN,held&KEY_DLEFT,stick.dx,stick.dy);
 }
 bool restored = false;
 void lifecycle(APT_HookType hook, void*) {
@@ -176,14 +184,14 @@ int main() {
     front.play=false;front.load_path.clear();
 
     {
-        port3ds::OrbitArt orbit_art;front.preview_dirty=true;
-        front.orbit=[&](unsigned mission,port3ds::UiRect r){orbit_art.draw(orbit::planet(mission),r);};
+        port3ds::MissionArt mission_art(root);front.preview_dirty=true;
+        front.picture=[&](unsigned,port3ds::UiRect r){mission_art.draw(r.x,r.y);};
         port3ds::UiArt art;port3ds::MenuAnimation animation;const bool art_ok=assets_ready && art.load((std::string(root)+"ui/menu.bin").c_str()) && animation.load((std::string(root)+"ui/animations.bin").c_str());
         port3ds::Audio briefing_audio,story_audio;briefing_audio.set_volume(options.music,options.effects);story_audio.set_volume(options.music,options.effects);unsigned story_music_race=~0u;unsigned spoken_mission=~0u,spoken_page=~0u,spoken_voice=~0u,spoken_serial=~0u,spoken_group=~0u;int touch_y=-1;std::string animation_path=std::string(root)+"ui/animations.bin";
         using Dialog=port3ds::Frontend::Dialog;
         using Press=port3ds::Frontend::MapKey;
         bool last_leaving=false,last_presentation=false;
-        unsigned preview_age=0,save_age=0;std::string shown_save;
+        unsigned preview_age=0,save_age=0,mission_age=0,resting_mission=~0u;std::string shown_save;
         static port3ds::MapPreview count_preview;
         auto load_preview=[&]{
             front.preview_dirty=false;front.save_preview.clear();
@@ -214,7 +222,7 @@ int main() {
             preview_age=front.preview_dirty?preview_age+1:0;
             if(browsing && front.preview_dirty && (preview_age>6 || (down&(KEY_A|KEY_TOUCH)))){load_preview();last=now_us();}
             front.refresh();
-            front.stick(stick.dx,stick.dy,menu_dt*port3ds::Settings::rate(options.pointer));
+            front.move(menu_direction(stick),menu_dt);
             if(down&(KEY_A|KEY_B|KEY_TOUCH|KEY_START))cue(Cue::click);
             if(hidKeysHeld()&KEY_TOUCH){
                 touchPosition t{};hidTouchRead(&t);
@@ -245,7 +253,7 @@ int main() {
             if(front.dialog==Dialog::briefing && !front.briefing_paginated){
                 if(auto measure=C2D_TextBufNew(160)){front.paginate_briefing([&](const char* line){return port3ds::ui_width(measure,line,port3ds::Frontend::briefing_font);},port3ds::Frontend::briefing_width,port3ds::Frontend::briefing_rows);C2D_TextBufDelete(measure);}
             }
-            if(front.dialog==Dialog::story && front.story_lines.empty()){
+            if(front.dialog==Dialog::story && front.story_text.empty()){
                 if(auto measure=C2D_TextBufNew(160)){front.layout_story([&](const char* line){return port3ds::ui_width(measure,line,port3ds::Frontend::story_font);},port3ds::Frontend::story_width);C2D_TextBufDelete(measure);}
             }
             const std::string wanted_animation=front.rich_briefing && front.presentation()?(front.dialog==Dialog::story?"":std::string(root)+"campaign/"+port3ds::campaign::missions[front.mission].key+"-animations.bin"):std::string(root)+"ui/animations.bin";
@@ -289,7 +297,6 @@ int main() {
             if(presenting && (front.briefing_loading!=last_leaving || !last_presentation))cue(front.briefing_loading?Cue::leave:Cue::enter);
             last_leaving=front.briefing_loading;last_presentation=presenting;
             if(front.quit)break;
-            if(down&KEY_DUP)front.direction(0);if(down&KEY_DRIGHT)front.direction(1);if(down&KEY_DDOWN)front.direction(2);if(down&KEY_DLEFT)front.direction(3);
             if(front.load){
                 front.load=false;
                 front.saves.begin(front.load_replays?port3ds::SaveMenu::Mode::replays:port3ds::SaveMenu::Mode::load,
@@ -314,19 +321,25 @@ int main() {
             }
             if(front.play){if(front.briefing_loading){
                 C3D_FrameBegin(C3D_FRAME_SYNCDRAW);C2D_TextBufClear(text_buf);C2D_TargetClear(top,C2D_Color32(0,0,0,255));C2D_SceneBegin(top);port3ds::draw_campaign_top(front,presentation_art,text_buf);
-                C2D_TargetClear(bottom,C2D_Color32(0,0,0,255));C2D_SceneBegin(bottom);port3ds::draw_campaign_bottom(front,presentation_art,art,text_buf,animation,unsigned(now/125000));C3D_FrameEnd(0);C3D_FrameSync();presentation_art.clear();
+                C2D_TargetClear(bottom,C2D_Color32(0,0,0,255));C2D_SceneBegin(bottom);port3ds::draw_campaign_bottom(front,presentation_art,text_buf,animation,unsigned(now/125000));C3D_FrameEnd(0);C3D_FrameSync();presentation_art.clear();
             }launch_scenario=int(front.scenario());match_setup=front.match(unsigned(now));launch_map=front.map_path();break;}
             front.refresh();
             if(!presenting){
                 if(front.ui.cue)cue(front.ui.cue==1?Cue::enter:front.ui.cue==2?Cue::leave:Cue::hover);
             }
             front.ui.cue=0;
+            // Reads one picture, so the highlight may pass over missions first.
+            if(front.dialog==Dialog::campaign_missions && front.mission_count()){
+                const unsigned id=front.mission_choices[front.mission_row];
+                mission_age=id==resting_mission?mission_age+1:0;resting_mission=id;
+                if((mission_age==4 || front.ui.phase!=port3ds::MenuUi::idle) && mission_art.want(id)){C2D_Prepare();last=now_us();}
+            }
             metal.service();
             C3D_FrameBegin(C3D_FRAME_SYNCDRAW);C2D_TextBufClear(text_buf);
             C2D_TargetClear(top,C2D_Color32(0,0,0,255));C2D_SceneBegin(top);C3D_DepthTest(false,GPU_ALWAYS,GPU_WRITE_COLOR);
             if(front.rich_briefing && front.presentation())port3ds::draw_campaign_top(front,presentation_art,text_buf);else port3ds::draw_frontend_top(front,art,text_buf);
             C2D_TargetClear(bottom,C2D_Color32(0,0,0,255));C2D_SceneBegin(bottom);
-            if(front.rich_briefing && front.presentation())port3ds::draw_campaign_bottom(front,presentation_art,art,text_buf,animation,unsigned(now/125000));else port3ds::draw_frontend(front,orbit_art,art,animation,text_buf,unsigned(now/125000));
+            if(front.rich_briefing && front.presentation())port3ds::draw_campaign_bottom(front,presentation_art,text_buf,animation,unsigned(now/125000));else port3ds::draw_frontend(front,animation,text_buf,unsigned(now/125000));
             C3D_FrameEnd(0);
         }
     }
@@ -359,10 +372,12 @@ int main() {
         port3ds::Tactics::Tip tip;u64 tip_until=0;
         std::vector<port3ds::Tactics::Mark> marks;std::vector<port3ds::UnitView> health_units;
         int card_touch=-1;u64 card_time=0;unsigned card_code=0;bool select_used=false,worker_route=false;
+        port3ds::ShoulderChord shoulders;
         unsigned member_page=0,member_last=0;u64 member_time=0;
         int marker_x=0,marker_y=0;u64 marker_since=0;
         unsigned replay_speed=1;
-        std::string radio;u64 radio_since=0;
+        port3ds::RadioQueue radio_queue;std::string spoken;
+        port3ds::RadioView radio;port3ds::PortraitPlayer console_portrait,speaker_portrait;
         port3ds::OptionPage option_page=port3ds::OptionPage::primary;
         port3ds::MenuOption option_rows[9]{};unsigned option_count=0;
         Menu& menu=pause.page; unsigned choice=0;
@@ -400,6 +415,7 @@ int main() {
         u64 last_log_flush_us=0;
         const char* action = "Loading player vs AI...";
         C2D_Text message{};
+        bool minimap_terrain=true,alliances_only=false;int map_button=-1;
         port3ds::CachedHudText clock_text,replay_title,replay_action,replay_exit;
         C2D_Text resource_values[3]{};
         // 40 controlled units per side plus the map's neutral resources.
@@ -473,7 +489,7 @@ int main() {
                 // Release resident PCM and sprite scratch before the core's
                 // temporary MPQ/GRP initialization peak on original hardware.
                 load_stage(scenario,"release-start");
-                sound.unload();graphics.clear();hud_art.clear();
+                radio_queue.clear();sound.unload();graphics.clear();hud_art.clear();
                 load_stage(scenario,"core-start");
                 const auto mode=static_cast<port3ds::Scenario>(scenario);
                 const bool arena_mode=port3ds::arena_scenario(mode);
@@ -555,6 +571,9 @@ int main() {
                 if(engine.ready())sound.load((std::string(root)+(next_race==0?"audio/zerg":next_race==2?"audio/protoss":"audio")).c_str(),R_SUCCEEDED(audio),next_race==0?"zerg":next_race==2?"protoss":"terran",effect_path.c_str(),engine.snapshot().width*engine.snapshot().height>128*128?2*1024*1024:4*1024*1024,false,false,campaign_mode?shared_effects.c_str():nullptr);
                 // Native loading frame stays displayed until the first world frame.
                 load_stage(scenario,sound.stats().ready?"audio-ready":"audio-off",sound.error());
+                // Voices such as "under attack" are missing from an old bank.
+                if(sound.stats().ready && !(sound.contains(117+next_race) && sound.contains(120+next_race)))
+                    say("Some voices are missing. Copy audio/effects-all.bin to the SD card again.",9000);
                 // Atlas descriptors keep their addresses across reloads, while
                 // their GPU buffers can move. Invalidate Citro2D's texture cache.
                 C2D_Prepare();
@@ -586,8 +605,7 @@ int main() {
             const int view_width=controls.view_width(),view_height=controls.view_height();
             circlePosition circle{}; hidCircleRead(&circle);
             const float ui_seconds=std::min<u64>(elapsed,50000)/1000000.0f;
-            if(overlay(menu))pause.ui.stick(circle.dx,circle.dy,ui_seconds*port3ds::Settings::rate(options.pointer));
-            else{
+            if(!overlay(menu)){
                 controls.pointer_rate=port3ds::Settings::rate(options.pointer);controls.scroll_rate=port3ds::Settings::rate(options.scroll);
                 controls.stick(circle.dx,circle.dy,ui_seconds);
             }
@@ -599,7 +617,7 @@ int main() {
                 port3ds::MenuOption all[64];unsigned total=0;tactics.with([&]{total=engine.options(option_page,all,64);});unsigned per_page=total>9?8:9,pages=std::max(1u,(total+per_page-1)/per_page);catalogue_page%=pages;
                 for(auto& row:option_rows)row={};
                 option_count=0;for(unsigned i=catalogue_page*per_page;i<total && option_count<per_page;++i)option_rows[option_count++]=all[i];
-                if(pages>1){auto& next=option_rows[8];next={};next.code=0xffff0004;next.enabled=true;next.icon=229;std::snprintf(next.label,sizeof next.label,"Next page");option_count=9;}
+                if(pages>1){auto& next=option_rows[8];next={};next.code=0xffff0004;next.enabled=true;next.icon=port3ds::next_icon;std::snprintf(next.label,sizeof next.label,"Next page");option_count=9;}
                 rows_revision=engine.view_revision();rows_menu=Menu::catalogue;
                 rows_option_page=option_page;rows_page=catalogue_page;
             };
@@ -613,6 +631,13 @@ int main() {
                 option_count=0;
                 if(!selected.own)return;
                 option_count=9;
+                // Unfinished work can only be cancelled, as in the original.
+                port3ds::SelectionInfo busy;if(selected.count==1)tactics.with([&]{busy=engine.selection_info();});
+                if(selected.eggs_only || busy.work==port3ds::WorkKind::construction || busy.work==port3ds::WorkKind::morph){
+                    const bool morph=busy.work!=port3ds::WorkKind::construction;
+                    auto& o=option_rows[0];o.code=port3ds::option_code(port3ds::OptionKind::cancel,0);o.enabled=true;o.icon=236;
+                    std::snprintf(o.label,sizeof o.label,morph?"Cancel morph":"Cancel construction");option_count=1;return;
+                }
                 if(selected.production){
                     port3ds::MenuOption all[64],extra[32];unsigned total=tactics.production(all,63),n=0;
                     if(!total)tactics.with([&]{total=engine.options(port3ds::OptionPage::primary,all,63);n=engine.options(port3ds::OptionPage::secondary,extra,32);});
@@ -620,20 +645,42 @@ int main() {
                     if(tactics.has_worker_rally()){auto& o=all[total++];o={};o.code=0xffff0005;o.enabled=o.target=true;o.icon=231;std::snprintf(o.label,sizeof o.label,"Drone rally");}
                     const unsigned per=total>9?8:9,pages=std::max(1u,(total+per-1)/per);ability_page%=pages;rows_page=ability_page;option_count=0;
                     for(unsigned i=ability_page*per;i<total && option_count<per;++i)option_rows[option_count++]=all[i];
-                    if(pages>1){auto& next=option_rows[8];next.code=0xffff0003;next.enabled=true;next.icon=229;std::snprintf(next.label,64,"More actions");option_count=9;}return;
+                    if(pages>1){auto& next=option_rows[8];next.code=0xffff0003;next.enabled=true;next.icon=port3ds::next_icon;std::snprintf(next.label,64,"More actions");option_count=9;}return;
                 }
                 tactics.with([&]{engine.movement_options(option_rows);});
+                // Buildings do not walk, so their card starts with what they can do.
+                const bool mobile=option_rows[0].enabled;
+                if(!mobile)for(unsigned i=0;i<4;++i)option_rows[i]={};
+                const auto put=[&](port3ds::MenuOption& row,const char* label,unsigned code,unsigned icon,bool target){
+                    row={};row.code=code;row.icon=icon;row.enabled=true;row.target=target;std::snprintf(row.label,sizeof row.label,"%s",label);
+                };
+                using K=port3ds::OptionKind;
                 if(selected.workers_only){
-                    option_rows[4].code=0xffff0001;option_rows[4].enabled=true;option_rows[4].icon=selected.workers_only?228:229;
-                    option_rows[5].code=0xffff0002;option_rows[5].enabled=true;option_rows[5].icon=230;
-                    std::snprintf(option_rows[4].label,64,"%s",selected.workers_only?"Build":"Production / actions");
-                    std::snprintf(option_rows[5].label,64,"%s",selected.workers_only?"Advanced build":"Other actions");
+                    // The build pages have an icon of their own for each race.
+                    const unsigned type=engine.selected_units(selected_units,port3ds::Engine::unit_capacity)?selected_units[0].type:7;
+                    const unsigned icon=type==41?257:type==64?272:234;
+                    put(option_rows[4],type==41?"Basic mutation":"Build structure",0xffff0001,icon,false);
+                    put(option_rows[5],type==41?"Advanced mutation":"Build advanced structure",0xffff0002,icon+1,false);
+                    put(option_rows[6],"Gather",port3ds::option_code(K::order,port3ds::order_gather),231,true);
+                    put(option_rows[7],"Return cargo",port3ds::option_code(K::order,port3ds::order_return),233,false);
+                    if(type==7)put(option_rows[8],"Repair",port3ds::option_code(K::order,port3ds::order_repair),232,true);
+                    else if(type==41){
+                        port3ds::MenuOption abilities[64];unsigned total=0;tactics.with([&]{total=engine.abilities(abilities,64);});
+                        for(unsigned i=0;i<total;++i)if(static_cast<K>(abilities[i].code>>16)==K::burrow)option_rows[8]=abilities[i];
+                    }
                 }else{
                     port3ds::MenuOption abilities[64];unsigned total=0;tactics.with([&]{total=engine.abilities(abilities,64);});
-                    if(const unsigned worker=selected.count>1?tactics.worker_type():0){auto& o=abilities[std::min(total++,63u)];o={};o.code=0xffff0006;o.enabled=true;o.icon=worker==41?257:worker==64?272:234;std::snprintf(o.label,64,"Workers: build");}
+                    total=std::min(total,58u);
+                    if(mobile)put(abilities[total++],"Hold position",port3ds::option_code(K::order,port3ds::order_hold),255,false);
+                    if(const unsigned worker=selected.count>1?tactics.worker_type():0){
+                        const unsigned icon=worker==41?257:worker==64?272:234;
+                        put(abilities[total++],"Workers: gather",0xffff0008,231,false);
+                        put(abilities[total++],"Workers: build",0xffff0006,icon,false);
+                        put(abilities[total++],"Workers: advanced build",0xffff0007,icon+1,false);
+                    }
                     unsigned per_page=total>5?4:5,pages=std::max(1u,(total+per_page-1)/per_page);ability_page%=pages;rows_page=ability_page;
                     for(unsigned i=0;i<per_page && ability_page*per_page+i<total;++i)option_rows[4+i]=abilities[ability_page*per_page+i];
-                    if(pages>1){option_rows[8].code=0xffff0003;option_rows[8].enabled=true;option_rows[8].icon=229;std::snprintf(option_rows[8].label,64,"More abilities");}
+                    if(pages>1){option_rows[8].code=0xffff0003;option_rows[8].enabled=true;option_rows[8].icon=port3ds::next_icon;std::snprintf(option_rows[8].label,64,"More abilities");}
                 }
             };
             if(menu==Menu::catalogue)refresh_catalogue();
@@ -647,7 +694,12 @@ int main() {
                 if(option.code==0xffff0003){++ability_page;refresh_world();return;}
                 if(option.code==0xffff0004){++catalogue_page;refresh_catalogue();return;}
                 if(option.code==0xffff0005){attacking=worker_route=true;placing=false;target_code=option.code;action="Drone rally point: A target / B cancel";return;}
-                if(option.code==0xffff0006){const auto worker=tactics.worker_type();tactics.reset_focus();if(worker && engine.focus_type(worker))open_options(port3ds::OptionPage::basic);return;}
+                if(option.code>=0xffff0006 && option.code<=0xffff0008){
+                    const auto code=option.code;const auto worker=tactics.worker_type();tactics.reset_focus();
+                    if(!worker || !engine.focus_type(worker))return;
+                    if(code!=0xffff0008){open_options(code==0xffff0006?port3ds::OptionPage::basic:port3ds::OptionPage::advanced);return;}
+                    attacking=true;placing=false;worker_route=false;target_code=port3ds::option_code(port3ds::OptionKind::order,port3ds::order_gather);action="Gather: A target / B cancel";return;
+                }
                 if(!option.enabled){
                     if(!tactics.advise(option.code) || tactics.describe(option).lines.size()>1){tip=tactics.describe(option);tip_until=now+2600000;}
                     return;
@@ -710,7 +762,7 @@ int main() {
                 if(menu==Menu::notice){menu=pause.notice_back;return;}
                 if(menu==Menu::options){pause.options.act(options,{port3ds::OptionsMenu::cancel,0});apply_options();}
                 if(menu==Menu::saves && pause.saves.mode==port3ds::SaveMenu::Mode::replays){open_saves(port3ds::SaveMenu::Mode::load);return;}
-                menu=Pause::back(menu);
+                menu=menu==Menu::alliances && alliances_only?Menu::none:Pause::back(menu);
             };
             auto menu_action=[&](port3ds::MenuAction a){
                 const int id=a.id;if(id<0)return;
@@ -719,7 +771,7 @@ int main() {
                     if(id==Pause::save)open_saves(port3ds::SaveMenu::Mode::save);
                     else if(id==Pause::load)open_saves(port3ds::SaveMenu::Mode::load);
                     else if(id==Pause::options_row){pause.options.begin(options,0);menu=Menu::options;}
-                    else if(id==Pause::alliances_row)menu=Menu::alliances;
+                    else if(id==Pause::alliances_row){alliances_only=false;menu=Menu::alliances;}
                     else if(id==Pause::end_mission)menu=Menu::mission;
                     else menu=Menu::none;
                     return;
@@ -734,7 +786,7 @@ int main() {
                     else menu=Menu::mission;
                     return;
                 case Menu::alliances:
-                    if(id==Pause::close)menu=Menu::system;
+                    if(id==Pause::close)menu_back();
                     else if(id>Pause::ally && id<Pause::ally+int(port3ds::lobby_slots)){const unsigned p=unsigned(id-Pause::ally);engine.set_alliance(p,!tactics.allied(p));}
                     return;
                 case Menu::saves:{
@@ -806,7 +858,7 @@ int main() {
                 case Menu::notice:menu=pause.notice_back;return;
                 case Menu::result:
                     if(pause.select_tab(a))return;
-                    if(id==port3ds::MenuPage::scroll_id)pause.score_top=std::max(0,std::min(std::max(0,pause.score_rows-Pause::visible_scores),a.value));
+                    if(id==port3ds::MenuPage::tabs_ok){if(context.defeat || context.save_failed)pause.ui.direction(2);else close_result(1);}
                     else if(id>=Pause::result_first && id<=Pause::result_third)close_result(unsigned(id-Pause::result_first));
                     return;
                 default:return;
@@ -823,7 +875,8 @@ int main() {
                     tactics.reset_focus();
                 }else if(select_only){engine.select(x,y);tactics.reset_focus();}
                 else if(!own && selected.own && selected.count){if(tactics.context(x,y,false))acknowledge(0);}
-                else {const auto before=engine.view_revision();engine.activate(x,y,true);(void)before;if(own)tactics.reset_focus();}
+                else if(own && tactics.builder_at_work(x,y)){engine.select(x,y);tactics.reset_focus();} // The SCV on the site needs no help.
+                else {engine.activate(x,y,true);if(own)tactics.reset_focus();}
                 action=engine.command_status();ability_page=0;choice=0;production_focus=false;member_page=0;
             };
             // The order at the pointer, or at a point touched on the minimap.
@@ -845,12 +898,7 @@ int main() {
                 if(slot==0){engine.select_area(cx,cy,view_width,view_height);tactics.limit_buildings();}
                 else if(slot==1)engine.select_army(cx,cy,view_width,view_height);
                 else if(slot==2)engine.select_workers(cx,cy,view_width,view_height);
-                else if(slot==3)moved=tactics.next_event(x,y);
-                else if(slot==4)moved=tactics.next_idle_worker(x,y);
-                else if(slot==5)tactics.whole_army();
-                else if(slot==6)moved=tactics.idle_production(x,y);
-                else if(slot==7)moved=tactics.next_base(x,y);
-                else tactics.whole_army(true);
+                else moved=tactics.next_event(x,y);
                 tactics.reset_focus();ability_page=0;choice=0;rows_revision=~u64(0);
                 if(moved){controls.center_camera(x,y);camera_manual_until=now+8000000;}
             };
@@ -881,7 +929,12 @@ int main() {
             // SELECT is the Shift key of the Mac; on its own it takes everyone.
             frame.select=(hidKeysUp()&KEY_SELECT) && !select_used && menu==Menu::none && !result_shown;
             if(hidKeysUp()&KEY_SELECT)select_used=true;
-            if(down&KEY_DUP) frame.direction=0; else if(down&KEY_DRIGHT) frame.direction=1;
+            const bool chord=shoulders.read(held&KEY_L,held&KEY_R,(held&KEY_SELECT) || (down&~(KEY_L|KEY_R|KEY_SELECT)));
+            if((held&KEY_L) && (held&KEY_R))frame.l_pressed=frame.r_pressed=false;
+            if(chord && !overlay(menu))frame.l=frame.r=frame.l_pressed=true;
+            // Menus repeat a held direction and take it from the stick as well.
+            const int menu_step=overlay(menu)?pause.ui.keys.step(menu_direction(circle),ui_seconds):-1;
+            if(overlay(menu))frame.direction=-1; else if(down&KEY_DUP) frame.direction=0; else if(down&KEY_DRIGHT) frame.direction=1;
             else if(down&KEY_DDOWN) frame.direction=2; else if(down&KEY_DLEFT) frame.direction=3;
             const bool direct_production=menu==Menu::none && !placing && !attacking && engine.selection_summary().production;
             if(shift && menu==Menu::none && !placing && !attacking && !(frame.l && frame.r)){
@@ -931,13 +984,14 @@ int main() {
                 cue(Cue::click);context.replay_saved=save_replay();
                 if(!context.replay_saved)pause.notice("Save Replay",engine.error(),Menu::result);
             }
+            if(was_overlay && menu_step>=0){menu_action(pause.ui.direction(unsigned(menu_step)));if(menu==Menu::saves)pause.saves.follow(pause.ui.hover);}
             switch(event.action) {
             case I::system:
                 if(result_shown){menu=Menu::result;break;}
                 if(menu==Menu::options)apply_options();
                 menu=overlay(menu)?Menu::none:Menu::system;choice=0;break;
             case I::cancel:
-                if(result_shown)break;
+                if(menu==Menu::result){if(pause.ui.phase==port3ds::MenuUi::idle)close_result(context.defeat?2:1);break;}
                 if(was_overlay){menu_back();break;}
                 if(menu!=Menu::none || placing || attacking) { menu=Menu::none;placing=attacking=worker_route=false;action="Action cancelled"; }
                 else { engine.clear_selection();tactics.reset_focus();action="Selection cleared"; }
@@ -959,7 +1013,7 @@ int main() {
                 else click_unit(false);
                 break;
             case I::previous:case I::next:
-                if(was_overlay){menu_action(pause.ui.direction(event.slot));if(menu==Menu::saves)pause.saves.follow(pause.ui.hover);break;}
+                if(was_overlay)break;
                 if(direct_production)production_focus=true;
                 if(option_count)choice=port3ds::CommandGrid::move(choice,event.slot,option_count);
                 break;
@@ -984,8 +1038,9 @@ int main() {
                 const bool quick=menu==Menu::none && !engine.selection_summary().count;
                 const auto rects=controls.minimap_bounds();
                 const bool on_map=(held&KEY_TOUCH) && t.px>=rects.x && t.px<rects.x+rects.w && t.py>=rects.y && t.py<rects.y+rects.h;
+                const auto card_hit=[&]{return quick?port3ds::quick_hit(t.px,t.py):port3ds::CommandGrid::hit(t.px,t.py,9);};
                 if(card_touch>=0 && (held&KEY_TOUCH)){
-                    if(port3ds::CommandGrid::hit(t.px,t.py,9)!=card_touch || (!quick && (card_touch>=int(option_count) || option_rows[card_touch].code!=card_code))){card_touch=-1;tip={};}
+                    if(card_hit()!=card_touch || (!quick && (card_touch>=int(option_count) || option_rows[card_touch].code!=card_code))){card_touch=-1;tip={};}
                     else if(!quick && now-card_time>450000){
                         const auto& option=option_rows[card_touch];
                         if(tip.empty() || now>=tip_until){tip=tactics.describe(option);tip_until=now+500000;}
@@ -1001,9 +1056,17 @@ int main() {
                     }
                     tip={};
                 }
+                if(!(held&KEY_TOUCH))map_button=-1;
                 if(down&KEY_TOUCH){
-                    const int hit=port3ds::CommandGrid::hit(t.px,t.py,9);
-                    if(hit>=0 && (quick?hit<int(port3ds::quick_count):hit<int(option_count) && option_rows[hit].label[0])){card_touch=hit;card_time=now;card_code=option_rows[hit].code;}
+                    const int hit=card_hit();
+                    if(port3ds::HudLayout::terrain().hit(t.px,t.py)){map_button=0;minimap_terrain=!minimap_terrain;}
+                    else if(port3ds::HudLayout::alliance().hit(t.px,t.py) && !watching){
+                        map_button=1;
+                        // Opened from here, the window returns to the battle.
+                        if(context.players.empty())say(port3ds::campaign::index(scenario)<port3ds::campaign::count?"Alliances are fixed in this mission":"No computers to ally with");
+                        else{alliances_only=true;menu=Menu::alliances;}
+                    }
+                    else if(hit>=0 && (quick?hit<int(port3ds::quick_count):hit<int(option_count) && option_rows[hit].label[0])){card_touch=hit;card_time=now;card_code=option_rows[hit].code;}
                     else if(on_map){
                         int x,y;controls.minimap_world(t.px,t.py,x,y);
                         if(attacking)issue_target(x,y);
@@ -1094,16 +1157,20 @@ int main() {
                 tactics.sample(scores,true);
                 tactics.score(scores,engine.snapshot(),options.name,port3ds::campaign::index(scenario),engine.action_count());
                 result_shown=true;paused=true;scheduler.reset();menu=Menu::result;pause.ui=port3ds::MenuUi{};dim=0;
-                pause.result_tab=pause.score_top=0;pause.score_rows=int(scores.rows.size());pause.bars=0;
+                pause.result_tab=0;pause.bars=0;
                 // Result pages replace the world: free its linear textures and
                 // PCM before allocating the two native-resolution result pages.
-                sound.unload();graphics.clear();hud_art.clear();presentation_art.clear();
+                radio_queue.clear();sound.unload();graphics.clear();hud_art.clear();presentation_art.clear();
                 const bool result_ok=result_art.load(root,state.human_race,state.winner==0);
                 C2D_Prepare();
                 load_stage(scenario,result_ok?"result-art-ready":"result-art-off");
             }
             port3ds::SoundEvent sound_events[256];
-            const auto sound_count=engine.drain_sounds(sound_events,256);
+            const auto sound_count=radio_queue.take(sound_events,engine.drain_sounds(sound_events,256));
+            if(const auto* line=radio_queue.next(now,paused,[&](unsigned id){return sound.length_ms(id);})){
+                spoken=engine.campaign_line(line->line);
+                sound.update(line,1,0,0,paused);
+            }
             sound.update(sound_events,sound_count,controls.camera_x+200/controls.zoom()-200,
                          controls.camera_y+120/controls.zoom()-120,paused);
             const auto sound_stats=sound.stats();
@@ -1178,14 +1245,11 @@ int main() {
                 for(unsigned i=0;i<3;++i){C2D_TextParse(&resource_values[i],text_buf,values[i]);C2D_TextOptimize(&resource_values[i]);}
                 next_text = sample_time + 250000;
             }
-            // A mission message takes the console portrait, as in the original.
             port3ds::SpriteView portrait{};
             const auto& transmission=engine.campaign_transmission();
             if(options.portraits && menu!=Menu::result){
-                if(state.scripted && !transmission.empty())portrait=engine.speaker_portrait(state.speaker);
-                if(!portrait.image && !watching)tactics.with([&]{portrait=engine.portrait();});
+                if(!watching)tactics.with([&]{portrait=engine.portrait();});
             }
-            if(portrait.image)portrait.frame+=110*(1+(state.frame/3)%16);
             const port3ds::RedrawGate::View redraw_view{engine.view_revision(),controls.camera_x,controls.camera_y,controls.zoom(),
                 controls.cursor_x,controls.cursor_y,
                 unsigned(menu)|choice<<5|ability_page<<11|catalogue_page<<15|unsigned(option_page)<<19|unsigned(production_focus)<<24|
@@ -1243,9 +1307,9 @@ int main() {
             if(log)gpu_sum+=C3D_GetDrawingTime()*1000;
             if(menu==Menu::result){
                 C2D_TargetClear(top,bg);C2D_SceneBegin(top);
-                port3ds::draw_result_top(result_art,state,pause,context,hud_buf);
+                port3ds::draw_result_top(result_art,state,pause,context,scores,hud_buf);
                 C2D_TargetClear(bottom,bg);C2D_SceneBegin(bottom);
-                port3ds::draw_result_bottom(result_art,pause,context,scores,hud_buf);
+                port3ds::draw_result_bottom(result_art,pause,hud_buf);
             }else{
             C2D_TargetClear(top, bg); C2D_SceneBegin(top);
             if (controls.zoom()!=1.0f) C2D_ViewScale(controls.zoom(),controls.zoom());
@@ -1282,57 +1346,59 @@ int main() {
             const unsigned placing_type=placing?(static_cast<port3ds::OptionKind>(placing_code>>16)==port3ds::OptionKind::land?engine.selection_info().type:placing_code&65535):~0u;
             tactics.power(placing_type,marks);
             if(attacking && !worker_route)tactics.aim(target_code,controls.world_x(),controls.world_y(),marks);
-            port3ds::draw_marks(tactics.marks(),controls.camera_x,controls.camera_y,view_width,view_height,hud_buf);
-            port3ds::draw_marks(marks,controls.camera_x,controls.camera_y,view_width,view_height,hud_buf);
-            bool site_valid=false;
+            port3ds::draw_marks(tactics.marks(),controls.camera_x,controls.camera_y,view_width,view_height);
+            port3ds::draw_marks(marks,controls.camera_x,controls.camera_y,view_width,view_height);
+            bool site_valid=false;const char* site_note=nullptr;
             if(placing) {
                 const auto site=get_placement(placing_type,controls.world_x(),controls.world_y());
                 site_valid=site.valid;
                 port3ds::SpriteView ghost;
                 if(tactics.ghost(placing_type,site,ghost))graphics.sprites(&ghost,1,controls.camera_x,controls.camera_y,engine);
-                const u32 color=site.valid ? C2D_Color32(70,230,100,80) : C2D_Color32(240,60,60,90);
-                C2D_DrawRectSolid(site.x-controls.camera_x,site.y-controls.camera_y,0,site.width,site.height,color);
+                if(site.width && options.gameplay[port3ds::Gameplay::Grid])port3ds::draw_site_grid(site,controls.camera_x,controls.camera_y);
+                marks.clear();
+                site_note=tactics.site(placing_type,site,marks);
+                port3ds::draw_marks(marks,controls.camera_x,controls.camera_y,view_width,view_height);
+                marks.clear();
             }
             if(marker_since){
                 port3ds::SpriteView order;
                 if(tactics.marker(marker_x,marker_y,now-marker_since,order))graphics.sprites(&order,1,controls.camera_x,controls.camera_y,engine);
                 else marker_since=0;
             }
-            if(options.gameplay.health<3)for(std::size_t i=0;i<group_count;++i)if(selected_units[i].max_hp>0)
-                port3ds::draw_unit_bars(selected_units[i],controls.camera_x,controls.camera_y,graphics,engine,view_width,view_height);
-            for(std::size_t i=0;i<health_count;++i)
-                port3ds::draw_unit_bars(health_units[i],controls.camera_x,controls.camera_y,graphics,engine,view_width,view_height);
             if(drag_pending && drag_box)port3ds::ui_border({int(std::min(drag_x,controls.world_x())-controls.camera_x),int(std::min(drag_y,controls.world_y())-controls.camera_y),std::abs(drag_x-controls.world_x()),std::abs(drag_y-controls.world_y())},green);
             if (controls.zoom()!=1.0f) {
                 C2D_Flush();
                 C2D_ViewReset();
             }
+            // Labels and bars keep their size when the battlefield is drawn smaller.
+            port3ds::draw_labels(tactics.marks(),controls.camera_x,controls.camera_y,controls.zoom(),hud_buf);
+            port3ds::draw_labels(marks,controls.camera_x,controls.camera_y,controls.zoom(),hud_buf);
+            if(options.gameplay.health<3)for(std::size_t i=0;i<group_count;++i)if(selected_units[i].max_hp>0)
+                port3ds::draw_unit_bars(selected_units[i],controls.camera_x,controls.camera_y,graphics,engine,controls.zoom());
+            for(std::size_t i=0;i<health_count;++i)
+                port3ds::draw_unit_bars(health_units[i],controls.camera_x,controls.camera_y,graphics,engine,controls.zoom());
             const float cx = controls.cursor_x, cy = controls.cursor_y;
-            // Fixed, separate resource groups, as in the original HUD.
-            // Only unusually large values shrink; normal amounts stay readable.
-            constexpr float resource_column=104,resource_gap=16,resource_icon=21;
-            constexpr float resource_start=400-8-3*resource_column-2*resource_gap;
-            for(unsigned i=0;i<3;++i){
-                const float x=resource_start+i*(resource_column+resource_gap);
-                float width,height;C2D_TextGetDimensions(&resource_values[i],.72f,.72f,&width,&height);
-                const float size=width>78?.72f*78/width:.72f;
-                graphics.ui_image(engine.resource_icon(i),x,3,resource_icon/14,engine);
-                C2D_DrawText(&resource_values[i],C2D_WithColor,x+27,3,0,size,size,C2D_Color32(0,0,0,190));
-                C2D_DrawText(&resource_values[i],C2D_WithColor,x+26,2,0,size,size,C2D_Color32(80,255,80,255));
+            // Someone speaking has the upper edge alone: the words need the room.
+            const bool voiced=radio_queue.speaking();
+            const auto& line=radio_queue.line();
+            const bool talking=state.scripted && (voiced?!spoken.empty():!transmission.empty() && !radio_queue.heard(state.radio_serial));
+            if(talking){
+                const int face=options.portraits?engine.speaker_portrait_id(voiced?line.speaker:state.speaker):-1;
+                radio.set(voiced?spoken:transmission,voiced?line.serial:state.radio_serial,face>=0,voiced?line.duration*24/1000:state.radio_frames,now);
+                if(face>=0)speaker_portrait.draw(root,unsigned(face),true,(now-radio.since)/1000,8,6);
+                radio.draw(face>=0,now,hud_buf);
+            }else{
+                radio.clear();
+                const int amounts[]={state.minerals,state.gas};char supply[16];
+                std::snprintf(supply,sizeof supply,"%d/%d",state.supply,state.supply_max);
+                port3ds::draw_resources(engine,graphics,hud_buf,amounts,supply);
             }
             if(!watching && dim<=0){
-                port3ds::draw_management(tactics,engine,graphics,hud_buf);
+                if(!talking)port3ds::draw_management(tactics,engine,graphics,hud_buf);
                 if(options.gameplay[port3ds::Gameplay::Alerts])port3ds::draw_notices(tactics,now,hud_buf);
             }
-            if(state.scripted && !transmission.empty()){
-                if(transmission!=radio){radio=transmission;radio_since=now;}
-                const int y=30;unsigned rows=0;
-                port3ds::ui_wrap(port3ds::text_scratch(),radio.c_str(),.48f,370,5,[&](const char*,unsigned){++rows;});
-                C2D_DrawRectSolid(6,y-3,0,388,rows*15+7,C2D_Color32(0,0,0,120));
-                port3ds::ui_wrap(port3ds::text_scratch(),radio.c_str(),.48f,370,5,[&](const char* line,unsigned row){port3ds::shadow_text(hud_buf,line,14,y+row*15,.48f,white);});
-            }else radio.clear();
             if(!pending_load && engine.ready() && dim<=0){
-                const char* note=now<toast_until?toast.c_str():placing || attacking?action:nullptr;
+                const char* note=now<toast_until?toast.c_str():site_note?site_note:placing || attacking?action:nullptr;
                 if(!tip.empty())port3ds::draw_tip(tip,graphics,engine,hud_buf,220);
                 else if(note && *note){
                     const float w=std::min(384.f,port3ds::ui_width(port3ds::text_scratch(),note,.46f));
@@ -1365,10 +1431,10 @@ int main() {
             clock_text.draw(clock,clock_rect.x+clock_rect.w/2.f,clock_rect.y+clock_rect.h/2.f+1.5f,.47f,white,true);
             if(watching){
                 {char speed[24];std::snprintf(speed,sizeof speed,replay_speed>1?"REPLAY x%u":"REPLAY",replay_speed);
-                replay_title.draw(engine.replay_finished()?"REPLAY ENDED":paused?"PAUSED":speed,152,136,.38f,white,true);}
+                replay_title.draw(engine.replay_finished()?"REPLAY ENDED":paused?"PAUSED":speed,212,42,.42f,white,true);}
                 if(!engine.replay_finished())
-                    replay_action.draw(paused?"START: Play":"START: Pause",152,158,.34f,white,true);
-                replay_exit.draw("B: Exit",152,176,.40f,white,true);
+                    replay_action.draw(paused?"START: Play":"START: Pause",212,72,.42f,white,true);
+                replay_exit.draw("B: Exit",212,96,.42f,white,true);
             }
             if(!watching && menu==Menu::none)refresh_world();
             if(!watching && menu==Menu::catalogue)refresh_catalogue();
@@ -1376,15 +1442,22 @@ int main() {
                 const bool production=menu==Menu::catalogue || engine.selection_summary().production;
                 for(unsigned i=0;i<option_count;++i){if(!option_rows[i].label[0])continue;auto cell=port3ds::CommandGrid::cell(i);
                     const bool pressed=card_touch==int(i);
-                    graphics.ui_image(engine.command_icon(option_rows[i].icon,option_rows[i].enabled),cell.x+pressed,cell.y+pressed,1,engine);
+                    if(option_rows[i].icon==port3ds::next_icon)port3ds::chevron(cell.x+18+pressed,cell.y+17+pressed,true,port3ds::ink::arrow);
+                    else{
+                        // Icons differ in size; each sits in the middle, above its key.
+                        const auto icon=engine.command_icon(option_rows[i].icon,option_rows[i].enabled);
+                        const auto size=engine.sprite_info(icon.image,icon.frame);
+                        const int dx=size.valid?std::max(0,(36-int(size.width))/2):0,dy=size.valid?std::max(0,(30-int(size.height))/2):0;
+                        graphics.ui_image(icon,cell.x+dx+pressed,cell.y+dy+pressed,1,engine);
+                    }
                     const bool focus=(menu==Menu::catalogue || (production_focus && production)) && i==choice;
-                    port3ds::hud_edge({cell.x,cell.y,36,34},focus || pressed,option_rows[i].enabled);
+                    port3ds::hud_edge({cell.x,cell.y,36,34},focus || pressed);
                     if(!state.observer)port3ds::draw_cue(tactics.cue(option_rows[i].code),cell.x,cell.y,36,34,hud_buf);
                     hud_art.draw_command_badge(production,i,cell.x+18,port3ds::CommandGrid::badge_y(i));
                 }
             }
             if(!watching && menu==Menu::none && !state.selected && !state.observer)
-                port3ds::draw_quick_card(tactics,engine,graphics,hud_buf,card_touch);
+                port3ds::draw_quick_card(hud_buf,card_touch);
             port3ds::SelectionInfo selected_info;tactics.with([&]{selected_info=engine.selection_info();});
             if(group_count==1 && selected_info.count==1){
                 port3ds::draw_selection_info(selected_info,graphics,engine,hud_art);
@@ -1392,7 +1465,7 @@ int main() {
                 for(unsigned i=0;i<loaded;++i)port3ds::draw_cargo(cargo[i],port3ds::HudLayout::cargo(i),graphics,engine);
             }
             if(state.observer && !selected_info.count){
-                int y=20;for(unsigned p=0;p<3;++p)if(state.players[p].ai){const auto& side=state.players[p];char row[80];std::snprintf(row,sizeof row,"AI %u %s\nScout %u\nCast %u Drop %u",p+1,side.difficulty==port3ds::AiDifficulty::medium?"M":"E",side.scouts,side.casts,side.drop_units);port3ds::panel_text(hud_art,row,18,y,'W',81);y+=54;}
+                int y=156,x=12;for(unsigned p=0;p<3;++p,x+=72)if(state.players[p].ai){const auto& side=state.players[p];char row[80];std::snprintf(row,sizeof row,"AI %u %s\nScout %u\nCast %u Drop %u",p+1,side.difficulty==port3ds::AiDifficulty::medium?"M":"E",side.scouts,side.casts,side.drop_units);port3ds::panel_text(hud_art,row,x,y,'W',70);}
             }
             if(group_count>1){
                 const auto cards=port3ds::HudLayout::selection_cards(group_count);
@@ -1408,18 +1481,23 @@ int main() {
                 }
                 if(group_count>cards){
                     const auto cell=port3ds::HudLayout::selection(cards);
-                    port3ds::draw_group_cell(cell);
                     char extra[12];std::snprintf(extra,sizeof extra,"+%u",unsigned(group_count-cards));
                     port3ds::ui_centered(hud_buf,extra,{cell.x,cell.y,cell.w,cell.h},.43f,green);
                 }
             }
             if(portrait.image){
                 const auto rect=port3ds::HudLayout::portrait();
-                graphics.ui_image(portrait,rect.x,rect.y,1,engine);
+                if(!console_portrait.draw(root,portrait.frame,false,now/1000,rect.x,rect.y)){
+                    // The first frames, from a card without the full videos.
+                    portrait.frame+=110*(1+(state.frame/3)%16);
+                    graphics.ui_image(portrait,rect.x,rect.y,1,engine);
+                }
             }
             const auto mini=controls.minimap_bounds();
-            C2D_DrawRectSolid(mini.x, mini.y, 0, mini.w, mini.h, grid);
-            graphics.minimap(mini.x,mini.y,mini.w,mini.h);
+            port3ds::draw_map_icon(port3ds::HudLayout::terrain(),false,minimap_terrain,map_button==0,true);
+            port3ds::draw_map_icon(port3ds::HudLayout::alliance(),true,menu==Menu::alliances,map_button==1,!context.players.empty() && !watching);
+            C2D_DrawRectSolid(mini.x, mini.y, 0, mini.w, mini.h, C2D_Color32(0,0,0,255));
+            if(minimap_terrain)graphics.minimap(mini.x,mini.y,mini.w,mini.h);
             const float sx = mini.w / controls.map_width(), sy = mini.h / controls.map_height();
             static port3ds::UnitView memories[512];const auto remembered=engine.remembered_units(memories,512);
             if(!graphics.minimap_markers(mini.x,mini.y,mini.w,mini.h,units,count,memories,remembered,
@@ -1438,11 +1516,10 @@ int main() {
             C2D_DrawLine(mx, my, green, mx, my + view_height * sy, green, 1, 0);
             C2D_DrawLine(mx + view_width * sx, my, green, mx + view_width * sx, my + view_height * sy, green, 1, 0);
             C2D_DrawLine(mx, my + view_height * sy, green, mx + view_width * sx, my + view_height * sy, green, 1, 0);
-            if(state.alert_frame && state.frame-state.alert_frame<24*10 && (state.frame/6)%2)C2D_DrawCircleSolid(mini.x+state.alert_x*sx,mini.y+state.alert_y*sy,0,3,C2D_Color32(255,75,45,255));
+            if(state.alert_frame && state.frame>=state.alert_frame && state.frame-state.alert_frame<24*10)port3ds::draw_alert({int(mini.x),int(mini.y),int(mini.w),int(mini.h)},mini.x+state.alert_x*sx,mini.y+state.alert_y*sy,state.frame-state.alert_frame);
             if(pause_visible){
                 C2D_DrawRectSolid(0,0,0,320,240,C2D_Color32(0,0,0,int(165*dim)));
                 port3ds::draw_menu(pause.ui,hud_buf,[]{});
-                if(pause.ui.pointer)graphics.cursor(engine.cursor_image(port3ds::CursorKind::arrow,now-cursor_since),pause.ui.x,pause.ui.y,engine);
             }
             } // Unchanged bottom screens keep their last picture.
             } // World and pause UI are replaced by the result screens.

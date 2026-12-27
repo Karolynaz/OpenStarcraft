@@ -102,7 +102,8 @@ struct App {
 		std::vector<Motion> motions;
 		TitleFigures clips;
 		Faces faces;
-		uint32_t start=0;
+		uint32_t start=0, lit_since=0;
+		bool lit=false;
 		std::vector<std::string> pages;
 		std::vector<unsigned> voices, portraits, ms;
 		std::vector<std::array<unsigned,5>> cast;
@@ -2336,20 +2337,24 @@ struct App {
 		const std::string bg="glue\\palr"+race+"\\backgnd.pcx";
 		draw_background(out,bg.c_str(),1,false,true);
 		Canvas canvas{out,screen_w,screen_h};
-		auto animate=[&](std::string key, int left,int top,int width,int height,float opacity) {
+		auto animate=[&](std::string key, int left,int top,int width,int height,float opacity,bool still=false,uint32_t since=0) {
 			auto* a=brief.clips.find(key);
-			if (!a || !brief.clips.decode(*a,int(uint64_t(elapsed_ms-brief.start)*a->fps/1000))) return false;
+			if (!a || !brief.clips.decode(*a,still?0:int(uint64_t(elapsed_ms-(since?since:brief.start))*a->fps/1000))) return false;
 			for (int y=0;y<height;++y) for (int x=0;x<width;++x) {
 				const auto color=a->px[(y*a->h/height)*a->w+x*a->w/width];
 				if (color) canvas.blend(left+x,top+y,color,opacity);
 			}
 			return true;
 		};
+		// The planet and the crystal belong to Start: they move only under the
+		// highlight. The rest of the room is never still.
+		const bool lit=!items.empty() && (keyboard_focus?selected:hover)==0;
+		if(lit!=brief.lit){brief.lit=lit;brief.lit_since=std::max(1u,elapsed_ms);}
 		for (const auto& layer:brief.motions) {
-			// Keep the room's idle animation unchanged under the Start label.
-			if(layer.flags&8) continue;
-			animate(layer.key,inset()+int(layer.x*2),int(layer.y*2),
-				int(layer.w*2),int(layer.h*2),(layer.flags&2)?.65f:1.f);
+			const bool start=layer.widget==13, hot=start && lit;
+			if(start && !hot && ((layer.flags&8) || !(layer.flags&4))) continue;
+			animate(hot && layer.hover!="-"?layer.hover:layer.key,inset()+int(layer.x*2),int(layer.y*2),
+				int(layer.w*2),int(layer.h*2),(layer.flags&2) && !lit?.65f:1.f,start && !hot,hot?brief.lit_since:0);
 		}
 		// New surrounds share the original portrait apertures and movie coordinates.
 		const bool terran=race=="t", protoss=race=="p";

@@ -19,7 +19,7 @@ inline void draw_widget(const Widget& w,bool lit,C2D_TextBuf text,bool large=tru
  case Widget::area:break;
  case Widget::control:menu_art().control(r);menu_label(text,r,w.label,lit,w.enabled);break;
  case Widget::button:menu_label(text,r,w.label,lit,w.enabled,large);break;
- case Widget::tab:menu_art().caption(r,w.label.c_str(),w.active || lit,w.enabled,false);break;
+ case Widget::tab:menu_art().caption(r,w.label.c_str(),lit,w.enabled,false);break;
  case Widget::field:{
   field(r,false,lit);
   const bool list=!w.names.empty();
@@ -38,6 +38,10 @@ inline void draw_widget(const Widget& w,bool lit,C2D_TextBuf text,bool large=tru
   if(w.level==2){ // Saves: name and date, then the mission.
    ui_limited(text,w.label.c_str(),r.x+7,r.y+4,.46f,r.w-(w.value.empty()?14:98),1,w.active?ink::hot:lit?ink::rgb(0xd5e5ff):ink::rgb(0xb5ccf7));
    if(!w.value.empty()){const float width=ui_width(text_scratch(),w.value.c_str(),.42f);ui_text(text,w.value.c_str(),r.x+r.w-7-width,r.y+5,.42f,w.active?ink::rgb(0xbaff67):ink::rgb(0xf0f4ff));}
+  }else if(w.level==3){ // Missions: number and name in two columns.
+   const auto color=w.active?ink::hot:lit?ink::rgb(0xd5e5ff):ink::rgb(0xb5ccf7);
+   ui_text(text,w.label.c_str(),r.x+7,r.y+(r.h-14)/2,.46f,color);
+   ui_limited(text,w.value.c_str(),r.x+88,r.y+(r.h-14)/2,.46f,r.w-94,1,w.active?ink::hot:ink::rgb(0xf0f4ff));
   }else{
    int x=r.x+7;
    if(w.level==1){fill(x+1,r.y+5,7,3,ink::rgb(0xffdf22));fill(x,r.y+7,15,9,ink::folder);x+=21;}
@@ -74,6 +78,26 @@ inline void draw_popup(const MenuUi& ui,C2D_TextBuf text){
   ui_text(text,w->names[i].c_str(),r.x+23,y+2,.44f,lit?ink::hot:ink::rgb(0x73c141));
  }
 }
+// The chosen tab; brighter while the keys act on it.
+inline void tab_fill(UiRect r,int lift,bool focused){
+ const auto color=focused?ink::rgb(0x7a0b08):ink::tab;const int y=r.y+lift;
+ for(int k=0;k<4;++k)fill(r.x+5-k,y+2+k,r.w-10+2*k,1,color);
+ fill(r.x+1,y+6,r.w-2,r.h-6,color);
+}
+// "< (Profile)" and "(Speed) >" beside the single tab, above the window.
+inline void draw_selector(const MenuPage& p){
+ auto& metal=menu_art();
+ constexpr int middle=12;
+ for(int id:{MenuPage::previous_tab,MenuPage::next_tab}){
+  const auto* w=p.find(id);if(!w)continue;
+  const bool right=id==MenuPage::next_tab;
+  const std::string name="("+w->label+")";const int width=MenuArt::width(name.c_str(),false);
+  // Name and arrow together stand in the middle of the space beside the tab.
+  const int all=width+14,x=w->box.x+(w->box.w-all)/2;
+  metal.type(name.c_str(),right?x:x+14,middle-7,ink::green,false);
+  chevron(right?x+all-3:x+3,middle,right,ink::arrow,5);
+ }
+}
 // Panel and contents move together; the footer comes from the lower edge.
 template<class Extra> void draw_menu(const MenuUi& ui,C2D_TextBuf text,Extra extra){
  const auto& p=ui.shown();
@@ -84,11 +108,7 @@ template<class Extra> void draw_menu(const MenuUi& ui,C2D_TextBuf text,Extra ext
  const float drop=p.rises?lift:60*slide;
  if(p.panel!=Layer::count){
   metal.draw(p.panel,0,int(lift));
-  for(auto& w:p.items)if(w.kind==Widget::tab && w.active){
-   const int y=w.box.y+int(lift);
-   for(int k=0;k<4;++k)fill(w.box.x+5-k,y+2+k,w.box.w-10+2*k,1,ink::tab);
-   fill(w.box.x+1,y+6,w.box.w-2,w.box.h-6,ink::tab);
-  }
+  for(auto& w:p.items)if(w.kind==Widget::tab && w.active)tab_fill(w.box,int(lift),ui.on_tabs);
  }
  C2D_ViewTranslate(0,int(lift));
  if(!p.title.empty()){
@@ -98,7 +118,8 @@ template<class Extra> void draw_menu(const MenuUi& ui,C2D_TextBuf text,Extra ext
  extra();
  draw_page_text(p,text);
  const int hover=ui.popup>=0?-1:ui.hover;
- for(auto& w:p.items)if(w.kind!=Widget::button)draw_widget(w,ui.phase!=MenuUi::leaving && w.id==hover,text);
+ draw_selector(p);
+ for(auto& w:p.items)if(w.kind!=Widget::button)draw_widget(w,ui.phase!=MenuUi::leaving && (w.kind==Widget::tab?w.active:w.id==hover),text);
  draw_scroll(p.bar,p.top);
  C2D_ViewReset();
  if(p.footer!=Layer::count){
@@ -110,24 +131,23 @@ template<class Extra> void draw_menu(const MenuUi& ui,C2D_TextBuf text,Extra ext
   for(auto& w:p.items)if(w.kind==Widget::button)draw_widget(w,ui.phase!=MenuUi::leaving && w.id==hover,text,large);
   C2D_ViewReset();
  }
- if(p.rims)metal.draw(Layer::rim_bottom);
  if(ui.popup>=0)draw_popup(ui,text);
 }
 inline void draw_save_detail(const SaveSlots::Slot& s,const MapPreview* map,UiArt& art,C2D_TextBuf text){
  const unsigned id=campaign::index(s.info.scenario);const bool mission=id<campaign::count;
- int x=46,room=308;
+ int x=36,room=328;
  if(map && map->width && map->height){
-  const float scale=112.f/std::max(map->width,map->height);
+  const float scale=122.f/std::max(map->width,map->height);
   const int w=int(map->width*scale),h=int(map->height*scale);
-  art.draw_preview(46,36,w,h);chamfer({45,35,w+2,h+2},1,ink::red);x+=w+12;room=354-x;
+  art.draw_preview(36,26,w,h);chamfer({35,25,w+2,h+2},1,ink::red);x+=w+12;room=364-x;
  }
- ui_limited(text,s.name.c_str(),x,34,.56f,room,2,ink::hot);
+ ui_limited(text,s.name.c_str(),x,24,.56f,room,2,ink::hot);
  auto row=[&](int y,const char* name,const std::string& value){ui_text(text,name,x,y,.42f,ink::light);ui_limited(text,value.c_str(),x+52,y,.42f,room-52,1,ink::text);};
- row(76,"Mission",mission?campaign::missions[id].title:map && map->title[0]?map->title:"Custom game");
- row(94,"Saved",SaveSlots::when(s));
- row(112,"Played",SaveSlots::played(s.info));
- if(!s.available)ui_limited(text,s.error.c_str(),46,156,.44f,308,3,ink::rgb(0xffafa5));
- else ui_limited(text,mission?orbit::synopsis(id):map?map->description:"",46,156,.46f,308,3,ink::light);
+ row(68,"Mission",mission?campaign::missions[id].title:map && map->title[0]?map->title:"Custom game");
+ row(88,"Saved",SaveSlots::when(s));
+ row(108,"Played",SaveSlots::played(s.info));
+ if(!s.available)ui_limited(text,s.error.c_str(),36,160,.44f,328,3,ink::rgb(0xffafa5));
+ else ui_limited(text,mission?orbit::synopsis(id):map?map->description:"",36,160,.46f,328,4,ink::light);
 }
 // The small plate shown while a mission or a save is read.
 inline void draw_loading(const char* label){

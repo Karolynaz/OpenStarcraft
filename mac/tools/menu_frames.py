@@ -321,12 +321,6 @@ def window(l,t,r,bot,face=False):
  for x,s in [(l,1),(r,-1)]:
   for y,d in [(t,1),(bot,-1)]:
    fittings(x,y,s,d,min(84,(r-l)*.4))
- if face:
-  for y in range(t+12,bot-7,4):rect(l+8,y,r-8,y+.5,4,grid)
-  for i in range(-9,10):
-   h=1+abs(math.cos(i*.72))*4
-   x=(l+r)/2+i*4
-   rect(x,t+59-h,x+1,t+59+h,5,grid)
 base_metals=(iron,rim,edge,shadow,navy,red)
 for race in 'tpz':
  if race=='p':
@@ -342,7 +336,6 @@ for race in 'tpz':
   seed=b.context.object;bulb=seed.data;bulb.materials.append(mat('Cyst',(.62,.19,.175),.21))
   for f in bulb.polygons:f.use_smooth=True
   b.data.objects.remove(seed,do_unlink=True)
- grid=mat('Standby',{'t':(.006,.009,.012),'p':(.026,.019,.003),'z':(.022,.004,.014)}[race])
  # Original 640x480 ready-room coordinates, centered in both formats.
  def support(points):
   path=[(I+x,y) for x,y in points]

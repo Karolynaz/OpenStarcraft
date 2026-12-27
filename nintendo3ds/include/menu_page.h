@@ -14,7 +14,7 @@ constexpr unsigned green=rgb(0x62ac30),letter=rgb(0xa4de64),hot=rgb(0xb7f36b),of
 constexpr unsigned heading=rgb(0xecefff),light=rgb(0xadbdec),text=rgb(0xe6edff),value=rgb(0x9adb57);
 constexpr unsigned red=rgb(0x890907),bright=rgb(0xff160b),steel=rgb(0x494345),yellow=rgb(0xfff34c);
 constexpr unsigned panel=rgb(0x02030a),tab=rgb(0x310807),active=rgb(0x270807),folder=rgb(0xeac609);
-constexpr unsigned section=rgb(0xbbec80);
+constexpr unsigned section=rgb(0xbbec80),arrow=rgb(0x8fd34f);
 }
 struct UiRect {int x,y,w,h;bool hit(int px,int py)const{return px>=x && py>=y && px<x+w && py<y+h;}};
 struct ScrollBar {int x=0,top=0,bottom=0,rows=0,limit=0;};
@@ -24,6 +24,7 @@ struct Widget {
  int id=-1;Kind kind=button;UiRect box{};
  std::string label,value;
  bool enabled=true,active=false;
+ bool keys=true; // false: an indicator that only the stylus can press.
  int level=0,steps=0;
  std::vector<std::string> names; // Choices of a drop-down field.
 };
@@ -36,13 +37,16 @@ struct MenuPage {
  int key=0;
  Layer panel=Layer::count,footer=Layer::count;
  bool rises=false;  // In-game windows enter from below and leave upwards.
- bool rims=true;
  std::string title;int title_x=160,title_y=0;
  std::vector<Widget> items;
  std::vector<TextLine> text;
  ScrollBar bar;int top=0;
  int tabs=0,tab=0; // Tabs have ids tab_id..tab_id+tabs-1.
- static constexpr int tab_id=900,scroll_id=990;
+ int above=-1,below=-1; // Next list entries hidden over and under the visible ones.
+ bool quiet=false;      // Nothing is highlighted before the first key.
+ bool tabs_first=false; // The highlight starts on the tabs.
+ bool remember=false;   // Coming back finds the highlight where it was.
+ static constexpr int tab_id=900,previous_tab=910,next_tab=911,tabs_ok=912,scroll_id=990,reveal_id=991;
  const Widget* find(int id)const{for(auto& w:items)if(w.id==id)return &w;return nullptr;}
  Widget& add(int id,Widget::Kind kind,UiRect box,std::string label,std::string value=""){
   Widget w;w.id=id;w.kind=kind;w.box=box;w.label=std::move(label);w.value=std::move(value);
@@ -53,8 +57,8 @@ struct MenuPage {
  }
  // Geometry of the rendered layers; see TABS and FOOTERS in tools/menu_layers.py.
  static UiRect footer_box(unsigned i,unsigned count){
-  static const int spans[3][3][2]={{{104,216},{0,0},{0,0}},{{42,154},{166,278},{0,0}},{{14,104},{115,205},{216,306}}};
-  const auto& s=spans[count-1][i];return {s[0],194,s[1]-s[0],28};
+  static const int spans[3][3][2]={{{104,216},{0,0},{0,0}},{{36,154},{166,284},{0,0}},{{8,103},{113,207},{217,312}}};
+  const auto& s=spans[count-1][i];return {s[0],192,s[1]-s[0],26};
  }
  void buttons(std::initializer_list<std::pair<int,std::string>> list){
   const unsigned count=unsigned(list.size());unsigned i=0;
@@ -62,9 +66,17 @@ struct MenuPage {
   for(auto& b:list){add(b.first,Widget::button,footer_box(i,count),b.second);++i;}
  }
  static UiRect tab_box(unsigned i,unsigned count,int first){
-  const float pitch=(308-first)/float(count);
+  const float pitch=(316-first)/float(count);
   const int x=int(std::lround(first+i*pitch));
-  return {x,16,int(std::lround(first+(i+1)*pitch))-12-x,20};
+  return {x,8,int(std::lround(first+(i+1)*pitch))-12-x,22};
+ }
+ // One tab, as wide as the longest name, between the names of its neighbours.
+ static UiRect selector_box(){return {118,8,84,22};}
+ template<int N> void add_selector(const char* const (&names)[N],int chosen){
+  tabs=N;tab=chosen;
+  add(previous_tab,Widget::area,{4,2,106,24},names[(chosen+N-1)%N]).keys=false;
+  add(next_tab,Widget::area,{210,2,106,24},names[(chosen+1)%N]).keys=false;
+  auto& w=add(tab_id+chosen,Widget::tab,selector_box(),names[chosen]);w.active=true;w.keys=false;
  }
  // `widths` replaces the equal division when the names differ a lot in length.
  void add_tabs(std::initializer_list<const char*> names,int first,int chosen,const int* widths=nullptr){
@@ -77,27 +89,60 @@ struct MenuPage {
  }
 };
 struct MenuAction {int id=-1,value=0;};
-// Pointer, focus, drop-downs and the entry/exit motion shared by all menus.
+// One step of the D-pad or the left stick; a held direction repeats.
+struct MenuKeys {
+ int last=-1;float wait=0;
+ static int direction(bool up,bool right,bool down,bool left,int dx=0,int dy=0){
+  if(up)return 0;
+  if(right)return 1;
+  if(down)return 2;
+  if(left)return 3;
+  if(std::max(std::abs(dx),std::abs(dy))<70)return -1;
+  return std::abs(dx)>std::abs(dy)?(dx>0?1:3):dy>0?0:2;
+ }
+ int step(int held,float dt){
+  if(held!=last){last=held;wait=.36f;return held;}
+  if(held<0 || (wait-=dt)>0)return -1;
+  wait=.09f;return held;
+ }
+};
+// Focus, drop-downs and the entry/exit motion shared by all menus.
 class MenuUi {
+ int x_=160,y_=120,wanted_=-1;
+ std::vector<std::pair<int,int>> last_;
 public:
  enum Phase {idle,leaving,entering};
- float x=160,y=120;int hover=-1;bool pointer=false;
+ int hover=-1;bool on_tabs=false;
  MenuPage page,old;
  int popup=-1,popup_row=0; // Id of the open drop-down.
  Phase phase=idle;float time=1;
  int cue=0; // 1 enter, 2 leave, 3 hover: read and cleared by the caller.
+ MenuKeys keys;
  static constexpr float in_seconds=.46f,out_seconds=.25f,row_height=17;
  // Same dialog: refresh in place. Another one: old leaves first.
  void show(MenuPage next){
   if(next.key!=page.key){
    popup=-1;
+   if(page.remember){
+    auto it=std::find_if(last_.begin(),last_.end(),[&](const std::pair<int,int>& v){return v.first==page.key;});
+    if(it==last_.end())last_.push_back({page.key,hover});else it->second=hover;
+   }
    if(phase!=leaving && page.key && !(phase==entering && time<.1f)){old=page;phase=leaving;time=0;cue=2;}
    else if(phase!=leaving){phase=entering;time=0;cue=1;}
    if(!next.key && phase==entering)phase=idle;
-   page=std::move(next);focus_default();
-  }else page=std::move(next);
-  const int now=hit(int(x),int(y));
-  if(now!=hover){hover=now;if(now>=0 && phase==idle && !cue)cue=3;}
+   page=std::move(next);hover=wanted_=-1;on_tabs=page.tabs_first && page.tabs>1;
+   if(!on_tabs && !page.quiet)focus_default();
+   if(page.remember)for(auto& v:last_)if(v.first==page.key)focus(v.second);
+   return;
+  }
+  page=std::move(next);
+  if(page.tabs<2)on_tabs=false;
+  if(wanted_>=0 && page.find(wanted_)){focus(wanted_);wanted_=-1;}
+  if(on_tabs || hover<0)return;
+  const auto* w=page.find(hover);
+  if(w && w->enabled)return;
+  hover=hit(x_,y_);
+  if(hover<0)focus_default();
  }
  void skip(){phase=idle;time=1;}
  void advance(float dt){
@@ -115,14 +160,14 @@ public:
  void focus_default(){
   const Widget* best=nullptr;
   for(auto& w:page.items){
-   if(!w.enabled || w.kind==Widget::tab)continue;
-   if(w.active){best=&w;break;}
+   if(!w.enabled || !w.keys || w.kind==Widget::tab)continue;
+   if(w.active && w.kind!=Widget::check){best=&w;break;}
    if(!best)best=&w;
   }
   if(best)focus(*best);
  }
- void focus(const Widget& w){x=w.box.x+w.box.w/2.f;y=w.box.y+w.box.h/2.f;hover=w.id;pointer=false;}
- void focus(int id){if(auto* w=page.find(id))focus(*w);}
+ void focus(const Widget& w){x_=w.box.x+w.box.w/2;y_=w.box.y+w.box.h/2;hover=w.id;on_tabs=false;}
+ void focus(int id){if(auto* w=page.find(id))if(w->enabled)focus(*w);}
  UiRect popup_box()const{
   const auto* w=page.find(popup);if(!w)return {};
   const int h=int(row_height*w->names.size())+8;
@@ -134,16 +179,6 @@ public:
   if(popup>=0)return -1;
   for(auto& w:page.items)if(w.enabled && w.box.hit(px,py))return w.id;
   return -1;
- }
- void stick(int dx,int dy,float dt,float speed=190){
-  auto axis=[](int v){return std::abs(v)<=20?0.f:std::copysign(std::min(1.f,(std::abs(v)-20)/136.f),float(v));};
-  const float ax=axis(dx),ay=axis(dy);
-  if(ax==0 && ay==0)return;
-  pointer=true;
-  x=std::max(0.f,std::min(319.f,x+ax*speed*dt));y=std::max(0.f,std::min(239.f,y-ay*speed*dt));
-  if(popup>=0){popup_at(int(x),int(y));return;}
-  const int now=hit(int(x),int(y));
-  if(now!=hover){hover=now;if(now>=0)cue=3;}
  }
  bool popup_at(int px,int py){
   const auto box=popup_box();
@@ -157,10 +192,10 @@ public:
  MenuAction touch(int px,int py,bool held=false){
   if(!ready())return {};
   if(held && popup>=0)return {};
-  pointer=false;x=float(px);y=float(py);
+  x_=px;y_=py;
   if(popup>=0){
    const int id=popup;const bool inside=popup_at(px,py);
-   popup=-1;hover=-1;
+   popup=-1;
    return inside?MenuAction{id,popup_row}:MenuAction{};
   }
   const auto& b=page.bar;
@@ -170,16 +205,20 @@ public:
    const float t=(py-b.top-20)/std::max(1.f,float(b.bottom-b.top-40));
    return {MenuPage::scroll_id,std::max(0,std::min(b.limit,int(std::lround(t*b.limit))))};
   }
-  hover=hit(px,py);
-  const auto* w=page.find(hover);
+  const auto* w=page.find(hit(px,py));
   if(!w || (held && w->kind!=Widget::slider))return {};
+  if(w->kind==Widget::tab)on_tabs=true;
+  else if(w->keys)focus(*w);
+  x_=px;y_=py;
   return press(*w,px);
  }
  MenuAction confirm(){
   if(!ready())return {};
   if(popup>=0){const int id=popup;popup=-1;return {id,popup_row};}
-  const auto* w=page.find(pointer?hit(int(x),int(y)):hover);
-  return w && w->enabled?press(*w,-1):MenuAction{};
+  if(on_tabs)return {MenuPage::tabs_ok,0};
+  const auto* w=page.find(hover);
+  if(!w){focus_default();cue=3;return {};}
+  return w->enabled?press(*w,-1):MenuAction{};
  }
  bool close_popup(){if(popup<0)return false;popup=-1;return true;}
  MenuAction direction(unsigned d){
@@ -189,23 +228,31 @@ public:
    if(d==0 || d==2)popup_row=(popup_row+(d==0?n-1:1))%n;
    return {};
   }
+  if(on_tabs){
+   if(d==1 || d==3){cue=3;return shoulder(d==1);}
+   if(d==2){on_tabs=false;focus_default();if(hover<0)on_tabs=true;else cue=3;}
+   return {};
+  }
   const auto* at=page.find(hover);
   if(!at || !at->enabled){focus_default();cue=3;return {};}
   if(at->kind==Widget::slider && (d==1 || d==3)){
    const int level=std::max(0,std::min(at->steps,at->level+(d==1?1:-1)));
    return level==at->level?MenuAction{}:MenuAction{at->id,level};
   }
-  if((at->kind==Widget::row || at->kind==Widget::area) && page.bar.limit>0 && (d==0 || d==2)){
-   // Scroll when the focus is on the first or last visible row.
+  if(at->kind==Widget::row || at->kind==Widget::area || at->kind==Widget::check){
+   // The list follows the highlight past its first and last visible entry.
    bool beyond=false;
-   for(auto& w:page.items)if(w.kind==at->kind && w.enabled && (d==2?w.box.y>at->box.y:w.box.y<at->box.y))beyond=true;
+   if(d==0 || d==2)for(auto& w:page.items)
+    if((w.kind==Widget::row || w.kind==Widget::check || w.kind==at->kind) && w.enabled && w.keys && (d==2?w.box.y>at->box.y:w.box.y<at->box.y))beyond=true;
+   const int next=d==0?page.above:d==2?page.below:-1;
+   if(!beyond && next>=0){wanted_=next;cue=3;return {MenuPage::reveal_id,next};}
    const int top=page.top+(d==2?1:-1);
-   if(!beyond && top>=0 && top<=page.bar.limit)return {MenuPage::scroll_id,top};
+   if(!beyond && at->kind!=Widget::check && page.above<0 && page.below<0 && page.bar.limit>0 && (d==0 || d==2) && top>=0 && top<=page.bar.limit){cue=3;return {MenuPage::scroll_id,top};}
   }
   const Widget* best=nullptr;float cost=1e9f;
   const float cx=at->box.x+at->box.w/2.f,cy=at->box.y+at->box.h/2.f;
   for(auto& w:page.items){
-   if(!w.enabled || &w==at || w.kind==Widget::tab)continue;
+   if(!w.enabled || !w.keys || &w==at || w.kind==Widget::tab)continue;
    const float dx=w.box.x+w.box.w/2.f-cx,dy=w.box.y+w.box.h/2.f-cy;
    const float along=d==0?-dy:d==1?dx:d==2?dy:-dx;
    if(along<4)continue;
@@ -219,6 +266,7 @@ public:
    if(value<cost){cost=value;best=&w;}
   }
   if(best){focus(*best);cue=3;}
+  else if(d==0 && page.tabs>1){on_tabs=true;hover=-1;cue=3;}
   else if((d==1 || d==3) && at->kind==Widget::field && !at->names.empty()){
    const int n=int(at->names.size());return {at->id,(at->level+(d==1?1:n-1))%n};
   }
@@ -230,6 +278,7 @@ public:
  }
 private:
  MenuAction press(const Widget& w,int px){
+  if(w.id==MenuPage::previous_tab || w.id==MenuPage::next_tab)return shoulder(w.id==MenuPage::next_tab);
   if(w.kind==Widget::slider){
    if(px<0)return {w.id,(w.level+1)%(w.steps+1)};
    const float t=(px-w.box.x-9)/std::max(1.f,float(w.box.w-18));

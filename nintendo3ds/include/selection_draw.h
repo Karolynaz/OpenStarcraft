@@ -4,11 +4,12 @@
 #include "graphics.h"
 #include "panel_text.h"
 #include "hud_layout.h"
+#include <string>
 namespace port3ds {
-inline void draw_unit_bars(const UnitView& u,int cx,int cy,Graphics& graphics,const Engine& engine,int view_width=400,int view_height=240){
- const int width=std::min(255,(u.bar_width-1)/3*3);
- const int x=u.x-cx-width/2,y=u.bar_y-cy;
- if(width<=0 || x+width<=0 || x>=view_width || y+15<=0 || y>=view_height)return;
+inline void draw_unit_bars(const UnitView& u,int cx,int cy,Graphics& graphics,const Engine& engine,float zoom=1){
+ const int width=std::min(255,(int(u.bar_width*zoom)-1)/3*3);
+ const int x=int(std::lround((u.x-cx)*zoom))-width/2,y=int(std::lround((u.bar_y-cy)*zoom));
+ if(width<=0 || x+width<=0 || x>=400 || y+15<=0 || y>=240)return;
  const int rows=1+(u.max_shields>0)+(u.max_energy>0);
  C2D_DrawRectSolid(x-1,y-1,0,width+2,4*rows+1,C2D_Color32(8,12,13,240));
  auto row=[&](int at,int value,int max_value,unsigned color){
@@ -22,66 +23,70 @@ inline void draw_unit_bars(const UnitView& u,int cx,int cy,Graphics& graphics,co
  row(at,u.hp,u.max_hp,u.hp*3>=u.max_hp*2?1:u.hp*3>=u.max_hp?2:3);at+=4;
  if(u.max_energy)row(at,u.energy,u.max_energy,5);
 }
-// Thin blue edge of the original command buttons; hot while focused.
-inline void hud_edge(UiRect r,bool lit=false,bool enabled=true){ui_border(r,lit?ink::hot:enabled?ink::rgb(0x2e5eac):ink::rgb(0x2a3448));}
-inline void draw_group_cell(HudLayout::Rect cell){
- C2D_DrawRectSolid(cell.x,cell.y,0,cell.w,cell.h,C2D_Color32(9,21,44,255));
- hud_edge({cell.x,cell.y,cell.w,cell.h});
+// Buttons and cells have no box of their own; only the focused one is outlined.
+inline void hud_edge(UiRect r,bool lit){if(lit)ui_border(r,ink::hot);}
+// Green segments in a thin frame, as in the original console.
+inline void draw_progress(int x,int y,int segments,int remaining,int total){
+ const int w=segments*3+5,filled=total>0?std::max(0,std::min(segments,(total-remaining)*segments/total)):0;
+ fill(x,y,w,9,ink::rgb(0x5b6068));fill(x+1,y+1,w-2,7,ink::rgb(0));
+ for(int i=0;i<filled;++i)fill(x+3+i*3,y+3,2,3,ink::rgb(0x29ae25));
 }
 inline void draw_group_wireframe(const UnitView& u,Graphics& graphics,const Engine& engine,HudLayout::Rect cell){
- draw_group_cell(cell);
  const auto frame=engine.unit_wireframe(u.type,u.hp,u.max_hp,u.shields,true);
- if(!graphics.ui_image(frame,cell.x+2,cell.y+1,frame.image==group_wireframe_image?1.f:.5f,engine))
+ if(!graphics.ui_image(frame,cell.x+2,cell.y,frame.image==group_wireframe_image?1.f:.5f,engine))
     graphics.ui_image(engine.command_icon(u.type),cell.x+4,cell.y+3,.8f,engine);
 }
-inline void selection_text(UiArt& art,const char* text,int y,char color='W'){
- const int width=std::min(86,panel_width(art,text));panel_text(art,text,58-width/2,y,color,86);
-}
+// Wireframe and life on the left; name, state and icons beside them.
 inline void draw_selection_info(const SelectionInfo& info,Graphics& graphics,const Engine& engine,UiArt& art){
- const auto green=C2D_Color32(70,240,85,255),blue=C2D_Color32(45,110,230,255);
- // Long building/hero names wrap inside the two-line title area.
- char first[128]{},second[128]{};
- const char* name=info.name;
- size_t split=0;
- for(size_t offset=0;name[offset] && offset<sizeof first-1;++offset){
-  if(name[offset]!=' ')continue;
-  std::memcpy(first,name,offset);first[offset]=0;
-  if(panel_width(art,first)>86)break;
-  split=offset;
- }
- if(panel_width(art,name)<=86 || !split)std::snprintf(first,sizeof first,"%s",name);
- else {std::memcpy(first,name,split);first[split]=0;std::snprintf(second,sizeof second,"%s",name+split+1);}
- selection_text(art,first,*second?17:21);
- if(*second)selection_text(art,second,28);
- const int stats_y=*second?41:37;
+ constexpr int left=80,room=146;
  char text[96];
- if(info.work!=WorkKind::none){
-  const char* label=info.work==WorkKind::training?"Training":info.work==WorkKind::research?"Research":info.work==WorkKind::upgrade?"Upgrading":info.work==WorkKind::morph?"Morphing":"Building";
-  selection_text(art,label,stats_y);
-  const float progress=info.total>0?std::max(0.f,std::min(1.f,1-info.remaining/float(info.total))):0;
-  C2D_DrawRectSolid(20,116,0,77,3,blue);C2D_DrawRectSolid(21,117,0,75*progress,1,green);
- }else{
-  if(info.max_energy)std::snprintf(text,sizeof text,"K%d E%d/%d",info.kills,info.energy,info.max_energy);
-  else std::snprintf(text,sizeof text,"Kills: %d",info.kills);
-  selection_text(art,text,stats_y);
- }
- if(!graphics.ui_image(engine.unit_wireframe(info.type,info.hp,info.max_hp,info.shields),27,51,1,engine))graphics.ui_image(engine.command_icon(info.type),41,66,1,engine);
- std::snprintf(text,sizeof text,"%d/%d",info.hp,info.max_hp);selection_text(art,text,120,'G');
- if(info.max_shields){std::snprintf(text,sizeof text,"%d/%d",info.shields,info.max_shields);selection_text(art,text,134,'B');}
- else if(info.supply_provided){std::snprintf(text,sizeof text,"Supply %d/%d",info.supply_used,info.supply_total);selection_text(art,text,134);}
- if(info.work!=WorkKind::none){
+ auto fraction=[&](int value,int max,int y,char color){
+  std::snprintf(text,sizeof text,"%d/%d",value,max);
+  panel_text(art,text,42-std::min(64,panel_width(art,text))/2,y,color,66);
+ };
+ const int wire=info.max_shields?147:151;
+ if(!graphics.ui_image(engine.unit_wireframe(info.type,info.hp,info.max_hp,info.shields),10,wire,1,engine))graphics.ui_image(engine.command_icon(info.type),24,wire+15,1,engine);
+ if(info.max_shields)fraction(info.shields,info.max_shields,210,'B');
+ if(info.max_hp)fraction(info.hp,info.max_hp,info.max_shields?221:218,'G');
+ panel_text(art,info.name,left,156,'W',room);
+ const bool working=info.work!=WorkKind::none;
+ // A Carrier keeps its count in view while it builds another Interceptor.
+ if(working)std::snprintf(text,sizeof text,"%s",info.work==WorkKind::training?"Training":info.work==WorkKind::research?"Researching":info.work==WorkKind::upgrade?"Upgrading":info.work==WorkKind::morph?"Morphing":info.work==WorkKind::addon?"Building add-on":"Under Construction");
+ else if(info.resource)std::snprintf(text,sizeof text,"%s: %d",info.minerals?"Minerals":"Gas",info.resource_left);
+ else if(info.space_total)std::snprintf(text,sizeof text,"Passengers: %d  Space: %d/%d",info.passengers,info.space_used,info.space_total);
+ else if(info.max_ammo)std::snprintf(text,sizeof text,"%s: %d/%d",info.interceptors?"Interceptors":"Scarabs",info.ammo,info.max_ammo);
+ else if(info.max_energy)std::snprintf(text,sizeof text,"Energy: %d/%d",info.energy,info.max_energy);
+ else if(info.supply_provided)std::snprintf(text,sizeof text,"Supply: %d/%d",info.supply_used,info.supply_total);
+ else if(info.ground_weapon || info.air_weapon || info.kills)std::snprintf(text,sizeof text,"Kills: %d",info.kills);
+ else text[0]=0;
+ panel_text(art,text,left,169,'W',room);
+ if(working){
+  if(info.max_ammo){std::snprintf(text,sizeof text,"%d/%d",info.ammo,info.max_ammo);panel_text(art,text,left+room-panel_width(art,text),169,'W',room);}
+  draw_progress(left,184,46,info.remaining,info.total);
+  if(info.work==WorkKind::construction)return;  // The command card cancels it.
   const unsigned slots=info.work==WorkKind::training?5:1;
-  for(unsigned i=0;i<slots;++i){const auto c=ProductionPanel::cell(i);hud_edge({c.x,c.y,c.w,c.h});
-   const unsigned icon=i==0?info.work_icon:info.queue[i];
-   if(i==0 || i<info.queue_count)graphics.ui_image(engine.command_icon(icon),c.x+3,c.y+1,22.f/36,engine);
-   else {std::snprintf(text,sizeof text,"%u",i+1);panel_text(art,text,c.x+12,c.y+5,'B',12);}
+  for(unsigned i=0;i<slots;++i){
+   const auto c=ProductionPanel::cell(i);const unsigned icon=i==0?info.work_icon:info.queue[i];
+   if(i==0 || i<info.queue_count)graphics.ui_image(engine.command_icon(icon),c.x,c.y+1,.8f,engine);
+   else {std::snprintf(text,sizeof text,"%u",i+1);panel_text(art,text,c.x+11,c.y+8,'H',12);}
   }
- }else{
-  for(unsigned i=0;i<info.upgrade_count;++i){const auto c=HudLayout::upgrade(i);graphics.ui_image(engine.command_icon(info.upgrades[i].icon,info.upgrades[i].level>0),c.x,c.y,1,engine);
-   C2D_DrawRectSolid(c.x+24,c.y+22,0,12,12,C2D_Color32(0,0,0,255));
-   std::snprintf(text,sizeof text,"%d",info.upgrades[i].level);panel_text(art,text,c.x+27,c.y+22,'W',9);
-  }
-  if(info.carried_powerup && info.upgrade_count<4){const auto c=HudLayout::upgrade(info.upgrade_count);graphics.ui_image(engine.command_icon(info.carried_powerup),c.x,c.y,1,engine);panel_text(art,"Carry",c.x+2,c.y+22,'W',34);}
+  return;
  }
+ if(info.resource){std::snprintf(text,sizeof text,"Assigned workers: %d",info.assigned);panel_text(art,text,left,182,'W',room);return;}
+ if(info.space_total)return;                     // The passengers take the row.
+ if((info.max_energy || info.max_ammo) && (info.ground_weapon || info.air_weapon || info.kills)){
+  std::snprintf(text,sizeof text,"Kills: %d",info.kills);panel_text(art,text,left,182,'W',room);
+ }
+ auto badge=[&](HudLayout::Rect c,const char* value){
+  const int w=panel_width(art,value);
+  fill(c.x+c.w-w-4,c.y+22,w+4,12,ink::rgb(0));panel_text(art,value,c.x+c.w-w-2,c.y+22,'W',34);
+ };
+ unsigned slot=0;
+ for(;slot<info.upgrade_count && slot<4;++slot){
+  const auto c=HudLayout::upgrade(slot);
+  graphics.ui_image(engine.command_icon(info.upgrades[slot].icon,info.upgrades[slot].level>0),c.x,c.y,1,engine);
+  std::snprintf(text,sizeof text,"%d",info.upgrades[slot].level);badge(c,text);
+ }
+ if(info.carried_powerup && slot<4){const auto c=HudLayout::upgrade(slot);graphics.ui_image(engine.command_icon(info.carried_powerup),c.x,c.y,1,engine);badge(c,"Carry");}
 }
 }

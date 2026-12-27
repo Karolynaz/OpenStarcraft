@@ -539,3 +539,21 @@ cancels, and selection changes cancel stale targets. Native Scanner Sweep
 vision/energy/expiry and scouting/retreat fog transitions are ASan tested.
 See `nintendo3ds/reports/FOG_ABILITIES_VALIDATION.md` and emulator JSON for
 verified workflows, limits and the separate SD cursor delivery.
+
+### Mac parity and lower-screen rearrangement (2026-12-27)
+
+The lower screen now has the minimap and commands on top and unit information,
+clock and portrait below; see `nintendo3ds/CONTROLS.md` for coordinates. Copy
+`ui/hud*.bin`, `portraits/*-full.bin` and `audio/effects-all.bin/.json` to the
+console together with the new application.
+
+- Portraits play their complete original animations (`N-full.bin`).
+- Mission voices wait for each other (`include/radio_queue.h`), as on the Mac.
+- Space maps show the original stars (`parallax/star.spk`) through the holes
+  in the terrain; the texture is 64×128 RGB5A1. The SD terrain cache fallback
+  has no stars.
+- Placement shows a grid, the reason a site is refused, add-on room and free
+  geysers. Attacks draw a closing square on the minimap.
+- Not ported: reordering the production queue by dragging, asking allies for
+  help from the minimap, saved camera positions, stealing control groups,
+  rapid cast, weapon hover text and palette-cycled water and lava.

@@ -111,6 +111,10 @@ struct TerrainData {
     std::vector<std::uint16_t> map;
     std::vector<std::array<std::uint16_t,16>> megatiles;
     std::vector<std::array<std::uint8_t,64>> minitiles;
+    // Space maps: five layers of small stars behind the holes of the platform.
+    // Pictures sit in 8x8 cells of a 64x128 sheet.
+    struct Star {std::uint8_t layer,u,v,w,h;std::uint16_t x,y;};
+    std::vector<Star> stars;std::vector<std::uint16_t> star_sheet;
 
     std::uint16_t pixel(unsigned tile,unsigned x,unsigned y) const {
         const auto mini=megatiles[tile][(y/8)*4+x/8];
@@ -264,6 +268,7 @@ public:
     bool control(unsigned op,unsigned id,int x=0,int y=0);
     // Console portrait of whoever sends a mission message.
     SpriteView speaker_portrait(unsigned type) const;
+    int speaker_portrait_id(unsigned type) const;
     const UnitPolicy* policy(unsigned id)const;
     unsigned tasks(unsigned id)const;
 #endif

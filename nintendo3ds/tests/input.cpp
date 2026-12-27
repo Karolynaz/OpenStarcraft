@@ -10,5 +10,7 @@ int main(){
  for(unsigned i=0;i<9;++i){f={};if(i==0)f.x=true;if(i==1)f.y=true;if(i==2)f.l=f.a=true;if(i==3)f.l=f.b=true;if(i==4)f.l=f.x=true;if(i==5)f.l=f.y=true;if(i==6)f.r=f.x=true;if(i==7)f.r=f.y=true;if(i==8){f.l=f.r=f.r_pressed=true;}auto e=r.read(f,true,true);assert(e.action==InputAction::hotkey && e.slot==i);}
  f={};f.l=true;f.direction=2;f.time=1000000;assert(r.read(f).action==InputAction::store);f.l=false;f.r=true;assert(r.read(f).action==InputAction::recall);f.time+=200000;assert(r.read(f).center);f.r=false;assert(r.read(f).action==InputAction::none);
  f={};f.b=true;assert(r.read(f,true,true).action==InputAction::cancel);f={};f.a=true;assert(r.read(f,true,true).action==InputAction::confirm);
+ ShoulderChord chord;assert(!chord.read(true,false,false) && !chord.read(true,true,false) && chord.read(true,false,false) && !chord.read(false,false,false));
+ assert(!chord.read(true,true,false) && !chord.read(true,true,true) && !chord.read(false,true,false)); // SELECT changed the zoom.
  puts("World/catalogue chord precedence, nine fixed shortcuts, selection groups and double recall PASS");
 }

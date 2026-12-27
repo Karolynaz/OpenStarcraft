@@ -1,12 +1,11 @@
 # Lower HUD backgrounds
 
-Approved generated 320x240 race skins, 2026-11-06. These are the image_gen
-proposals accepted by the user, not the old four-panel arrangement.
-Geometry: Figma w51tTYajO6fKl2DkXjIS0M nodes 128:869 and 128:991.
+320x240 race frames, 2026-12-27: minimap and command card above, selection and
+portrait below. `source/*.webp` are the user's drawings; `tools/hud_frames.py`
+moves the post between the minimap and the card so that five icons fit, and
+scales them down.
 
-`tools/prepare_hud.py art/hud <private-original-SMK-directory> <private-stage>`
+`tools/prepare_hud.py art/hud <private-stage> [--portraits <original-SMK-directory>]`
 packs three separate 512x256 RGBA5551 atlas files. Only the selected human
 race's 256 KiB atlas is resident. Backgrounds, fixed 10px text and uniform
-12px key labels share that atlas. Original 60x56 portrait first frames are
-loaded on demand in the existing sprite cache; purchased portraits are not
-stored in this source-art directory.
+12px key labels share that atlas. Purchased portraits are not stored here.

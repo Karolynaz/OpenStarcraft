@@ -15,7 +15,7 @@ struct SaveMenu {
   mode=m;selected=top=0;list.scan(folder,inspect);
  }
  MenuPage page(int key,bool in_game)const{
-  MenuPage p;p.key=key;p.panel=Layer::board;p.rims=!in_game;p.title_y=33;
+  MenuPage p;p.key=key;p.panel=Layer::board;p.title_y=25;(void)in_game;
   p.title=mode==Mode::save?"Save Game":mode==Mode::replays?"Replays":"Saved Games";
   if(empty())p.line(mode==Mode::replays?"No replays yet":"No saved games",160,98,ink::light,0);
   for(int i=0;i<visible && top+i<int(list.slots.size());++i){
@@ -23,10 +23,10 @@ struct SaveMenu {
    // Replay files start with their own date, which the right column shows.
    const auto& n=s.name;
    const bool dated=n.size()>20 && n[4]=='-' && n[7]=='-' && n[10]==' ' && n[13]=='-' && n[16]=='-' && n[19]==' ';
-   auto& w=p.add(rows+i,Widget::row,{24,55+i*24,262,23},dated?n.substr(20):n,SaveSlots::when(s,"%m-%d %H:%M"));
+   auto& w=p.add(rows+i,Widget::row,{24,49+i*25,262,24},dated?n.substr(20):n,SaveSlots::when(s,"%m-%d %H:%M"));
    w.names.clear();w.active=top+i==selected;w.level=2;
   }
-  p.top=top;p.bar={294,55,175,visible,std::max(0,int(list.slots.size())-visible)};
+  p.top=top;p.bar={296,49,173,visible,std::max(0,int(list.slots.size())-visible)};
   if(mode==Mode::replays)p.buttons({{open,"Watch"},{cancel,"Cancel"}});
   else p.buttons({{left,mode==Mode::save?"New Save":"Replays"},{open,mode==Mode::save?"Overwrite":"Load"},{cancel,"Cancel"}});
   for(auto& w:p.items)if(w.id==open)w.enabled=slot() && (mode==Mode::save || slot()->available);

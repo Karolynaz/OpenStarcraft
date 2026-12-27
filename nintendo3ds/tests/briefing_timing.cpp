@@ -13,6 +13,6 @@ int main(){
  f.update_presentation(.1,false,true);assert(!f.briefing_done);
  f.update_presentation(.1,false);assert(f.briefing_done);
  f.replay_briefing();assert(!f.briefing_started && f.briefing_elapsed==0);
- f.activate(116);assert(f.briefing_loading && !f.play);f.update_presentation(.2,false);const auto first=f.briefing_slide();f.update_presentation(.2,false);assert(f.briefing_slide()>first && !f.play);f.update_presentation(.3,false);assert(f.play && f.briefing_slide()==1);
+ f.activate(Frontend::brief_start);assert(f.briefing_loading && !f.play);f.update_presentation(.2,false);const auto first=f.briefing_slide();f.update_presentation(.2,false);assert(f.briefing_slide()>first && !f.play);f.update_presentation(.3,false);assert(f.play && f.briefing_slide()==1);
  puts("Long utterance stays whole; subtitles wait for playback; voice end gates advance; replay and loading exit PASS");
 }

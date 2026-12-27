@@ -91,47 +91,15 @@ def legs(buttons,joints,t,d):
   pivot(x,d-1,7.4,14)
   cap(x,t+9,4.4,14)
 
-FOOT=(194,222)
-# One, two and three buttons share a row; the layer starts at y=184.
+FOOT=(192,218)
+# One, two and three buttons share a row; the layer starts at y=184. The
+# screen has no rim of its own, so the legs show down to its lower edge.
 legs([(104,216)],[(104,0,1),(216,1,0)],*FOOT);bake('footer1',320,56,184)
-legs([(42,154),(166,278)],[(160,1,1),(42,0,1),(278,1,0)],*FOOT);bake('footer2',320,56,184)
-legs([(14,104),(115,205),(216,306)],[(109.5,1,1),(210.5,1,1)],*FOOT);bake('footer3',320,56,184)
-
-# ---- Screen rim ------------------------------------------------------------
-def frame(W):
- H=240
- # Slim outer rails.
- for pts in ([(0,1.4),(W,1.4)],[(0,H-1.4),(W,H-1.4)],[(1.4,0),(1.4,H)],[(W-1.4,0),(W-1.4,H)]):
-  strip(pts,4.4,2,shadow,.3);strip(pts,2.6,3,iron,.5)
- for s in (0,1):
-  def X(x):return W-x if s else x
-  def P(points):return [(X(x),y) for x,y in points]
-  # Upper gusset, upper joint and the plate that leaves it along the edge.
-  poly(P([(0,0),(33,0),(28,6),(22,8),(8,22),(6,30),(0,35)]),6,3,shadow,1)
-  poly(P([(0,0),(29,0),(25,4),(18,6),(6,18),(4,26),(0,30)]),7.5,3,iron,1)
-  pivot(X(9),9,8,11)
-  cap(X(22),3.5,3.6,10)
-  strip(P([(26,2.2),(52,2.2),(56,3.6),(78,3.6),(82,2.2),(106,2.2)]),5,6,shadow,.6)
-  strip(P([(28,1.8),(53,1.8),(57,3.2),(77,3.2),(81,1.8),(104,1.8)]),3.2,8,iron,.7)
-  for i in range(4):strip([(X(60+i*4),1),(X(62+i*4),5)],1.5,10,rim,.2)
-  # Side clamps with their small hex bolts.
-  poly(P([(0,48),(3,50),(6,56),(6,70),(3,76),(0,78)]),6,3,shadow,.8)
-  poly(P([(0,51),(2.4,53),(4.6,58),(4.6,68),(2.4,73),(0,75)]),7.5,3,iron,.7)
-  cap(X(3),63,3.7,10)
-  for a,d in ((92,120),(126,146),(154,184)):
-   strip([(X(1.8),a),(X(1.8),d)],4.6,6,shadow,.5);strip([(X(1.6),a+2),(X(1.6),d-2)],3,7.6,iron if a!=126 else rim,.6)
-  cap(X(3),192,3.7,10)
-  # Lower joint.
-  poly(P([(0,204),(3,207),(6,219),(18,232),(30,235),(34,H),(0,H)]),6,3,shadow,1)
-  poly(P([(0,209),(2.6,211),(4.6,221),(17,235),(28,237),(30,H),(0,H)]),7.5,3,iron,.9)
-  pivot(X(8),H-8,6.4,11)
-  strip(P([(32,H-2),(60,H-2),(64,H-3.4),(84,H-3.4),(88,H-2),(118,H-2)]),4.6,6,shadow,.6)
-  strip(P([(34,H-1.7),(61,H-1.7),(65,H-3),(83,H-3),(87,H-1.7),(116,H-1.7)]),3,8,iron,.7)
-frame(320);bake('rim-bottom')
-frame(400);bake('rim-top',400)
+legs([(36,154),(166,284)],[(160,1,1),(36,0,1),(284,1,0)],*FOOT);bake('footer2',320,56,184)
+legs([(8,103),(113,207),(217,312)],[(108,1,1),(212,1,1)],*FOOT);bake('footer3',320,56,184)
 
 # ---- Windows ---------------------------------------------------------------
-L,R,T,D=14,306,24,186
+L,R,T,D=8,312,16,184
 def board(l=L,r=R,t=T,d=D):
  panel(l,t,r,d,navy);hang(l,1,t);hang(r,-1,t)
 board();bake('board')
@@ -157,9 +125,11 @@ def tabbed(first,count,top,left,right,bottom,rise=20,gap=12,widths=None):
   arm([(0,top+30),(0,top+54),(2,top+56),(2,top+68)],3.4,10)
   pivot(x,top+34,6.6,14)
   cap(x+side*2,top+68,4,14)
-tabbed(first=24,count=5,top=36,left=18,right=302,bottom=181);bake('options')
-tabbed(first=106,count=3,top=36,left=18,right=302,bottom=181);bake('lobby')
-tabbed(first=24,count=4,top=36,left=18,right=302,bottom=181,widths=(63,43,67,63));bake('results')
+# One tab as wide as the longest name; its neighbours are named beside it.
+tabbed(first=118,count=1,top=30,left=10,right=310,bottom=180,rise=22,widths=(84,));bake('options')
+tabbed(first=106,count=3,top=30,left=10,right=310,bottom=180,rise=22);bake('lobby')
+# The score table has the upper screen to itself.
+tabbed(first=34,count=4,top=66,left=14,right=386,bottom=224,widths=(77,55,84,80));bake('results',400)
 
 # Pause console, with the Mac side arms cut short by the screen edges.
 def console(cx,half,top,bottom):
@@ -183,9 +153,9 @@ def control(x,y,half,height):
   a=x+s*half
   brace([(a-s*12,y+1),(a-s*4,y+1),(a,y+5),(a,y+height-5),(a-s*4,y+height-1),(a-s*12,y+height-1)],2.3,9)
   cap(a,y+height/2,3.7,12)
-console(160,104,13,226);bake('pause')
+console(160,112,8,232);bake('pause')
 console(160,104,46,196);bake('end')
-console(200,168,18,222);bake('objectives',400)
+console(200,184,8,232);bake('objectives',400)
 console(160,78,92,148);bake('loading')
 # Confirmations and short messages: two of the pause buttons fit inside.
 console(160,126,52,190);bake('notice')
@@ -215,12 +185,11 @@ for race in 'tpz':
   seed=b.context.object;bulb=seed.data;bulb.materials.append(mat('Cyst',(.62,.19,.175),.21))
   for f in bulb.polygons:f.use_smooth=True
   b.data.objects.remove(seed,do_unlink=True)
- grid=mat('Standby',{'t':(.006,.009,.012),'p':(.026,.019,.003),'z':(.022,.004,.014)}[race])
  prong([(-10,162),(8,162),(19,172)])
  for x in (62,186):prong([(x,-10),(x,6),(x+8,14)])
  prong([(330,66),(314,66),(301,76)])
  for x,y in FACES:window(x-5,y-5,x+78,y+72,True)
- legs([(114,206),(218,310)],[(212,1,1)],204,230)
+ legs([(121,213)],[(219,1,0)],204,230)
  if race=='z':
   for x,y in FACES:
    strand([(x+u,y-5+v,k) for u,v,k in [(4,0,.05),(22,1,.8),(38,-1,1),(55,1,.6),(74,0,.05)]],2.2,flesh,17)

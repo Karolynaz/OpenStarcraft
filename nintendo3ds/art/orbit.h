@@ -8,8 +8,6 @@
 // installations and desktop data folders need no asset migration.
 #if defined(__APPLE__) && defined(OPENBW_ENABLE_UI)
 asm(".const\n.balign 8\n_orbit_pixels:\n.incbin \"../nintendo3ds/art/orbit.rgba5551\"\n.text");
-#elif defined(__3DS__)
-asm(".section .rodata\n.balign 8\n.global orbit_pixels\norbit_pixels:\n.incbin \"art/orbit.rgba5551\"\n.text");
 #endif
 extern "C" const unsigned short orbit_pixels[];
 namespace orbit {

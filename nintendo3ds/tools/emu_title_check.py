@@ -38,6 +38,9 @@ async def main():
             elif op == "combo":  # combo SELECT X: the second button while the first is held
                 task = asyncio.create_task(e.call("emulator_press_button", button=a[0], duration_ms=900))
                 await asyncio.sleep(.35); await e.press(a[1], 150); await task; await asyncio.sleep(.2)
+            elif op == "zoom":  # L + R + SELECT
+                held = [asyncio.create_task(e.call("emulator_press_button", button=b, duration_ms=1200)) for b in "LR"]
+                await asyncio.sleep(.5); await e.press("SELECT", 150); await asyncio.gather(*held); await asyncio.sleep(.3)
             elif op == "pad": await e.pad(a[0], int(a[1]) if len(a) > 1 else 600)
         await e.call("emulator_stop")
 asyncio.run(main())
