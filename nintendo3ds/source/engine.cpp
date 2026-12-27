@@ -1505,6 +1505,9 @@ PlacementView Engine::placement(Command kind,int x,int y) const {
     if(kind!=Command::depot && kind!=Command::barracks && kind!=Command::refinery)return {};
     return placement_unit(static_cast<unsigned>(kind==Command::depot?UnitTypes::Terran_Supply_Depot:kind==Command::refinery?UnitTypes::Terran_Refinery:UnitTypes::Terran_Barracks),x,y);
 }
+static const char* supply_note(race_t race){
+    return race==race_t::zerg?"Build more Overlords":race==race_t::protoss?"Build more Pylons":"Build more Supply Depots";
+}
 bool Engine::command(Command command, int x, int y, bool queue) {
     ++view_revision_;
     savegame::Writer::Guard record(impl_->journal,{frame(),savegame::command,int(command)|(queue?0x100:0),x,y});
@@ -1628,7 +1631,7 @@ bool Engine::command(Command command, int x, int y, bool queue) {
         auto* type = funcs.get_unit_type(funcs.unit_is(u, UnitTypes::Terran_Command_Center) ? UnitTypes::Terran_SCV : UnitTypes::Terran_Marine);
         if (!funcs.unit_can_build(u, type)) return fail("Building incomplete / queue full");
         if (!funcs.has_available_resources_for(0, type)) return fail("Not enough minerals / gas");
-        if (!funcs.has_available_supply_for(0, type)) return fail("Build more Supply Depots");
+        if (!funcs.has_available_supply_for(0, type)) return fail(supply_note(funcs.unit_race(type)));
         accepted = commands.action_train(0, type); message = "Unit added to training queue"; break;
     }
     case Command::depot:
@@ -1893,7 +1896,7 @@ bool Engine::perform(unsigned code,int x,int y) {
         if(!f.unit_can_build(u,type,nullptr,queue && impl_->desktop.enabled && kind==OptionKind::build))return fail("Requires prerequisites, addon, or free queue");
         if(!f.has_available_resources_for(0,type))return fail("Not enough minerals / gas");
         if(kind==OptionKind::train) {
-            if(!f.has_available_supply_for(0,type))return fail("Build more Supply Depots");
+            if(!f.has_available_supply_for(0,type))return fail(supply_note(f.unit_race(type)));
             ok=(f.unit_is_carrier(u) || f.unit_is_reaver(u))?a.action_train_fighter(0):a.action_train(0,type);
         } else if(kind==OptionKind::addon) {
             const auto pos=u->sprite->position-u->unit_type->placement_size/2+type->addon_position+type->placement_size/2;

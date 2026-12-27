@@ -1,4 +1,4 @@
-"""Cut the mission paintings of the Mac version into 160x96 pictures for the
+"""Cut the mission paintings of the Mac version into 200x120 pictures for the
 top screen (Pillow). Same crops as mac/tools/mission_cards.cpp. Each picture
 is a 256-colour palette and tiled indices, compressed with LZ11."""
 from pathlib import Path
@@ -7,7 +7,7 @@ import re
 from PIL import Image
 from pack_layers import MORTON, lz11
 
-W, H = 160, 96
+W, H = 200, 120
 port = Path(__file__).resolve().parents[1]
 mac = port.parent / 'mac'
 source = (mac / 'tools' / 'mission_cards.cpp').read_text()

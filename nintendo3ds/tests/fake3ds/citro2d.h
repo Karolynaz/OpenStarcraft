@@ -22,5 +22,6 @@ inline void C3D_AlphaBlend(unsigned,unsigned,unsigned,unsigned dst,unsigned,unsi
 inline void C3D_AlphaTest(bool enabled,unsigned,unsigned){fake::depth_state().alpha=enabled;}
 inline void C3D_DepthTest(bool enabled,unsigned,unsigned write){fake::depth_state().enabled=enabled;fake::depth_state().write=write;}
 inline unsigned C2D_Color32(unsigned r,unsigned g,unsigned b,unsigned a){return r|(g<<8)|(b<<16)|(a<<24);}
+enum C2D_TintMode{C2D_TintSolid,C2D_TintLuma};inline bool C2D_SetTintMode(C2D_TintMode){return true;}
 inline void C2D_PlainImageTint(C2D_ImageTint* t,unsigned c,float blend){t->color=c;t->blend=blend;}
 inline bool C2D_DrawImageAt(C2D_Image i,float x,float y,float depth,C2D_ImageTint* tint,float sx,float sy){auto& binding=fake::binding();if(binding.cached!=i.tex){binding.cached=i.tex;binding.bound=i.tex;}if(binding.check && binding.bound!=i.tex)++binding.stale;fake::draws.push_back({i.tex,*i.subtex,x,y,depth,sx,sy,tint?tint->color:0xff000000,tint?tint->blend:0,fake::depth_state().enabled,fake::depth_state().alpha,fake::depth_state().write,fake::depth_state().additive});return true;}

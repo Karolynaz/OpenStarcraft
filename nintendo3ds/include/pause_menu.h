@@ -6,10 +6,10 @@ namespace port3ds {
 // Windows of a running mission. The command card (catalogue) keeps its own
 // place in the HUD; everything else is a page of the shared menu model.
 struct PauseMenu {
- enum class Page {none,system,options,saves,alliances,mission,surrender,dev,ai_tests,scenarios,legacy,catalogue,result,notice};
+ enum class Page {none,system,options,saves,alliances,mission,surrender,leaving,dev,ai_tests,scenarios,legacy,catalogue,result,notice};
  enum Id {
   save=500,load,options_row,alliances_row,end_mission,resume,
-  restart=510,give_up,leave,previous,yes,
+  restart=510,give_up,leave,previous,yes,leave_now,
   ally=520,                          // plus the player number
   dev_first=530,rows=550,
   result_first=570,result_second,result_third,
@@ -31,7 +31,7 @@ struct PauseMenu {
  static Page back(Page p){
   switch(p){
   case Page::options:case Page::saves:case Page::alliances:case Page::mission:return Page::system;
-  case Page::surrender:return Page::mission;
+  case Page::surrender:case Page::leaving:return Page::mission;
   case Page::dev:return Page::options;
   case Page::ai_tests:case Page::scenarios:return Page::dev;
   case Page::legacy:return Page::scenarios;
@@ -66,20 +66,25 @@ struct PauseMenu {
    std::vector<std::pair<int,std::string>> list={{save,tr("Save Game","Įrašyti")},{load,tr("Load Game","Įkelti")},{options_row,tr("Options","Nustatymai")}};
    if(!c.players.empty())list.push_back({alliances_row,tr("Alliances","Sąjungos")});
    list.push_back({end_mission,tr("End Mission","Baigti misiją")});
-   list.push_back({resume,tr("Return to Game","Grįžti į žaidimą")});
+   list.push_back({resume,tr("Return (B)","Grįžti (B)")});
    stack(p,list);
-   p.items.back().active=true; // START, then A: back to the battle.
+   for(auto& w:p.items)w.active=w.id==options_row; // B or START returns to the battle.
    break;
   }
   case Page::mission:
    p.title=tr("End Mission","Baigti misiją");
-   stack(p,{{restart,tr("Restart Mission","Iš naujo")},{give_up,tr("Surrender","Pasiduoti")},{leave,tr("Exit to Title","Į pradžią")},{previous,tr("Previous Menu","Atgal")}});
-   p.items.back().active=true;
+   stack(p,{{restart,tr("Restart Mission","Iš naujo")},{give_up,tr("Surrender","Pasiduoti")},{leave,tr("Exit to Title","Į pradžią")},{previous,tr("Previous (B)","Atgal (B)")}});
+   for(auto& w:p.items)w.active=w.id==leave;
    break;
   case Page::surrender:
    p.panel=Layer::end;p.title=tr("Surrender?","Pasiduoti?");p.title_y=64;
    p.add(yes,Widget::control,{74,104,172,26},tr("Surrender","Pasiduoti"));
-   p.add(previous,Widget::control,{74,140,172,26},tr("Cancel","Atšaukti")).active=true;
+   p.add(previous,Widget::control,{74,140,172,26},tr("Cancel (B)","Atšaukti (B)")).active=true;
+   break;
+  case Page::leaving: // The battle is lost unless it has been saved.
+   p.panel=Layer::end;p.title=tr("Exit to Title?","Išeiti į pradžią?");p.title_y=64;
+   p.add(leave_now,Widget::control,{74,104,172,26},tr("Exit","Išeiti"));
+   p.add(previous,Widget::control,{74,140,172,26},tr("Cancel (B)","Atšaukti (B)")).active=true;
    break;
   case Page::alliances:{
    p.title=tr("Alliances","Sąjungos");
@@ -114,7 +119,7 @@ struct PauseMenu {
    if(page==Page::ai_tests)for(auto& t:ai_observer_tests)row(t.label);
    else for(auto& t:scenario_list(page==Page::legacy))row(t.first);
    if(page==Page::scenarios)row("More scenarios...");
-   p.buttons({{close,"Back"}});
+   p.buttons({{close,"Back (B)"}});
    break;
   }
   case Page::result:result_page(p,c);break;

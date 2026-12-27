@@ -6,15 +6,15 @@
 #include "menu_draw.h"
 namespace port3ds {
 // Lines that are wholly outside are skipped; partial ones are cut at the edge.
-inline void draw_speech(const SpeechText& speech,unsigned count,float offset,UiRect area,float step,float size,unsigned color,C2D_TextBuf text){
- clip_to(area,400);
+inline void draw_speech(const SpeechText& speech,float risen,UiRect area,float step,float size,unsigned color,C2D_TextBuf text){
+ const float bottom=area.y+area.h;
  for(int i=0;i<int(speech.lines.size());++i){
-  const float y=area.y+i*step-offset;
-  if(y+step<=area.y || y>=area.y+area.h)continue;
-  const auto line=speech.visible(i,count);
-  if(!line.empty())ui_text(text,line.c_str(),area.x,y,size,color);
+  const float y=bottom-risen+i*step;
+  // Lines come and go whole, fading over their own height at both edges.
+  const float seen=std::min({1.f,(y+step-area.y)/step,(bottom-y)/step});
+  if(seen<=.02f || speech.lines[i].empty())continue;
+  ui_text(text,speech.lines[i].c_str(),area.x,y,size,(color&0xffffffu)|unsigned(seen*255)<<24);
  }
- clip_off();
 }
 inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf text,bool loading=false){
  const auto green=C2D_Color32(104,205,68,255),white=C2D_Color32(183,185,241,255);
@@ -22,8 +22,7 @@ inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf tex
   art.story_top();
   const float shade=f.story_shade();
   if(shade>0)C2D_DrawRectSolid(0,0,0,400,240,C2D_Color32(0,0,0,u8(185*shade)));
-  draw_speech(f.story_text,f.story_typing()?f.story_text.shown(f.story_time,Frontend::story_pace):f.story_text.words,f.story_offset(),
-   {18,18,376,int(Frontend::story_view_height)},Frontend::story_line_height,Frontend::story_font,green,text);
+  draw_speech(f.story_text,f.story_offset(),{18,18,376,int(Frontend::story_view_height)},Frontend::story_line_height,Frontend::story_font,green,text);
   return;
  }
  if(loading)art.shot();else art.briefing_top();
@@ -34,9 +33,8 @@ inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf tex
  if(loading || f.briefing_loading){menu_art().label({area.x,area.y,area.w,18},"Mission Objectives",ink::heading);ui_limited(text,f.objectives.c_str(),area.x,area.y+28,.56f,area.w,8,white);}
  else if(!f.briefing_ready())return;
  else if(!f.briefing_text.empty()){
-  constexpr float step=Frontend::briefing_font*30;const int rows=int(area.h/step);const float pace=f.briefing_pace();
-  draw_speech(f.briefing_text,f.briefing_text.shown(std::min(f.briefing_shown_time,1e5f),pace),f.briefing_text.scroll(std::min(f.briefing_shown_time,1e5f),pace,rows)*step,
-   {area.x,area.y,area.w+8,int(rows*step)},step,Frontend::briefing_font,white,text);
+  constexpr float step=Frontend::briefing_font*30;
+  draw_speech(f.briefing_text,f.briefing_rise()*step,area,step,Frontend::briefing_font,white,text);
  }
 }
 inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,C2D_TextBuf text,MenuAnimation& animation,unsigned tick){
@@ -45,7 +43,9 @@ inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,C2D_TextBuf 
   art.story_bottom();
   SpeechText place;place.wrap(f.location,288,[](const char* line){return ui_width(text_scratch(),line,.62f);});
   const float y=232-std::min(12u,unsigned(place.lines.size()))*18.6f;
-  for(unsigned i=0;i<place.lines.size() && i<12;++i)ui_text(text,place.lines[i].c_str(),16,y+i*18.6f,.62f,green);
+  // A dark edge keeps the letters clear of bright planets.
+  for(int pass=0;pass<5;++pass)for(unsigned i=0;i<place.lines.size() && i<12;++i)
+   ui_text(text,place.lines[i].c_str(),16+(pass<4?pass%2*2-1:0),y+i*18.6f+(pass<4?pass/2*2-1:0),.62f,pass<4?ink::rgb(0):green);
   return;
  }
  art.room(f,animation,tick);
@@ -66,7 +66,7 @@ inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,C2D_TextBuf 
   metal.caption(r,"Start",f.ui.hover==Frontend::brief_start);
  }
  auto cancel=BriefingLayout::cancel();cancel.y+=int(60*slide);
- metal.caption(cancel,"Cancel",f.ui.hover==Frontend::brief_back);
+ metal.caption(cancel,"Cancel (B)",f.ui.hover==Frontend::brief_back);
  if(f.briefing_ready()){
   const auto active=f.briefing_slot();
   if(f.briefing_speaking && active<4){const auto r=BriefingLayout::face(active);chamfer({r.x-1,r.y-1,r.w+2,r.h+2},4,ink::bright);}
@@ -159,10 +159,10 @@ inline void draw_frontend_top(const Frontend& f,UiArt& art,C2D_TextBuf text){
   else ui_text(text,"No saved games",200,105,.52f,ink::light,true);
  }else if(dialog==D::campaign_missions && f.mission_count()){
   const unsigned id=f.mission_choices[f.mission_row];
-  if(f.picture)f.picture(id,UiRect{120,28,160,96});
-  chamfer({119,27,162,98},1,ink::red);
-  if(!metal.type(campaign::missions[id].title,36,132,ink::hot))ui_text(text,campaign::missions[id].title,36,132,.52f,ink::hot);
-  body(orbit::synopsis(id),36,154,328,4,ink::light,.46f);
+  if(f.picture)f.picture(id,UiRect{100,26,200,120});
+  chamfer({99,25,202,122},1,ink::red);
+  if(!metal.type(campaign::missions[id].title,36,154,ink::hot))ui_text(text,campaign::missions[id].title,36,154,.52f,ink::hot);
+  body(orbit::synopsis(id),36,175,328,3,ink::light,.46f);
  }else if(f.briefing_page<f.briefing.size())
   ui_limited(text,f.briefing[f.briefing_page].c_str(),36,30,Frontend::briefing_font,328,10,C2D_Color32(183,185,241,255));
  C2D_ViewReset();

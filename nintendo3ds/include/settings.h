@@ -147,7 +147,7 @@ public:
    auto next=[&](int i,int step){while(i>=0 && i<int(list.size()) && list[i].heading)i+=step;return i>=0 && i<int(list.size())?first+list[i].key:-1;};
    int last=top_,h=0;while(last<int(list.size()) && h+height(last)<=view)h+=height(last++);
    p.above=next(top_-1,-1);p.below=next(last,1);
-   p.top=top_;p.bar={right-6,first_y,first_y+view,7,last_top()};
+   p.top=top_;p.bar={right-6,first_y+6,first_y+view-6,7,last_top()};
   }else if(tab_==1){
    slider(speed,44,tr("Game Speed","Žaidimo greitis"),Settings::speed_name(s.speed),s.speed,6);
    slider(pointer,88,tr("Pointer Speed","Žymeklio greitis"),std::to_string(s.pointer+1),s.pointer,6);
@@ -171,7 +171,7 @@ public:
     p.add(developer,Widget::field,{right-126,134,126,24},"",tr("Developer...","Kūrėjui..."));
    }
   }
-  p.buttons({{defaults,tr("Default","Pradiniai")},{ok,tr("OK","Gerai")},{cancel,tr("Cancel","Atšaukti")}});
+  p.buttons({{defaults,tr("Default","Pradiniai")},{ok,tr("OK","Gerai")},{cancel,tr("Cancel (B)","Atšaukti (B)")}});
   return p;
  }
  Result act(Settings& s,MenuAction a){

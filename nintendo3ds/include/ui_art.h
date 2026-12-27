@@ -15,14 +15,14 @@ class UiArt {
  std::vector<Entry> entries_;std::vector<C3D_Tex> pages_;unsigned width_=0,height_=0;
  std::array<std::array<const Entry*,128>,4> glyphs_{};
  std::array<std::array<const Entry*,9>,2> command_badges_{};
- static unsigned glyph_color(char color){return color=='W' || color=='H'?0:color=='G'?1:color=='B'?2:3;}
+ static unsigned glyph_color(char color){return color=='W' || color=='H' || color=='Y'?0:color=='G'?1:color=='B'?2:3;}
  const Entry* glyph(unsigned char code,char color) const {
   return code<128?glyphs_[glyph_color(color)][code]:nullptr;
  }
- bool draw_entry(const Entry& e,float x,float y,float sx,float sy,float brightness){
+ bool draw_entry(const Entry& e,float x,float y,float sx,float sy,float brightness,const C2D_ImageTint* colour=nullptr){
   Tex3DS_SubTexture sub={static_cast<u16>(e.w),static_cast<u16>(e.h),e.x/float(width_),1-e.y/float(height_),
                        (e.x+e.w)/float(width_),1-(e.y+e.h)/float(height_)};
-  C2D_ImageTint tint;C2D_PlainImageTint(&tint,C2D_Color32(0,0,0,255),1-brightness);
+  C2D_ImageTint tint;C2D_PlainImageTint(&tint,C2D_Color32(0,0,0,255),1-brightness);if(colour){tint=*colour;brightness=0;}
   return C2D_DrawImageAt({&pages_[e.page],&sub},x,y,0,brightness<1?&tint:nullptr,sx,sy);
  }
  const Entry* find(const char* name)const{
@@ -72,7 +72,11 @@ public:
   const auto* entry=glyph(code,color);return entry?entry->w:0;
  }
  void draw_glyph(unsigned char code,char color,float x,float y){
-  if(const auto* entry=glyph(code,color))draw_entry(*entry,x,y,1,1,color=='H'?.5f:1);
+  const auto* entry=glyph(code,color);if(!entry)return;
+  if(color!='Y'){draw_entry(*entry,x,y,1,1,color=='H'?.5f:1);return;}
+  // Names of units: gold over the shades of the white letters.
+  C2D_ImageTint tint;C2D_PlainImageTint(&tint,C2D_Color32(255,222,72,255),1);
+  C2D_SetTintMode(C2D_TintLuma);draw_entry(*entry,x,y,1,1,1,&tint);C2D_SetTintMode(C2D_TintSolid);
  }
  bool draw(const char* name,float x,float y,float sx=1,float sy=1,float brightness=1){
   const auto* entry=find(name);

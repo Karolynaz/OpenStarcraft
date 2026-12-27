@@ -20,7 +20,8 @@ public:
   enum Kind : unsigned char {ring,disc,bar,label,line,field,area,frame} kind;
   int x,y,w,h;unsigned color;std::string text;
  };
- struct Notice {std::string title;int x,y;std::uint64_t until;};
+ // quiet: heard and marked on the minimap, never written on the battlefield.
+ struct Notice {std::string title;int x,y;std::uint64_t until;bool quiet=false;};
  struct Cue {bool automatic=false;int cooldown=0,peak=0;}; // Milliseconds.
  struct Counts {unsigned idle_workers=0,idle_army=0,idle_production=0,busy_production=0,producers=0;int workers=0,army=0;};
  explicit Tactics(Engine&);

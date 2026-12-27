@@ -22,10 +22,10 @@ class MissionArt {
    C3D_FrameSync();
    if(!card_.data && !C3D_TexInit(&card_,256,128,GPU_RGB565))return;
    Lz11Reader in(mission_card_data+c.offset,c.size);
-   u16 palette[256];std::uint8_t row[160*8];
+   u16 palette[256];std::uint8_t row[200*8];
    if(in.read(reinterpret_cast<std::uint8_t*>(palette),sizeof palette)!=sizeof palette)return;
    auto* out=static_cast<u16*>(card_.data);
-   for(unsigned y=0;y<96;y+=8,out+=256*8){
+   for(unsigned y=0;y<120;y+=8,out+=256*8){
     if(in.read(row,sizeof row)!=sizeof row)return;
     for(unsigned i=0;i<sizeof row;++i)out[i]=palette[row[i]];
    }
@@ -44,10 +44,10 @@ public:
  }
  void draw(int x,int y){
   if(kind_==card){
-   Tex3DS_SubTexture sub={160,96,0,1,160.f/256,1-96.f/128};
+   Tex3DS_SubTexture sub={200,120,0,1,200.f/256,1-120.f/128};
    C2D_DrawImageAt({&card_,&sub},x,y,0,nullptr,1,1);
   }else if(kind_==shot){
-   unsigned w=256,h=128;shot_.size("shot",w,h);shot_.draw("shot",x,y,160.f/w,96.f/h);
+   unsigned w=256,h=128;shot_.size("shot",w,h);shot_.draw("shot",x,y,200.f/w,120.f/h);
   }
  }
 };

@@ -36,8 +36,8 @@ inline void draw_widget(const Widget& w,bool lit,C2D_TextBuf text,bool large=tru
  case Widget::row:
   if(w.active || lit)field(r,w.active,lit);
   if(w.level==2){ // Saves: name and date, then the mission.
-   ui_limited(text,w.label.c_str(),r.x+7,r.y+4,.46f,r.w-(w.value.empty()?14:98),1,w.active?ink::hot:lit?ink::rgb(0xd5e5ff):ink::rgb(0xb5ccf7));
-   if(!w.value.empty()){const float width=ui_width(text_scratch(),w.value.c_str(),.42f);ui_text(text,w.value.c_str(),r.x+r.w-7-width,r.y+5,.42f,w.active?ink::rgb(0xbaff67):ink::rgb(0xf0f4ff));}
+   ui_limited(text,w.label.c_str(),r.x+7,r.y+4,.46f,r.w-(w.value.empty()?14:98),1,w.dim?(w.active?ink::light:ink::off):w.active?ink::hot:lit?ink::rgb(0xd5e5ff):ink::rgb(0xb5ccf7));
+   if(!w.value.empty()){const float width=ui_width(text_scratch(),w.value.c_str(),.42f);ui_text(text,w.value.c_str(),r.x+r.w-7-width,r.y+5,.42f,w.dim?(w.active?ink::light:ink::off):w.active?ink::rgb(0xbaff67):ink::rgb(0xf0f4ff));}
   }else if(w.level==3){ // Missions: number and name in two columns.
    const auto color=w.active?ink::hot:lit?ink::rgb(0xd5e5ff):ink::rgb(0xb5ccf7);
    ui_text(text,w.label.c_str(),r.x+7,r.y+(r.h-14)/2,.46f,color);
@@ -98,7 +98,7 @@ inline void draw_selector(const MenuPage& p){
   chevron(right?x+all-3:x+3,middle,right,ink::arrow,5);
  }
 }
-// Panel and contents move together; the footer comes from the lower edge.
+// Panel and contents move together; the footer has a motion of its own.
 template<class Extra> void draw_menu(const MenuUi& ui,C2D_TextBuf text,Extra extra){
  const auto& p=ui.shown();
  if(!p.key)return;
@@ -123,13 +123,20 @@ template<class Extra> void draw_menu(const MenuUi& ui,C2D_TextBuf text,Extra ext
  draw_scroll(p.bar,p.top);
  C2D_ViewReset();
  if(p.footer!=Layer::count){
-  metal.draw(p.footer,0,184+int(drop));
-  C2D_ViewTranslate(0,int(drop));
+  // Separate buttons come from their own sides, a joined row from below.
+  const bool apart=p.footer==Layer::footer2;
+  const auto place=[&](bool right){return apart?UiRect{int(170*slide)*(right?1:-1),0,0,0}:UiRect{0,int(drop),0,0};};
+  if(!apart)metal.draw(p.footer,0,184+int(drop));
+  else for(auto& w:p.items)if(w.kind==Widget::button){const bool right=w.box.x>=160;metal.draw(p.footer,place(right).x,184,{right?160:0,0,160,240});}
   // Neighbours keep one letter size: the small one when any label needs it.
   bool large=true;
   for(auto& w:p.items)if(w.kind==Widget::button && MenuArt::width(w.label.c_str())>w.box.w-14)large=false;
-  for(auto& w:p.items)if(w.kind==Widget::button)draw_widget(w,ui.phase!=MenuUi::leaving && w.id==hover,text,large);
-  C2D_ViewReset();
+  for(auto& w:p.items)if(w.kind==Widget::button){
+   const auto at=place(w.box.x>=160);
+   C2D_ViewTranslate(at.x,at.y);
+   draw_widget(w,ui.phase!=MenuUi::leaving && w.id==hover,text,large);
+   C2D_ViewReset();
+  }
  }
  if(ui.popup>=0)draw_popup(ui,text);
 }

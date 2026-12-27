@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 namespace port3ds {
-// Prose that arrives word by word. Lines are wrapped before anything is
+// Prose that arrives word by word in the battle, by rising lines elsewhere. Lines are wrapped before anything is
 // shown, so a word never jumps; once the area is full it scrolls line by line.
 struct SpeechText {
  std::vector<std::string> lines;
@@ -45,6 +45,11 @@ struct SpeechText {
   const int before=line(starts[at]);
   const float part=std::min(1.f,std::max(0.f,(time-starts[at]*interval)/std::min(.26f,interval)));
   return above(before)+(above(at)-above(before))*part;
+ }
+ // Whole lines moving up from the lower edge while the words are spoken.
+ float crawl(float time,float interval)const{
+  const float n=float(lines.size());
+  return n<1?0:1+n*std::min(1.f,std::max(0.f,time)/std::max(.001f,words*interval));
  }
  std::string visible(int index,unsigned count)const{
   const auto& s=lines[index];

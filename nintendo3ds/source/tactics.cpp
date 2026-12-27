@@ -252,14 +252,14 @@ struct Tactics::Impl {
  }
 
  // ---- Overlays ------------------------------------------------------------
- void notify(std::string title,xy pos){
-  notices.insert(notices.begin(),Notice{std::move(title),pos.x,pos.y,now+5200000});
+ void notify(std::string title,xy pos,bool quiet=false){
+  notices.insert(notices.begin(),Notice{std::move(title),pos.x,pos.y,now+5200000,quiet});
   if(notices.size()>8)notices.pop_back();
   event_index=0;
  }
  void events(){
   const auto alert=engine.latest_alert();
-  if(alert.frame && alert.frame!=attack_seen){attack_seen=alert.frame;notify("Under attack",{alert.x,alert.y});}
+  if(alert.frame && alert.frame!=attack_seen){attack_seen=alert.frame;notify("Under attack",{alert.x,alert.y},true);}
   if(engine.frame()%6)return;
   if(tracked.empty())tracked.resize(E::unit_capacity);
   unit_t* base=nullptr;
@@ -502,7 +502,7 @@ bool Tactics::next_base(int& x,int& y){
 bool Tactics::next_event(int& x,int& y){
  auto& m=*impl_;if(m.notices.empty())return false;
  if(m.now-m.event_at>1600000)m.event_index=0;
- const auto& n=m.notices[m.event_index++%m.notices.size()];m.event_at=m.now;x=n.x;y=n.y;m.say(n.title);return true;
+ const auto& n=m.notices[m.event_index++%m.notices.size()];m.event_at=m.now;x=n.x;y=n.y;if(!n.quiet)m.say(n.title);return true;
 }
 bool Tactics::shared_production()const{return impl_->shared();}
 unsigned Tactics::production(MenuOption* out,unsigned capacity){

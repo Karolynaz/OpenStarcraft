@@ -721,10 +721,6 @@ int main() {
                 view.cursor_x=controls.cursor_x;view.cursor_y=controls.cursor_y;view.auto_camera=auto_camera;return view;
             };
             const u64 unix_time=osGetTime()/1000-2208988800ULL;
-            auto save_as=[&](const std::string& path,const std::string& name){
-                const bool ok=engine.save_game(path.c_str(),save_view(),unix_time);
-                pause.notice("Save Game",ok?"Saved: "+name:engine.error(),ok?Menu::none:Menu::system);
-            };
             auto save_replay=[&]{
                 const auto id=port3ds::campaign::index(scenario);
                 const auto state=engine.snapshot(false,false);
@@ -778,11 +774,15 @@ int main() {
                 case Menu::mission:
                     if(id==Pause::restart){pending_load=true;pending_restore=false;menu=Menu::none;action="Restarting...";}
                     else if(id==Pause::give_up)menu=Menu::surrender;
-                    else if(id==Pause::leave){return_custom=true;exit_requested=true;}
+                    else if(id==Pause::leave)menu=Menu::leaving;
                     else menu=Menu::system;
                     return;
                 case Menu::surrender:
                     if(id==Pause::yes){if(engine.surrender())menu=Menu::none;else {return_custom=true;exit_requested=true;}}
+                    else menu=Menu::mission;
+                    return;
+                case Menu::leaving:
+                    if(id==Pause::leave_now){return_custom=true;exit_requested=true;}
                     else menu=Menu::mission;
                     return;
                 case Menu::alliances:
@@ -793,19 +793,17 @@ int main() {
                     using Mode=port3ds::SaveMenu::Mode;
                     const int button=pause.saves.act(a);const auto* slot=pause.saves.slot();
                     if(button==port3ds::SaveMenu::cancel)menu_back();
-                    else if(button==port3ds::SaveMenu::left && pause.saves.mode==Mode::load)open_saves(Mode::replays);
-                    else if(button==port3ds::SaveMenu::left){
-                        const auto id=port3ds::campaign::index(scenario);
-                        std::string name=(id<port3ds::campaign::count?port3ds::campaign::missions[id].title:std::string(port3ds::Frontend::race_name(engine.snapshot(false,false).human_race))+" game")+" "+port3ds::elapsed_time(engine.frame()).substr(1);
-                        name=port3ds::SaveSlots::file_name([&]{for(auto& c:name)if(c==':')c='.';return name;}());
-                        if(!ask("Name of the save",name,40))return;
-                        name=port3ds::SaveSlots::file_name(name);
-                        if(!name.empty())save_as(saves_folder+name+".ob3",name);
-                    }else if(button==port3ds::SaveMenu::open && slot){
+                    else if(button==port3ds::SaveMenu::left)open_saves(Mode::replays);
+                    else if(button==port3ds::SaveMenu::open && slot){
                         if(pause.saves.mode==Mode::save){
-                            auto path=slot->path;if(path.size()>4 && !path.compare(path.size()-4,4,".bak"))path.resize(path.size()-4);
-                            save_as(path,slot->name);
-                        }else if(slot->available){
+                            // An empty place starts with an empty name, a used one with its own.
+                            std::string name=slot->empty?"":slot->name;
+                            if(!ask("Name of the save",name,40))return;
+                            const auto stored=pause.saves.list.store(saves_folder,std::size_t(pause.saves.selected),name,
+                                [&](const std::string& path){return engine.save_game(path.c_str(),save_view(),unix_time);});
+                            pause.notice("Save Game",stored.empty()?engine.error():"Saved: "+stored,stored.empty()?Menu::saves:Menu::none);
+                        }else if(!slot->available)pause.notice("Load Game",slot->error,Menu::saves);
+                        else{
                             const std::string path=slot->path;char problem[192]{};port3ds::SaveInfo info;
                             if(!port3ds::Engine::inspect_save_header(path.c_str(),info,problem,sizeof problem)){pause.notice("Load Game",problem);return;}
                             restore_path=path;restore_info=info;scenario=info.scenario;launch_scenario=int(scenario);match_setup=info.setup;
@@ -1394,7 +1392,7 @@ int main() {
                 port3ds::draw_resources(engine,graphics,hud_buf,amounts,supply);
             }
             if(!watching && dim<=0){
-                if(!talking)port3ds::draw_management(tactics,engine,graphics,hud_buf);
+                port3ds::draw_management(tactics,engine,graphics,hud_buf,talking?66:3);
                 if(options.gameplay[port3ds::Gameplay::Alerts])port3ds::draw_notices(tactics,now,hud_buf);
             }
             if(!pending_load && engine.ready() && dim<=0){

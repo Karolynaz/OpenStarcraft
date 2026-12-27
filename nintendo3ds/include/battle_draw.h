@@ -121,14 +121,15 @@ inline void draw_tip(const Tactics::Tip& tip,Graphics& graphics,const Engine& en
  }
  if(hint)ui_text(text,hint,x+8,at,.4f,ink::value);
 }
-// Idle workers, production and army on the right; control groups on the left.
-inline void draw_management(const Tactics& tactics,const Engine& engine,Graphics& graphics,C2D_TextBuf text){
+// Idle workers, production and army in the upper left corner, or under the
+// portrait of a speaker; control groups at the lower edge.
+inline void draw_management(const Tactics& tactics,const Engine& engine,Graphics& graphics,C2D_TextBuf text,int top=3){
  const auto& g=tactics.gameplay();const auto& c=tactics.counts();
- int right=396;
+ int left=4;
  auto add=[&](const std::string& s,unsigned color,int icon=-1){
-  const int w=int(ui_width(text_scratch(),s.c_str(),.42f))+4+(icon>=0?14:0);right-=w;
-  if(icon>=0)graphics.ui_image(engine.command_icon(unsigned(icon)),right+2,225,.32f,engine);
-  shadow_text(text,s.c_str(),right+2+(icon>=0?14:0),224,.42f,color);right-=8;
+  if(icon>=0){graphics.ui_image(engine.command_icon(unsigned(icon)),left,top+1,.36f,engine);left+=16;}
+  shadow_text(text,s.c_str(),left,top,.46f,color);
+  left+=int(ui_width(text_scratch(),s.c_str(),.46f))+10;
  };
  const auto yellow=ink::rgb(0xf0d050),normal=ink::rgb(0xc1c6f6);
  const unsigned race=engine.snapshot(false,false).human_race;
@@ -154,6 +155,7 @@ inline void draw_notices(const Tactics& tactics,std::uint64_t now,C2D_TextBuf te
  int y=203;unsigned i=0;
  for(auto& n:tactics.notices()){
   if(i==3 || now>=n.until)break;
+  if(n.quiet)continue;
   const int w=std::min(200,int(ui_width(text_scratch(),n.title.c_str(),.44f))+15);
   fill(4,y,w,15,ink::rgb(0x060b17));fill(4,y,2,15,i?ink::rgb(0x5978ae):ink::rgb(0xedb842));
   ui_limited(text,n.title.c_str(),11,y+1,.44f,w-10,1,ink::rgb(0xc1c6f6));y-=17;++i;
@@ -167,14 +169,18 @@ inline void draw_cue(const Tactics::Cue& cue,int x,int y,int w,int h,C2D_TextBuf
  fill(x,y+h-part,w,part,ink::rgb(0x071328,142));
  ui_text(text,std::to_string((cue.cooldown+999)/1000).c_str(),x+w/2.f,y+h/2.f-8,.5f,ink::rgb(0xffffff),true);
 }
-// Minerals, gas and supply, as tall as the notes at the lower edge.
+// Minerals, gas and supply against the right edge. Room is kept by the number
+// of digits, so the row does not tremble while the values run.
 inline void draw_resources(const Engine& engine,Graphics& graphics,C2D_TextBuf text,const int* values,const char* supply){
  constexpr float size=.46f;
- for(int i=0;i<3;++i){
-  const float x=400-6-64*float(3-i);
+ float right=397;
+ for(int i=2;i>=0;--i){
   const std::string value=i==2?std::string(supply):std::to_string(values[i]);
-  graphics.ui_image(engine.resource_icon(unsigned(i)),x,4,1,engine);
-  shadow_text(text,value.c_str(),x+17,3,std::min(size,size*46/std::max(1.f,ui_width(text_scratch(),value.c_str(),size))),ink::rgb(0x50ff50));
+  std::string room=value;for(char& c:room)if(c>='0' && c<='9')c='0';
+  const float x=std::floor(right-std::max(ui_width(text_scratch(),room.c_str(),size),ui_width(text_scratch(),value.c_str(),size)));
+  shadow_text(text,value.c_str(),x,3,size,ink::rgb(0x50ff50));
+  graphics.ui_image(engine.resource_icon(unsigned(i)),x-17,4,1,engine);
+  right=x-17-9;
  }
 }
 // A mission message or a tip: the speaker in the upper left corner and white

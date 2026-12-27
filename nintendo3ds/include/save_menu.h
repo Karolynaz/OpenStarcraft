@@ -13,6 +13,11 @@ struct SaveMenu {
  const SaveSlots::Slot* slot()const{return selected<int(list.slots.size())?&list.slots[selected]:nullptr;}
  template<class Inspect> void begin(Mode m,const std::string& folder,Inspect inspect){
   mode=m;selected=top=0;list.scan(folder,inspect);
+  if(m!=Mode::save)return;
+  // Every place can be chosen; the highlight starts on the latest save.
+  list.arrange(folder);
+  for(int i=1;i<int(list.slots.size());++i)if(list.slots[i].stamp>list.slots[selected].stamp)selected=i;
+  top=std::max(0,selected-visible+1);
  }
  MenuPage page(int key,bool in_game)const{
   MenuPage p;p.key=key;p.panel=Layer::board;p.title_y=25;(void)in_game;
@@ -23,13 +28,14 @@ struct SaveMenu {
    // Replay files start with their own date, which the right column shows.
    const auto& n=s.name;
    const bool dated=n.size()>20 && n[4]=='-' && n[7]=='-' && n[10]==' ' && n[13]=='-' && n[16]=='-' && n[19]==' ';
-   auto& w=p.add(rows+i,Widget::row,{24,49+i*25,262,24},dated?n.substr(20):n,SaveSlots::when(s,"%m-%d %H:%M"));
-   w.names.clear();w.active=top+i==selected;w.level=2;
+   auto& w=p.add(rows+i,Widget::row,{24,49+i*25,262,24},dated?n.substr(20):n,s.empty?"Empty":SaveSlots::when(s,"%m-%d %H:%M"));
+   w.names.clear();w.active=top+i==selected;w.level=2;w.dim=s.empty || (!s.available && mode!=Mode::save);
   }
-  p.top=top;p.bar={296,49,173,visible,std::max(0,int(list.slots.size())-visible)};
-  if(mode==Mode::replays)p.buttons({{open,"Watch"},{cancel,"Cancel"}});
-  else p.buttons({{left,mode==Mode::save?"New Save":"Replays"},{open,mode==Mode::save?"Overwrite":"Load"},{cancel,"Cancel"}});
-  for(auto& w:p.items)if(w.id==open)w.enabled=slot() && (mode==Mode::save || slot()->available);
+  p.top=top;p.bar={296,56,166,visible,std::max(0,int(list.slots.size())-visible)};
+  // A opens the highlighted entry, so only saving has a button for it.
+  if(mode==Mode::save)p.buttons({{open,"Save"},{cancel,"Cancel (B)"}});
+  else if(mode==Mode::load)p.buttons({{left,"Watch Replays"},{cancel,"Cancel (B)"}});
+  else p.buttons({{cancel,"Cancel (B)"}});
   return p;
  }
  void follow(int id){if(id>=rows && id<rows+visible && top+id-rows<int(list.slots.size()))selected=top+id-rows;}

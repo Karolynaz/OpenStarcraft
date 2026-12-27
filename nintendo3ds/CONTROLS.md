@@ -127,10 +127,11 @@ on exit. Both screens dim while the game is paused.
 
 ## Saves and replays
 
-START -> Save Game lists every save under `3ds/openbw/saves/`. New Save asks
-for a name; Overwrite replaces the highlighted one. START -> Load Game or
-Load Saved on the title opens the same list, and Replays there shows the
-matches kept in `3ds/openbw/replays/`. Save Replay is on the results screen
+START -> Save Game shows ten numbered places; unused ones are grey. A or Save
+opens the keyboard with the old name of a used place, and confirming it saves
+there. START -> Load Game or Load on the title lists the saves in
+`3ds/openbw/saves/`: A loads the highlighted one. Watch Replays shows the
+matches kept in `3ds/openbw/replays/`, and A plays one. Save Replay is on the results screen
 (X after a lost mission); Options can also save every match automatically.
 Loading tries the `.bak` file if the save itself fails validation.
 

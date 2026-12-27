@@ -25,6 +25,7 @@ struct Widget {
  std::string label,value;
  bool enabled=true,active=false;
  bool keys=true; // false: an indicator that only the stylus can press.
+ bool dim=false; // A list entry that is empty or cannot be opened.
  int level=0,steps=0;
  std::vector<std::string> names; // Choices of a drop-down field.
 };
@@ -57,12 +58,13 @@ struct MenuPage {
  }
  // Geometry of the rendered layers; see TABS and FOOTERS in tools/menu_layers.py.
  static UiRect footer_box(unsigned i,unsigned count){
-  static const int spans[3][3][2]={{{104,216},{0,0},{0,0}},{{36,154},{166,284},{0,0}},{{8,103},{113,207},{217,312}}};
-  const auto& s=spans[count-1][i];return {s[0],192,s[1]-s[0],26};
+  static const int spans[2][3][2]={{{10,142},{178,310},{0,0}},{{8,103},{113,207},{217,312}}};
+  const auto& s=spans[count>2][count==1?1:i];return {s[0],192,s[1]-s[0],26};
  }
+ // Two buttons stand apart, each on its own leg; a single one is the right one.
  void buttons(std::initializer_list<std::pair<int,std::string>> list){
   const unsigned count=unsigned(list.size());unsigned i=0;
-  footer=count==1?Layer::footer1:count==2?Layer::footer2:Layer::footer3;
+  footer=count>2?Layer::footer3:Layer::footer2;
   for(auto& b:list){add(b.first,Widget::button,footer_box(i,count),b.second);++i;}
  }
  static UiRect tab_box(unsigned i,unsigned count,int first){
@@ -249,6 +251,9 @@ public:
    const int top=page.top+(d==2?1:-1);
    if(!beyond && at->kind!=Widget::check && page.above<0 && page.below<0 && page.bar.limit>0 && (d==0 || d==2) && top>=0 && top<=page.bar.limit){cue=3;return {MenuPage::scroll_id,top};}
   }
+  // From the buttons back to the chosen entry of the list, not the nearest one.
+  if(at->kind==Widget::button && d==0)for(auto& w:page.items)
+   if((w.kind==Widget::row || w.kind==Widget::field) && w.active && w.enabled){focus(w);cue=3;return {};}
   const Widget* best=nullptr;float cost=1e9f;
   const float cx=at->box.x+at->box.w/2.f,cy=at->box.y+at->box.h/2.f;
   for(auto& w:page.items){
@@ -265,6 +270,9 @@ public:
    const float value=along+side*3+centre*.3f;
    if(value<cost){cost=value;best=&w;}
   }
+  // Down to a pair of buttons means the first one: Start, Next or Save.
+  if(best && d==2 && best->kind==Widget::button && at->kind!=Widget::button && page.footer==Layer::footer2)
+   for(auto& w:page.items)if(w.kind==Widget::button && w.enabled){best=&w;break;}
   if(best){focus(*best);cue=3;}
   else if(d==0 && page.tabs>1){on_tabs=true;hover=-1;cue=3;}
   else if((d==1 || d==3) && at->kind==Widget::field && !at->names.empty()){

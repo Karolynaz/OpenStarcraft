@@ -141,30 +141,37 @@ struct Frontend {
  void layout_story(const std::function<float(const char*)>& measure,float width){
   if(story_text.empty())story_text.wrap(story,width,measure);
  }
- // The story is written at reading pace, then leaves upwards, and the picture
- // clears once the last line is gone. Up and down read it again.
- static constexpr float story_pace=.27f,story_speed=10,story_leave=24,story_hold=2,story_fade=1.2f;
- static constexpr int story_rows=int(story_view_height/story_line_height);
- bool story_typing()const{return story_time<story_text.words*story_pace;}
- float story_end()const{return std::max(0.f,(float(story_text.lines.size())-story_rows)*story_line_height);}
- float story_gone()const{return float(story_text.lines.size())*story_line_height;}
- float story_lead()const{return std::max(0.f,story_end()-story_from)/story_speed;}
+ // Whole lines rise from the lower edge of the text area. A short story rests
+ // in the middle and a long one keeps moving; both leave at the top, and then
+ // the picture clears. Up and down read it again.
+ static constexpr float story_pace=.27f,story_speed=14,story_leave=24,story_skip=300,story_hold=2,story_fade=1.2f;
+ float story_height()const{return float(story_text.lines.size())*story_line_height;}
+ bool story_short()const{return story_height()<=story_view_height;}
+ float story_end()const{return story_short()?(story_view_height+story_height())/2:story_height();}
+ float story_gone()const{return story_height()+story_view_height;}
+ float story_enter()const{return (story_end()-story_line_height)/story_speed;} // The first line is there at once.
+ bool story_typing()const{return story_time<story_enter();}
+ float story_lead()const{return std::max(0.f,story_end()-story_from)/story_skip;}
+ float story_rest()const{return story_short()?std::max(story_hold,story_text.words*story_pace-story_enter()):0;}
+ float story_away()const{return story_short()?story_leave:story_speed;}
+ // How far the first line has risen above the lower edge.
  float story_offset()const{
   float at;
-  if(story_typing())at=story_text.scroll(story_time,story_pace,story_rows)*story_line_height;
-  else if(story_tail<story_lead())at=story_from+story_speed*story_tail;
-  else at=story_end()+std::max(0.f,story_tail-story_lead()-story_hold)*story_leave;
-  return std::max(0.f,std::min(story_gone(),at)-story_back);
+  if(story_typing())at=story_line_height+story_speed*story_time;
+  else if(story_tail<story_lead())at=story_from+story_skip*story_tail;
+  else at=story_end()+std::max(0.f,story_tail-story_lead()-story_rest())*story_away();
+  return std::min(story_gone(),at)-story_back;
  }
  float story_shade()const{
   if(story_back>0 || story_typing())return 1;
-  const float gone=story_lead()+story_hold+(story_gone()-story_end())/story_leave;
+  const float gone=story_lead()+story_rest()+(story_gone()-story_end())/story_away();
   return 1-std::max(0.f,std::min(1.f,(story_tail-gone)/story_fade));
  }
- void finish_story_text(){story_from=story_offset();story_time=story_text.words*story_pace;story_tail=0;story_back=0;}
+ void finish_story_text(){story_from=story_offset();story_time=story_enter();story_tail=0;story_back=0;}
  void scroll_story(float delta){
-  const float now=story_offset(),all=now+story_back;
-  story_back=std::max(0.f,std::min(all,story_back-delta));
+  // Back to where the first lines can be read, and no further.
+  const float all=story_offset()+story_back,first=std::min(all,std::min(story_end(),story_view_height));
+  story_back=std::max(0.f,std::min(all-first,story_back-delta));
  }
  void begin_briefing(bool entrance=true){dialog=Dialog::briefing;briefing_page=0;briefing_done=briefing.empty();briefing_elapsed=0;briefing_exit=0;briefing_started=false;briefing_shown=-1;briefing_text.clear();briefing_entry=entrance?0:briefing_entry_seconds;++briefing_serial;}
  void replay_briefing(){if(rich_briefing && !briefing_loading && dialog==Dialog::briefing && briefing_ready())begin_briefing(false);}
@@ -190,6 +197,8 @@ struct Frontend {
  }
  // Seconds between two words of the voice that is playing.
  float briefing_pace()const{const unsigned i=unsigned(std::max(0,briefing_shown));const float ms=i<briefing_times.size()?float(briefing_times[i]):5000.f;return std::max(.001f,ms*.00092f/std::max(1u,briefing_text.words));}
+ // Lines that have risen: steady, one more than the text has when the voice ends.
+ float briefing_rise()const{return briefing_text.crawl(briefing_shown_time,briefing_pace());}
  unsigned briefing_sound()const{return !briefing_done && briefing_page<briefing_voices.size()?briefing_voices[briefing_page]:0;}
  // The renderer supplies real font widths, so no spoken paragraph is cut by
  // the dialog's line limit. Continuation pages retain the same voice ID.
@@ -213,6 +222,8 @@ struct Frontend {
 
  unsigned race=1,difficulty=0,selected_map=0;
  char error[192]{};
+ const char* error_title="Cannot start";Dialog error_back=Dialog::none;
+ void fail(const std::string& why,const char* title,Dialog back){std::snprintf(error,sizeof error,"%s",why.c_str());error_title=title;error_back=back;dialog=Dialog::error;}
  MapPreview preview;bool preview_dirty=true;
  std::string directory,base,settings,user_root,asset_root;
  std::string campaign_folder()const{return asset_root.empty()?base+"/../campaign/":asset_root+"campaign/";}
@@ -496,8 +507,8 @@ struct Frontend {
     auto& w=p.add(mission_rows+i,Widget::row,{24,49+i*25,262,24},orbit::number(id),campaign::missions[id].title);
     w.active=mission_top+i==mission_row;w.level=3;
    }
-   p.top=mission_top;p.bar={296,49,173,visible_missions,std::max(0,mission_count()-visible_missions)};
-   p.buttons({{mission_start,"Start"},{close,"Cancel"}});
+   p.top=mission_top;p.bar={296,56,166,visible_missions,std::max(0,mission_count()-visible_missions)};
+   p.buttons({{close,"Cancel (B)"}}); // A starts the highlighted mission.
    break;
   }
   case Dialog::load_slots:p=saves.page(key,false);break;
@@ -515,8 +526,8 @@ struct Frontend {
     w.active=map_top+i==map_row;w.level=b.file<0?1:0;
    }
    if(browser.empty())p.line(capacity_filter && filter_next<maps.size()?"Searching...":"No maps found",155,112,ink::light,0);
-   p.top=map_top;p.bar={296,66,175,visible_maps,std::max(0,int(browser.size())-visible_maps)};
-   p.buttons({{start,"Next"},{close,"Cancel"}});
+   p.top=map_top;p.bar={296,73,167,visible_maps,std::max(0,int(browser.size())-visible_maps)};
+   p.buttons({{start,"Next"},{close,"Cancel (B)"}});
    p.items[p.items.size()-2].enabled=!map_selected() || preview.valid;
    break;
   }
@@ -534,30 +545,31 @@ struct Frontend {
     if(briefing_loading)break;
     p.quiet=true;
     p.add(brief_start,Widget::area,BriefingLayout::start(campaign::play_race(campaign::missions[mission])),"Start");
-    p.add(brief_back,Widget::button,BriefingLayout::cancel(),"Cancel");
+    p.add(brief_back,Widget::button,BriefingLayout::cancel(),"Cancel (B)");
    }else{
     p.panel=Layer::board;p.title=campaign::missions[mission].title;p.title_y=25;
     p.line(objectives.empty()?orbit::synopsis(mission):objectives,28,60,ink::light,-1,264,6);
     p.line(std::to_string(briefing_page+1)+" / "+std::to_string(briefing.size()),160,160,ink::text,0);
-    p.buttons({{brief_next,briefing_page+1<briefing.size()?"Next":"Begin"},{brief_back,"Back"}});
+    p.buttons({{brief_next,briefing_page+1<briefing.size()?"Next":"Begin"},{brief_back,"Back (B)"}});
    }
    break;
   case Dialog::story:break;
   case Dialog::error:
-   p.panel=Layer::notice;p.title="Cannot start";p.title_y=62;
+   p.panel=Layer::notice;p.title=error_title;p.title_y=62;
    p.line(error,48,84,ink::light,-1,224,4,TextLine::small);p.add(close,Widget::control,{104,156,112,26},"OK");
    break;
   case Dialog::exit:
    p.panel=Layer::notice;p.title=tr("Exit StarCraft?","Išeiti iš žaidimo?");p.title_y=84;
-   p.add(quit_game,Widget::control,{48,144,108,26},tr("Exit","Išeiti"));p.add(close,Widget::control,{164,144,108,26},tr("Cancel","Atšaukti")).active=true;
+   p.add(quit_game,Widget::control,{48,144,108,26},tr("Exit","Išeiti"));p.add(close,Widget::control,{164,144,108,26},tr("Cancel (B)","Atšaukti (B)")).active=true;
    break;
   }
   return p;
  }
- int row_y(unsigned p)const{const int step=slots()>6?15:19;return 51+int(p)*step;}
+ // Computers first; the player stands last, right above Start.
+ int row_y(unsigned p)const{const int step=slots()>6?15:19;return p?51+int(p-1)*step:51+int(slots()-1)*step+(slots()>1?4:0);}
  void lobby_page(MenuPage& p)const{
   p.panel=Layer::lobby;p.title="Lobby";p.title_x=54;p.title_y=5;
-  p.buttons({{start,"Start"},{lobby_back,"Back"}});
+  p.buttons({{start,"Start"},{lobby_back,"Back (B)"}});
   if(setup.game_type==2){
    p.add_tabs({"Players","Rules","Teams"},106,-1);for(auto& w:p.items)if(w.kind==Widget::tab)w.enabled=false;
    p.tabs=0;
@@ -569,6 +581,7 @@ struct Frontend {
   p.add_tabs({"Players","Rules","Teams"},106,lobby_tab);
   auto field=[&](int id,UiRect r,std::vector<std::string> names,int level){
    auto& w=p.add(id,Widget::field,r,"",names.at(unsigned(level)));w.names=std::move(names);w.level=level;
+   w.active=id==lobby_race || (lobby_tab==2 && id==(setup.game_type?lobby_color:lobby_team)); // Where the highlight starts.
   };
   if(lobby_tab==1){
    std::vector<std::string> starts;for(unsigned i=1;i<=slots();++i)starts.push_back("Position "+std::to_string(i));
@@ -630,7 +643,8 @@ struct Frontend {
    const int button=saves.act(a);
    if(button==SaveMenu::cancel)back();
    else if(button==SaveMenu::left){load=true;load_replays=true;}
-   else if(button==SaveMenu::open && saves.slot() && saves.slot()->available){load_path=saves.slot()->path;watch=saves.mode==SaveMenu::Mode::replays;}
+   else if(button==SaveMenu::open && saves.slot() && !saves.slot()->available)fail(saves.slot()->error,"Cannot open",Dialog::load_slots);
+   else if(button==SaveMenu::open && saves.slot()){load_path=saves.slot()->path;watch=saves.mode==SaveMenu::Mode::replays;}
    return;
   }
   case Dialog::map_list:
@@ -643,8 +657,9 @@ struct Frontend {
    }else if(id>=map_rows && id<map_rows+visible_maps){
     const int row=map_top+id-map_rows;
     if(row>=int(browser.size()))return;
-    if(row!=map_row || browser[row].file<0){select_row(row);if(browser[row].file<0)open_folder();}
-    else show_lobby();
+    select_row(row);
+    // A map is chosen here and confirmed with Next.
+    if(browser[row].file<0)open_folder();else ui.focus(start);
    }else if(id==start){if(map_selected())show_lobby();else open_folder();}
    return;
   case Dialog::lobby:lobby_action(a);return;
@@ -679,7 +694,7 @@ struct Frontend {
    else if(id==brief_back)back();
    return;
   case Dialog::exit:if(id==quit_game)quit=true;else if(id==close)dialog=Dialog::none;return;
-  case Dialog::error:if(id==close)dialog=Dialog::none;return;
+  case Dialog::error:if(id==close)back();return;
   }
  }
  void open_folder(){
@@ -730,6 +745,12 @@ struct Frontend {
    ui.focus(episodes+e);ui.cue=3;return;
   }
   if(dialog==Dialog::briefing && !rich_briefing && (d==1 || d==3) && ui.hover!=brief_next && ui.hover!=brief_back){activate(d==1?brief_next_mission:brief_previous_mission);return;}
+  // Cancel stands on the left and Start on the right in all three rooms.
+  if(dialog==Dialog::briefing && rich_briefing && (d==1 || d==3)){
+   const int to=d==1?int(brief_start):int(brief_back);
+   if(ui.ready() && briefing_ready() && !briefing_loading && ui.hover!=to){ui.focus(to);ui.cue=3;}
+   return;
+  }
   const int from=ui.hover;
   activate(ui.direction(d));
   // The highlight is the choice in lists: one A then opens it.
@@ -746,6 +767,7 @@ struct Frontend {
  void back(){
   if(ui.close_popup() || briefing_loading)return;
   if(rich_briefing && presentation()){return_from_presentation();return;}
+  if(dialog==Dialog::error){dialog=error_back;error_back=Dialog::none;error_title="Cannot start";return;}
   if(dialog==Dialog::briefing && briefing_page){--briefing_page;return;}
   if(dialog==Dialog::map_list && flat()){favorites_only=false;map_query.clear();capacity_filter=0;browse("");return;}
   if(dialog==Dialog::map_list && !folder.empty()){map_row=0;open_folder();return;}

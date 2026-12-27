@@ -92,10 +92,26 @@ def legs(buttons,joints,t,d):
   cap(x,t+9,4.4,14)
 
 FOOT=(192,218)
-# One, two and three buttons share a row; the layer starts at y=184. The
+# Two or three buttons share a row; the layer starts at y=184. The
 # screen has no rim of its own, so the legs show down to its lower edge.
-legs([(104,216)],[(104,0,1),(216,1,0)],*FOOT);bake('footer1',320,56,184)
-legs([(36,154),(166,284)],[(160,1,1),(36,0,1),(284,1,0)],*FOOT);bake('footer2',320,56,184)
+def lone(l,r,side,t=FOOT[0],d=FOOT[1]):
+ """A footer button of its own, on a leg that bends to the nearer corner."""
+ button(l,t,r,d)
+ outer,inner=(l,r) if side<0 else (r,l)
+ x=(l+r)/2-side*16
+ brace([(x,d+1),(x,d+8),(x+side*9,d+14),(x+side*58,d+30)],5.5,8)
+ for j in range(3):
+  u=16+j*6
+  strip([(x+side*u,d+14+u*.33-3),(x+side*(u+2),d+14+u*.33-6)],1.7,14,rim,.2)
+ pivot(x,d+5,6.6,14)
+ for a,s in ((outer+side*4,-side),(inner-side*4,side)):
+  def arm(pts,w,z):brace([(a+s*u,v) for u,v in pts],w,z)
+  arm([(0,t+17),(0,t+8),(8,t),(20,t),(24,t-3),(35,t-3),(39,t)],3.2,10)
+  arm([(0,t+17),(0,d-6),(5,d+1),(18,d+1)],3.2,10)
+  cap(a,t+15,4.4,14)
+# Two buttons stand apart and arrive from their own sides, so either half can
+# be drawn alone.
+lone(10,142,-1);lone(178,310,1);bake('footer2',320,56,184)
 legs([(8,103),(113,207),(217,312)],[(108,1,1),(212,1,1)],*FOOT);bake('footer3',320,56,184)
 
 # ---- Windows ---------------------------------------------------------------

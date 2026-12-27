@@ -28,7 +28,7 @@ int main(){
   PauseMenu pause;PauseMenu::Context context;Settings settings;
   for(unsigned p=1;p<lobby_slots;++p)context.players.push_back(p);
   assert(!PauseMenu::overlay(P::none) && !PauseMenu::overlay(P::catalogue) && !pause.build(settings,context).key);
-  for(P page:{P::system,P::alliances,P::mission,P::surrender,P::dev,P::ai_tests,P::scenarios,P::legacy,P::result,P::notice,P::saves}){
+  for(P page:{P::system,P::alliances,P::mission,P::surrender,P::leaving,P::dev,P::ai_tests,P::scenarios,P::legacy,P::result,P::notice,P::saves}){
    pause.page=page;assert(PauseMenu::overlay(page));
    const auto built=pause.build(settings,context);check_page(built);assert(built.rises==(page!=P::result));
   }
@@ -38,11 +38,13 @@ int main(){
   assert(pause.build(settings,context).find(PauseMenu::result_third));
   P page=P::legacy;
   for(P next:{P::scenarios,P::dev,P::options,P::system,P::none}){page=PauseMenu::back(page);assert(page==next);}
-  assert(PauseMenu::back(P::ai_tests)==P::dev && PauseMenu::back(P::surrender)==P::mission && PauseMenu::back(P::result)==P::result);
-  // START, A returns to the battle at once.
+  assert(PauseMenu::back(P::ai_tests)==P::dev && PauseMenu::back(P::surrender)==P::mission && PauseMenu::back(P::leaving)==P::mission && PauseMenu::back(P::result)==P::result);
+  // The highlight waits on Options, and on Exit to Title behind a question.
   pause.page=P::system;pause.ui.show(pause.build(settings,context));pause.ui.skip();
-  assert(pause.ui.confirm().id==PauseMenu::resume);
-  assert(pause.ui.direction(0).id<0 && pause.ui.confirm().id==PauseMenu::end_mission);
+  assert(pause.ui.confirm().id==PauseMenu::options_row);
+  assert(pause.ui.direction(0).id<0 && pause.ui.confirm().id==PauseMenu::load);
+  const auto shows=[&](P p){pause.page=p;pause.ui=MenuUi{};pause.ui.show(pause.build(settings,context));pause.ui.skip();return pause.ui.confirm().id;};
+  assert(shows(P::mission)==PauseMenu::leave && shows(P::leaving)==PauseMenu::previous && shows(P::surrender)==PauseMenu::previous);
  }
  // ---- Menu controller: motion, drop-downs, sliders, scrolling
  {
@@ -84,6 +86,8 @@ int main(){
   assert(speech.lines==std::vector<std::string>({"one two","three","four","five six"}) && speech.words==6);
   assert(speech.visible(0,1)=="one" && speech.visible(0,2)=="one two" && speech.visible(1,2).empty() && speech.visible(3,5)=="five");
   assert(speech.scroll(0,1,2)==0 && speech.scroll(99,1,2)==2 && speech.shown(99,1)==6);
+  // Rising lines: the first is there at once, and one row is free at the end.
+  assert(speech.crawl(0,1)==1 && speech.crawl(3,1)==3 && speech.crawl(99,1)==5 && SpeechText{}.crawl(1,1)==0);
  }
  Frontend pagination;pagination.briefing={"one two three four five six seven eight nine ten eleven twelve"};pagination.briefing_voices={1400};pagination.paginate_briefing([](const char* text){return float(std::strlen(text));},12,2);assert(pagination.briefing.size()==4 && pagination.briefing_voices==std::vector<unsigned>({1400,1400,1400,1400}));std::string joined;for(const auto& page:pagination.briefing){assert(std::count(page.begin(),page.end(),'\n')<2);if(!joined.empty())joined+=' ';joined+=page;}std::replace(joined.begin(),joined.end(),'\n',' ');assert(joined=="one two three four five six seven eight nine ten eleven twelve");
 
@@ -330,7 +334,17 @@ int main(){
  for(unsigned seed=0;seed<20;++seed){f.map_key(Frontend::MapKey::random,seed);assert(f.map_selected());}
  // Without a readable map there is no lobby.
  f.preview.valid=false;f.activate(Frontend::start);assert(f.dialog==D::map_list);
- f.preview.valid=true;f.preview.players=8;f.activate(Frontend::start);assert(f.dialog==D::lobby && f.slots()==lobby_slots);
+ // A marks the map and moves to Next; Up goes back to the same map.
+ f.preview.valid=true;f.preview.players=8;settle(f);
+ {const int row=f.map_row;f.ui.focus(Frontend::map_rows+row-f.map_top);f.confirm();
+  assert(f.dialog==D::map_list && f.map_row==row && f.ui.hover==Frontend::start);
+  f.refresh();f.direction(0);assert(f.ui.hover==Frontend::map_rows+row-f.map_top && f.map_row==row);f.confirm();f.refresh();f.confirm();}
+ assert(f.dialog==D::lobby && f.slots()==lobby_slots);
+ // The player's race is chosen first; Start is right below it.
+ settle(f);assert(f.ui.hover==Frontend::lobby_race);
+ for(unsigned p=1;p<lobby_slots;++p)assert(f.row_y(p)<f.row_y(0));
+ f.direction(2);assert(f.ui.hover==Frontend::start);f.direction(1);assert(f.ui.hover==Frontend::lobby_back);
+ f.direction(0);assert(f.ui.hover==Frontend::lobby_race);f.direction(0);assert(f.ui.hover==Frontend::lobby_race+int(lobby_slots)-1);
  for(int tab=0;tab<3;++tab){f.activate(MenuPage::tab_id+tab);settle(f);check_page(f.ui.page);}
  f.activate(MenuPage::tab_id);
  assert(f.match(123).enabled && f.match(123).races[1]>=0 && f.match(123).races[1]<3);
@@ -373,9 +387,35 @@ int main(){
  for(int i=0;i<9;++i){f.refresh();f.direction(2);}
  assert(f.saves.selected==6 && f.saves.top==2);
  int locked=-1;for(int i=0;i<7;++i)if(f.saves.list.slots[i].name=="game 3")locked=i;
- f.saves.selected=locked;settle(f);assert(!f.ui.page.find(SaveMenu::open)->enabled);
+ f.saves.selected=locked;settle(f);assert(!f.ui.page.find(SaveMenu::open) && f.ui.page.find(SaveMenu::left));
+ // A save that cannot be opened says why and comes back to the list.
+ f.saves.top=std::min(locked,2);settle(f);f.ui.focus(SaveMenu::rows+locked-f.saves.top);f.confirm();
+ assert(f.dialog==D::error && f.load_path.empty());settle(f);check_page(f.ui.page);f.confirm();assert(f.dialog==D::load_slots);
  f.saves.selected=(locked+1)%7;f.activate(SaveMenu::open);
  assert(!f.watch && f.load_path==f.saves.slot()->path);
+ // ---- Ten places to save in: used ones keep their number, empty ones wait
+ {
+  const auto readable=[](const char* path,SaveInfo& info,char*,std::size_t){info.scenario=16;FILE* file=std::fopen(path,"r");if(file)std::fclose(file);return file!=nullptr;};
+  const auto folder=root+"saves/";const auto there=[&](const std::string& n){struct stat st{};return !stat((folder+n).c_str(),&st);};
+  const auto write=[](const std::string& path){std::ofstream(path).put('y');return true;};
+  std::ofstream(folder+"slot2.ob3").put('x');
+  SaveMenu menu;menu.begin(SaveMenu::Mode::save,folder,readable);check_page(menu.page(9,true));
+  auto& slots=menu.list.slots;assert(slots.size()==SaveSlots::places && slots[1].name=="Slot 2" && !slots[1].empty);
+  assert(slots[8].empty && slots[9].empty && slots[8].name=="Slot 9");
+  menu.selected=8;menu.top=5;const auto page=menu.page(9,true);
+  assert(page.find(SaveMenu::rows+3)->dim && page.find(SaveMenu::rows+3)->value=="Empty" && !page.find(SaveMenu::rows)->dim && page.find(SaveMenu::open)->label=="Save");
+  assert(menu.list.store(folder,8,"Zoja",write)=="Zoja" && there("Zoja.ob3"));
+  assert(menu.list.store(folder,9,"zoja",write)=="zoja 2" && there("zoja 2.ob3") && there("Zoja.ob3")); // Nobody else's file is touched.
+  assert(menu.list.store(folder,1,"Slot 2",write)=="Slot 2" && there("slot2.ob3"));
+  assert(menu.list.store(folder,8,"Nova",[](const std::string&){return false;}).empty() && there("Zoja.ob3")); // A failed save keeps the old one.
+  assert(menu.list.store(folder,8,"Nova",write)=="Nova" && there("Nova.ob3") && !there("Zoja.ob3"));
+  menu.begin(SaveMenu::Mode::save,folder,readable);
+  assert(slots.size()==10 && slots[8].name=="Nova" && slots[9].name=="zoja 2" && slots[1].name=="Slot 2");
+  assert(menu.list.store(folder,8,"",write)=="Slot 9" && there("Slot 9.ob3") && !there("Nova.ob3"));
+  std::ofstream(folder+"more.ob3").put('x');std::ofstream(folder+"extra.ob3").put('x');
+  menu.begin(SaveMenu::Mode::save,folder,readable);assert(slots.size()==12 && slots[8].name=="Slot 9"); // More files than places: all stay in reach.
+  for(auto name:{"slot2.ob3","Slot 9.ob3","zoja 2.ob3","more.ob3","extra.ob3","slots.txt"})assert(!std::remove((folder+name).c_str()));
+ }
  for(int i=0;i<7;++i)std::remove((root+"saves/game "+std::to_string(i)+".ob3").c_str());
  std::remove((root+"saves/session.ob3").c_str());rmdir((root+"saves").c_str());
  for(unsigned i=0;i<6;++i)std::remove((root+"maps/zz"+std::to_string(i)+".scx").c_str());

@@ -73,13 +73,13 @@ for name, (x0, y0, x1, y1) in windows.items():
     if name not in ('options', 'lobby', 'results'):  # Tabs interrupt the upper edge.
         above = runs(m.getpixel((cx, y)) for y in range(max(0, y0 - 14), cy))
         if not (above == [1]): bad.append((name, 'top', above))
-for name, count in (('footer1', 1), ('footer2', 2), ('footer3', 3)):
+for name, count in (('footer2', 2), ('footer3', 3)):
     m = Picture(art / f'{name}.png')
     edges = runs(m.getpixel((x, 24)) for x in range(m.width))
     if not (edges == [1] * (2 * count)): bad.append((name, edges))
 m = Picture(art / 'control.png')
 if runs(m.getpixel((x, 12)) for x in range(m.width)) != [1, 1]: bad.append('control')
-for name in ('footer1', 'footer2', 'footer3'):  # The legs reach the lower edge of the screen.
+for name in ('footer2', 'footer3'):  # The legs reach the lower edge of the screen.
     m = Picture(art / f'{name}.png')
     if m.box()[3] != m.height: bad.append((name, m.box()))
 assert not bad, bad
