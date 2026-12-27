@@ -3,8 +3,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path.home() / "code projects/autoemu/diag/film"))
 import film_common as fc
 import os
-ROM = os.environ.get("ROM", "/Users/karolynaz/Library/Mobile Documents/com~apple~CloudDocs/vibe coding/starcraft3ds/nintendo3ds/out/openbw-3ds.3dsx")
-DATA = Path("/Users/karolynaz/Library/Mobile Documents/com~apple~CloudDocs/vibe coding/starcraft3ds/nintendo3ds/local-data/3ds/openbw")
+ROOT = Path(__file__).resolve().parents[1]
+ROM = os.environ.get("ROM", str(ROOT / "out/openbw-3ds.3dsx"))
+DATA = ROOT / "local-data/3ds/openbw"
 OUT = Path(sys.argv[1]); OUT.mkdir(parents=True, exist_ok=True)
 steps = sys.argv[2:]
 async def main():
