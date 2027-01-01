@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <functional>
 #include <vector>
+#include "sharp.h"
 
 namespace pc {
 
@@ -29,8 +30,9 @@ struct Canvas {
 		if (x < 0 || y < 0 || x >= w || y >= h || a <= 0) return;
 		a = std::min(1.f, a);
 		uint32_t& p = px[y * w + x];
-		auto ch = [&](int s) { return uint32_t(float(p >> s & 255) * (1 - a) + float(c >> s & 255) * a + 0.5f) << s; };
-		p = 0xff000000u | ch(16) | ch(8) | ch(0);
+		const uint32_t before = p;
+		p = Sharp::mix(p, c, a);
+		if (sharp().cover && sharp().on(w, h)) sharp().draw(sharp().store(px), y * w + x, before, p, c, a);
 	}
 	// Additive light, for glows.
 	void add(int x, int y, uint32_t c, float a) {
@@ -54,10 +56,24 @@ struct Canvas {
 		const int by0 = int(std::floor(std::min(y0, y1) - r)), by1 = int(std::ceil(std::max(y0, y1) + r));
 		const float dx = x1 - x0, dy = y1 - y0, len2 = std::max(1e-6f, dx * dx + dy * dy);
 		for (int y = std::max(0, by0); y <= std::min(h - 1, by1); ++y) for (int x = std::max(0, bx0); x <= std::min(w - 1, bx1); ++x) {
-			const float px_ = x + 0.5f, py_ = y + 0.5f;
-			const float t = std::max(0.f, std::min(1.f, ((px_ - x0) * dx + (py_ - y0) * dy) / len2));
-			const float ex = px_ - (x0 + t * dx), ey = py_ - (y0 + t * dy);
-			const float cov = std::max(0.f, std::min(1.f, width / 2 + 0.5f - std::sqrt(ex * ex + ey * ey)));
+			auto distance = [&](float px_, float py_) {
+				const float t = std::max(0.f, std::min(1.f, ((px_ - x0) * dx + (py_ - y0) * dy) / len2));
+				const float ex = px_ - (x0 + t * dx), ey = py_ - (y0 + t * dy);
+				return std::sqrt(ex * ex + ey * ey);
+			};
+			float cov = std::max(0.f, std::min(1.f, width / 2 + 0.5f - distance(x + 0.5f, y + 0.5f)));
+			auto& s = sharp();
+			if (!additive && s.on(w, h)) {
+				float fine[16], any = 0;
+				for (int n = 0; n < s.k * s.k; ++n)
+					any = std::max(any, fine[n] = std::max(0.f, std::min(1.f, (width / 2 - distance(x + (n % s.k + .5f) / s.k, y + (n / s.k + .5f) / s.k)) * s.k + .5f)));
+				if (any <= 0 && cov <= 0) continue;
+				if (!visible(x, y)) continue;
+				s.cover = fine; s.whole = cov = std::max(cov, 1 / 255.f);
+				blend(x, y, c, cov * a);
+				s.cover = nullptr;
+				continue;
+			}
 			if (cov > 0 && visible(x,y)) additive ? add(x, y, c, cov * a) : blend(x, y, c, cov * a);
 		}
 	}

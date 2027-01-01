@@ -62,7 +62,7 @@ inline std::string glue_label(const GlueControl& c) {
 }
 
 struct App {
-	enum class Screen { title, main, missions, skirmish, load, replays, options, loading, briefing, game, pause, save, objectives, end_mission, result, story, location, alliances };
+	enum class Screen { title, main, missions, skirmish, load, replays, options, loading, briefing, game, pause, save, objectives, end_mission, result, story, location, alliances, confirm };
 	Assets& assets;
 	std::string root, user_dir;
 	Audio& audio;
@@ -86,7 +86,7 @@ struct App {
 	int music_level = 6, sound_level = 8;
 	int scale_mode = 1; // 0 smooth, 1 sharp pixels, 2 sharp at whole multiples
 	bool muted = false;
-	int language = 0; // 0 English, 1 Lithuanian (only the title menu is translated so far)
+	int language = 0; // 0 English, 1 Lithuanian (see lithuanian.h)
 	const char* tr(const char* en, const char* lt) const { return language == 1 ? lt : en; }
 	uint32_t elapsed_ms = 0;
 	double tick_debt = 0;
@@ -126,6 +126,7 @@ struct App {
 		std::string page; char c;
 		while (f.get(c)) { if (c == '\f') { brief.pages.push_back(page); page.clear(); } else if (c != '\r') page += c; }
 		if (!page.empty()) brief.pages.push_back(page);
+		for (auto& p : brief.pages) if (p.find("-")!=0) p = lang::say(p);
 		std::ifstream cast(stem+".brief-cast");
 		std::ifstream a(stem + ".brief-audio"), info(stem + ".brief-info");
 		bool objectives_first=false;
@@ -183,6 +184,7 @@ struct App {
 		CGDataProviderRelease(provider);
 		CFRelease(data);
 		assets.hotkeys_mac.read(user_dir);
+		lang::load_spoken(root + "/campaign/lithuanian.txt");
 		load_settings();
 		load_progress();
 		scan_maps();
@@ -223,6 +225,7 @@ struct App {
 			else if (k == "scale") scale_mode = std::max(0, std::min(2, v));
 			else if (k == "lang") language = std::max(0, std::min(1, v));
 		}
+		lang::current()=language;
 		apply_volume();
 	}
 	void save_settings() {
@@ -327,7 +330,7 @@ struct App {
 	}
 	// ---- Title menu ---------------------------------------------------------
 	// Keep the menu command IDs stable for existing scripts.
-	enum TitleItem { t_load = 6, t_custom = 7, t_options = 8, t_exit = 9, t_multi = 10, t_next = 11, t_prev = 12, t_count = 13 };
+	enum TitleItem { t_load = 6, t_custom = 7, t_options = 8, t_exit = 9, t_continue = 10, t_next = 11, t_prev = 12, t_count = 13 };
 	int page = 0;          // 0: episodes I-III, 1: IV-VI
 	float page_pos = 0;    // follows `page` for the slide
 	TitleFigures figures;
@@ -342,10 +345,10 @@ struct App {
 		std::vector<MenuItem> list(t_count);
 		for (unsigned e = 0; e < 6; ++e) list[e].label = race_label(episode_race(e));
 		list[t_load].label = tr("Load Saved", "Įkelti");
-		list[t_custom].label = tr("Play Custom", "Pasirinktinis žaidimas");
+		list[t_custom].label = tr("Play Custom", "Laisvas žaidimas");
 		list[t_options].label = tr("Options", "Nustatymai");
 		list[t_exit].label = "X";
-		list[t_multi] = {tr("Multiplayer", "Keli žaidėjai"), false};
+		list[t_continue] = {tr("Continue", "Tęsti"), can_continue()};
 		list[t_next].label = ">"; list[t_prev].label = "<";
 		const std::string note = message;
 		open(Screen::main, "", list, Screen::main);
@@ -391,7 +394,7 @@ struct App {
 		};
 		place_button(t_load, 230+inset()-shift, 360-title_lift, 200);
 		items[t_custom]=action_button(items[t_custom].label,false);
-		place_button(t_multi, 230+inset()-shift, 438-title_lift, 200);
+		place_button(t_continue, 230+inset()-shift, 438-title_lift, 200);
 		items[t_options]=action_button(items[t_options].label,true);
 		place_button(t_exit, screen_w-82, 20, 29);
 		const int cy = chevron_y();
@@ -414,8 +417,10 @@ struct App {
 		} else if (k == SDLK_DOWN) {
 			if (s < 6) s = s%3 == 2 ? t_options : t_load;
 			else if (s == t_load) s = t_custom;
+			else if (s == t_custom && items[t_continue].enabled) s = t_continue;
 		} else if (k == SDLK_UP) {
-			if (s == t_custom) s = t_load;
+			if (s == t_continue) s = t_custom;
+			else if (s == t_custom) s = t_load;
 			else if (s >= 6) s = page*3 + (s == t_options ? 2 : 0);
 		} else if (k == SDLK_TAB) {
 			s = s < 6 ? int(t_load) : s < t_options ? s + 1 : page * 3;
@@ -433,6 +438,7 @@ struct App {
 		switch (index) {
 		case t_load: show_slots(false); break;
 		case t_custom: show_skirmish(); break;
+		case t_continue: { LaunchRequest r; r.kind=LaunchRequest::load; r.map=autosave_path(); launch(r); break; }
 		case t_exit: quit = true; break;
 		case t_options: show_options(Screen::main); break;
 		case t_next: case t_prev:
@@ -525,7 +531,42 @@ struct App {
 	std::string save_name;
 	bool saving_list=false;
 	int save_target=-1;
+	// Ten numbered places. slots.txt remembers which save stands where; the
+	// others take the free places, newest first. Items past the saves are empty.
+	static constexpr int save_places=10;
+	std::vector<std::string> places;
+	int save_place=0;
+	int empty_saves=0;
+	bool empty_place(int id) const { return id>=int(saves.size()); }
+	void arrange_places(){
+		places.assign(save_places,"");
+		std::vector<int> left(saves.size());
+		for(size_t i=0;i<left.size();++i)left[i]=int(i);
+		std::stable_sort(left.begin(),left.end(),[&](int a,int b){return save_info[a].saved_at>save_info[b].saved_at;});
+		auto put=[&](size_t at,const std::string& name){
+			auto it=std::find_if(left.begin(),left.end(),[&](int i){return saves[i]==name;});
+			if(at<places.size() && places[at].empty() && it!=left.end()){places[at]=name;left.erase(it);}
+		};
+		std::ifstream f(user_dir+"saves/slots.txt");
+		size_t n;std::string name;
+		while(f>>n && std::getline(f>>std::ws,name))if(n)put(n-1,name);
+		for(int i=0;i<save_places;++i)put(i,"slot"+std::to_string(i+1));
+		for(int i:left){
+			auto free=std::find(places.begin(),places.end(),"");
+			if(free!=places.end())*free=saves[i];else places.push_back(saves[i]);
+		}
+		empty_saves=0;occupied.clear();
+		for(auto& p:places)occupied.push_back(p.empty()?int(saves.size())+empty_saves++:int(std::find(saves.begin(),saves.end(),p)-saves.begin()));
+	}
+	void remember_place(const std::string& name){
+		if(save_place<0 || save_place>=int(places.size()))return;
+		places[save_place]=name;
+		std::ofstream f(user_dir+"saves/slots.txt");
+		for(size_t i=0;i<places.size();++i)if(!places[i].empty())f<<i+1<<' '<<places[i]<<'\n';
+	}
 	void edit_save(int target){
+		save_place=int(std::find(occupied.begin(),occupied.end(),target)-occupied.begin());
+		if(target>=int(saves.size()))target=-1;
 		save_target=target;
 		save_name=target<0?"":saves[target];
 		open(Screen::save,"Save Game",{{"Save"},{"Cancel"}},Screen::load);
@@ -544,7 +585,7 @@ struct App {
 		return x>=screen_w/2+142 && x<screen_w/2+174 && y>=209 && y<242;
 	}
 	std::string default_name() const {
-		return current_mission<port3ds::campaign::count?port3ds::campaign::missions[current_mission].title:"Custom game";
+		return lang::tr(current_mission<port3ds::campaign::count?port3ds::campaign::missions[current_mission].title:"Custom game");
 	}
 	std::string slot_path(unsigned slot) const {
 		return user_dir+"saves/"+(slot<saves.size()?saves[slot]:"slot"+std::to_string(slot+1))+".ob3";
@@ -556,7 +597,7 @@ struct App {
 		while(!name.empty() && (name.front()==' ' || name.front()=='.'))name.erase(0,1);
 		if(name.empty())name="Game";
 		if(save_target>=0 && name==saves[save_target]){
-			save_slot(unsigned(save_target));
+			if(save_slot(unsigned(save_target)))remember_place(name);
 			return;
 		}
 		std::string unique=name;
@@ -565,7 +606,9 @@ struct App {
 			unique=name+" ("+std::to_string(i)+")";
 		saves.push_back(unique);
 		// Commit and verify the replacement before retiring the previous name.
-		if(save_slot(unsigned(saves.size()-1)) && save_target>=0){
+		if(!save_slot(unsigned(saves.size()-1)))return;
+		remember_place(unique);
+		if(save_target>=0){
 			const auto old=slot_path(unsigned(save_target));
 			if(std::rename(old.c_str(),(old+".bak").c_str())!=0)
 				game->say("Saved under the new name. The old save was kept.");
@@ -617,12 +660,25 @@ struct App {
 					save_info[i].saved_at=st.st_mtime;
 				}
 			}
-			list.push_back({d.empty() ? "Empty slot" : d, !d.empty()});
+			list.push_back({d.empty() ? "Empty slot" : d, saving || !d.empty()});
 		}
-		if(saving)list.push_back({"New Save"});
+		if(saving){
+			arrange_places();
+			for(int i=0;i<empty_saves;++i)list.push_back({"Empty slot"});
+		}
 		list.push_back({"Cancel"});
-		std::stable_sort(occupied.begin(),occupied.end(),[&](int a,int b){return save_info[a].saved_at>save_info[b].saved_at;});
+		if(!saving)std::stable_sort(occupied.begin(),occupied.end(),[&](int a,int b){return save_info[a].saved_at>save_info[b].saved_at;});
 		open(Screen::load,saving?"Save Game":"Load Game",list,game?Screen::pause:Screen::main);
+		if(saving){
+			// The highlight starts on the latest save.
+			int newest=0;
+			for(int i=1;i<int(occupied.size());++i){
+				const auto stamp=[&](int at){return empty_place(occupied[at])?0:save_info[occupied[at]].saved_at;};
+				if(stamp(i)>stamp(newest))newest=i;
+			}
+			cards.select(newest,int(occupied.size()));
+			scroll_slots(std::max(0,newest-slot_rows+1));
+		}
 	}
 	static const char* scale_name(int m) { return m == 0 ? "Smooth" : m == 1 ? "Sharp pixels" : "Sharp, whole multiples"; }
 	static const char* speed_name(int s) {
@@ -802,7 +858,7 @@ struct App {
 		}
 		for(int i=0;i<int(items.size());++i) {
 			switch(screen) {
-			case Screen::save:
+			case Screen::save: case Screen::confirm:
 				place(i,cx+(i?92:-92),290,84,36);
 				break;
 			case Screen::objectives: place(i,cx,365,92,32); break;
@@ -818,7 +874,12 @@ struct App {
 	}
 	void show_end_mission() {
 		const bool campaign = current_mission < port3ds::campaign::count;
-		open(Screen::end_mission, "End Mission", {{"Restart Mission", current.kind != LaunchRequest::load}, {campaign ? "Quit Mission" : "Surrender"}, {"Exit Program"}, {"Previous Menu"}}, Screen::pause);
+		open(Screen::end_mission, "End Mission", {{"Restart Mission", current.kind != LaunchRequest::load}, {campaign ? "Exit to Title" : "Surrender"}, {"Exit Program"}, {"Previous Menu"}}, Screen::pause);
+	}
+
+	void show_leave() {
+		open(Screen::confirm, "Exit to Title?", {{"Exit"}, {"Cancel"}}, Screen::end_mission);
+		selected=1;
 	}
 
 	// ---- Launching ----------------------------------------------------------
@@ -867,8 +928,9 @@ struct App {
 		std::string story((std::istreambuf_iterator<char>(f)),{});
 		if (auto* replacement=chapter_story(m.key)) story=replacement;
 		if (story.empty()) story=orbit::synopsis(current_mission);
-		if (story.find("CAMPAIGN:")==std::string::npos)
-			story=orbit::number(current_mission)+"   /   "+m.title+"\n\n"+story;
+		const bool opening=story.find("CAMPAIGN:")!=std::string::npos;
+		story=lang::say(story);
+		if (!opening) story=lang::tr(orbit::number(current_mission))+"   /   "+lang::tr(m.title)+"\n\n"+lang::tr(story);
 		story_lines.clear();
 		std::istringstream input(story);
 		std::string paragraph;
@@ -889,11 +951,12 @@ struct App {
 		location_time=0;
 		location_lines.clear();
 		std::ifstream loc(root+"/campaign/"+m.key+".location");
-		for (std::string line;std::getline(loc,line);) location_lines.push_back(line);
-		if (location_lines.empty()) location_lines.push_back(m.title);
+		for (std::string line;std::getline(loc,line);) location_lines.push_back(lang::say(line));
+		if (location_lines.empty()) location_lines.push_back(lang::tr(m.title));
 		location_image=location_background(m.key);
 		reveal_story();
-		story_duration=std::max(9000u, unsigned(story.size())*65u);
+		story_duration=unsigned(1000*(story_enter()+story_rest(story)+(story_height()+story_area-story_end())/story_leave()));
+		story_wait=story_rest(story);
 	}
 	std::string location_image;
 	std::vector<std::string> location_lines;
@@ -940,15 +1003,26 @@ struct App {
 		}
 		if (location_time>10) shade_rect(out,0,0,screen_w,screen_h,1-(location_time-10)/.65f);
 	}
+	// Lines rise from below. A short story rests in the middle, a long one keeps
+	// moving; both leave at the top.
+	static constexpr int story_step=24, story_area=400;
+	static constexpr float story_speed=34;
+	float story_wait=0;
+	float story_height() const { return float(story_lines.size()*story_step); }
+	bool story_short() const { return story_height()<=story_area; }
+	float story_end() const { return story_short()?(story_area+story_height())/2:story_height(); }
+	float story_enter() const { return (story_end()-story_step)/story_speed; } // The first line is there at once.
+	float story_leave() const { return story_short()?64:story_speed; }
+	float story_rest(const std::string& text) const {
+		const auto words=std::count(text.begin(),text.end(),' ');
+		return story_short()?std::max(2.f,words*.27f-story_enter()):0;
+	}
 	void draw_story(uint32_t* out) {
 		Canvas cv{out,screen_w,screen_h};
 		cv.clear(0xff000000u);
-		const int spacing=std::min(23,400/int(story_lines.size()));
-		int y=(screen_h-spacing*int(story_lines.size()))/2;
-		for (const auto& line:story_lines) {
-			if (!line.empty()) plain_text(cv,story_font,line,60,y,0xffa4de64u);
-			y+=spacing;
-		}
+		const float t=(elapsed_ms-story_start)/1000.f, late=t-story_enter();
+		const float risen=late<0?story_step+story_speed*t:story_end()+std::max(0.f,late-story_wait)*story_leave();
+		rising_lines(cv,story_font,story_lines,60,(screen_h-story_area)/2,story_area,story_step,risen,0xffa4de64u,false);
 	}
 	void launch(const LaunchRequest& r) {
 		pending = r;
@@ -1040,6 +1114,7 @@ struct App {
 		game->watching = r.kind == LaunchRequest::replay;
 		replay_paused = false;
 		game->attach();
+		autosave_in=1;
 		if(game->showcase())game->center_on(512,512);
 		if(r.kind==LaunchRequest::load || r.kind==LaunchRequest::replay) {
 			port3ds::SaveInfo info{}; char err[128]{}; SavePreview data;
@@ -1064,6 +1139,7 @@ struct App {
 		} else screen = Screen::game;
 	}
 	void leave_game() {
+		autosave(); // Continue returns here; a finished match leaves nothing.
 		game.reset();
 		engine.reset();
 		audio.stop_effects();
@@ -1096,6 +1172,39 @@ struct App {
 		std::ofstream f(slot_path(slot)+".mini",std::ios::binary);
 		f.write(reinterpret_cast<const char*>(&data),sizeof data);
 		f.close(); return bool(f);
+	}
+	// ---- Continue: the running match is kept every few minutes and on exit.
+	static constexpr float autosave_period=180;
+	float autosave_in=1;
+	std::string continue_note;
+	std::string autosave_path() const { return user_dir+"autosave.ob3"; }
+	void autosave() {
+		autosave_in=autosave_period;
+		if(!game || !engine || !engine->ready() || game->watching || result_delay || !engine->frame()) return;
+		port3ds::SaveView v{};
+		v.camera_x=float(game->cam_x); v.camera_y=float(game->cam_y);
+		if(!engine->save_game(autosave_path().c_str(),v,uint64_t(std::time(nullptr))))
+			std::fprintf(stderr,"Autosave failed: %s\n",engine->error());
+	}
+	void forget_autosave() {
+		for(auto end:{"",".bak"}) std::remove((autosave_path()+end).c_str());
+	}
+	bool can_continue() {
+		port3ds::SaveInfo info{}; char err[128]{};
+		continue_note.clear();
+		if(!port3ds::Engine::inspect_save_header(autosave_path().c_str(),info,err,sizeof err)) return false;
+		const auto i=port3ds::campaign::index(info.scenario);
+		const unsigned sec=uint64_t(info.frame)*42/1000;
+		char time[32]; std::snprintf(time,sizeof time,"%u:%02u:%02u",sec/3600,sec/60%60,sec%60);
+		continue_note=lang::tr(i<port3ds::campaign::count?port3ds::campaign::missions[i].title:"Custom game")+"   "+time;
+		return true;
+	}
+	// Leaving the window in the middle of a battle pauses it.
+	void focus_lost() {
+		focused=false;
+		if(screen!=Screen::game || !game) return;
+		if(game->watching) replay_paused=true;
+		else if(!result_delay) { if(game->typing){game->typing=false;SDL_StopTextInput();} show_pause(); }
 	}
 	bool save_slot(unsigned slot) {
 		port3ds::SaveView v{};
@@ -1138,8 +1247,8 @@ struct App {
 			break;
 		case Screen::skirmish: custom_action(index); break;
 		case Screen::load:
-			if(saving_list && index<=int(saves.size())){
-				edit_save(index==int(saves.size())?-1:index);
+			if(saving_list && index<int(saves.size())+empty_saves){
+				edit_save(index);
 				break;
 			}
 			if (index >= int(saves.size())) { if (game) show_pause(); else show_main(); break; }
@@ -1169,12 +1278,14 @@ struct App {
 		case Screen::end_mission:
 			if (index == 0) launch(current);
 			else if (index == 1) {
-				if (current_mission < port3ds::campaign::count || !engine->surrender()) leave_game();
+				if (current_mission < port3ds::campaign::count) show_leave();
+				else if (!engine->surrender()) leave_game();
 				else show_result(false);
 			}
 			else if (index == 2) quit = true;
 			else show_pause();
 			break;
+		case Screen::confirm: if (index) show_end_mission(); else leave_game(); break;
 		case Screen::objectives: show_pause(); break;
 		case Screen::briefing:
 			if (index == 0) { audio.stop_effects(); race_music(game->race); screen = Screen::game; }
@@ -1199,6 +1310,7 @@ struct App {
 		case Screen::options: save_settings(); if (back_to == Screen::pause) show_pause(); else show_main(); break;
 		case Screen::pause: screen = Screen::game; break;
 		case Screen::end_mission: case Screen::objectives: show_pause(); break;
+		case Screen::confirm: show_end_mission(); break;
 		default: break;
 		}
 	}
@@ -1241,6 +1353,9 @@ struct App {
 	}
 	bool in_menu() const { return screen != Screen::game && screen != Screen::loading; }
 	void event(SDL_Event e, uint64_t now) {
+		// The pause menu or the message line may be open when the window changes.
+		if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_GAINED)focused=true;
+		if(e.type==SDL_WINDOWEVENT && e.window.event==SDL_WINDOWEVENT_FOCUS_LOST){focused=false;if(screen==Screen::game && game && game->typing)focus_lost();}
 		if(screen==Screen::save){
 			if(e.type==SDL_MOUSEBUTTONDOWN && e.button.button==SDL_BUTTON_LEFT && clear_save_hit(e.button.x,e.button.y)){
 				save_name.clear();
@@ -1343,7 +1458,7 @@ struct App {
 				game->key_down(e.key.keysym.sym, e.key.keysym.mod, now);
 				break;
 			case SDL_WINDOWEVENT:
-				if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) focused = false;
+				if (e.window.event == SDL_WINDOWEVENT_FOCUS_LOST) focus_lost();
 				if (e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) focused = true;
 				if (e.window.event == SDL_WINDOWEVENT_LEAVE) game->mouse_x = game->mouse_y = 200;
 				break;
@@ -1421,8 +1536,8 @@ struct App {
 			switch (e.key.keysym.sym) {
 			case SDLK_UP: do { selected = (selected + int(items.size()) - 1) % int(items.size()); } while (!items[selected].enabled); break;
 			case SDLK_DOWN: case SDLK_TAB: do { selected = (selected + 1) % int(items.size()); } while (!items[selected].enabled); break;
-			case SDLK_LEFT: if (screen==Screen::briefing) selected=1; else if (screen == Screen::result) selected = std::max(0, selected - 1); break;
-			case SDLK_RIGHT: if (screen==Screen::briefing) selected=0; else if (screen == Screen::result) selected = std::min(int(items.size()) - 1, selected + 1); break;
+			case SDLK_LEFT: if (screen==Screen::briefing) selected=1; else if (screen == Screen::result || screen == Screen::confirm) selected = std::max(0, selected - 1); break;
+			case SDLK_RIGHT: if (screen==Screen::briefing) selected=0; else if (screen == Screen::result || screen == Screen::confirm) selected = std::min(int(items.size()) - 1, selected + 1); break;
 			case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: activate(selected); break;
 			case SDLK_ESCAPE: case SDLK_F10: back(); break;
 			}
@@ -1444,7 +1559,7 @@ struct App {
 			return;
 		}
 		const bool playing = screen == Screen::game && game;
-		const bool in_game_menu = game && (screen == Screen::pause || screen == Screen::save || screen == Screen::load || screen == Screen::options || screen == Screen::end_mission || screen == Screen::objectives);
+		const bool in_game_menu = game && (screen == Screen::pause || screen == Screen::save || screen == Screen::load || screen == Screen::options || screen == Screen::end_mission || screen == Screen::confirm || screen == Screen::objectives);
 		switch (code) {
 		case 1: if (playing && !game->watching) show_pause(); else if (in_game_menu) screen = Screen::game; break;
 		case 2: if (playing) { replay_paused = !replay_paused; game->say(replay_paused ? "Paused" : "Playing"); } break;
@@ -1482,6 +1597,7 @@ struct App {
 	// ---- Simulation ---------------------------------------------------------
 	void update(float dt, uint64_t now, bool headless) {
 		overlay_step=headless?1.f/60:dt;
+		lang::current()=language;
 		elapsed_ms += headless && screen==Screen::title ? 16u : uint32_t(dt * 1000);
 		audio.poll();
 		if (screen==Screen::location) {
@@ -1530,11 +1646,13 @@ struct App {
 		if(!game->typing && !game->alliances_open)game->scroll(dt, keys, focused && !headless,key_scroll,mouse_scroll);
 		static const int speed_ms[] = {167, 111, 83, 67, 56, 48, 42};
 		game->step_ms=speed_ms[speed_index];
+		const double held=tick_debt;
 		tick_debt += dt * 1000.0 / speed_ms[speed_index];
 		if (headless) tick_debt = std::max(tick_debt, 1.0);
 		int ticks = 0;
-		if (replay_paused || (game->watching && engine->replay_finished())) tick_debt = 0;
+		if (replay_paused || (game->watching && engine->replay_finished())) tick_debt = std::min(held,.999);
 		while (tick_debt >= 1 && ticks < 8) {
+			game->view->begin_step();
 			if(!engine->tick() || !engine->ready()){
 				std::string error=engine->error() && *engine->error()?engine->error():"Session ended unexpectedly";
 				leave_game();message=error;
@@ -1545,10 +1663,12 @@ struct App {
 			tick_debt -= 1; ++ticks;
 		}
 		if (tick_debt > 4) tick_debt = 4;
+		game->view->step_part=headless?1.f:float(std::min(1.,tick_debt));
 		if (ticks) {game->refresh_card_if_needed();record_scores();}
 		play_sounds();
 		follow_cinematic();
 		if (!game->watching) check_result();
+		if (screen==Screen::game && (autosave_in-=dt)<=0) autosave();
 	}
 	void follow_cinematic() {
 		const auto snap = engine->snapshot(false, false);
@@ -1593,6 +1713,7 @@ struct App {
 	}
 	void show_result(bool won) {
 		victory = won;
+		forget_autosave();
 		if (!audio.score.empty()) audio.set_music({music_race(game->race).substr(0,1)+(victory?"vict":"defeat")});
 		record_scores(true);
 		final_snapshot = engine->snapshot(true, false);
@@ -1870,7 +1991,9 @@ struct App {
 		const int cx=screen_w/2;
 		Canvas cv{nullptr,screen_w,screen_h};
 		auto panel=[&](const char* layer,int y,uint32_t color=0xffecefffu) {
-			overlay=menu_scene(layer);
+			const auto& scene=menu_scene(layer);
+			overlay.assign(scene.size(),0);
+			overlay_art(overlay.data(),scene);
 			cv.px=overlay.data();
 			plain_center(cv,title_race,title,cx,y,color);
 		};
@@ -1896,22 +2019,27 @@ struct App {
 			cv.line(cx+154,229,cx+162,221,color,1.6f);
 			break;
 		}
+		case Screen::confirm:
+			panel("profile",155);
+			plain_center(cv,title_episode,"Continue on the title brings you back here.",cx,216,0xffb8c5f7u);
+			break;
 		case Screen::objectives: panel("game-objectives",80); break;
 		case Screen::end_mission: panel("game-end",132); break;
 		default: return;
 		}
 		if(screen==Screen::objectives && engine)
-			draw_objectives(cv,engine->campaign_objectives());
+			draw_objectives(cv,lang::say(engine->campaign_objectives()));
 		for(int i=0;i<int(items.size());++i) {
 			const auto& b=items[i];
 			if(!b.enabled)continue;
 			if(screen==Screen::pause || screen==Screen::end_mission){
 				const auto& controls=menu_scene("game-controls");
+				const auto* art=fine_of(controls);
 				const int src=screen==Screen::pause?132:205;
 				// Include bevels and side caps in the strip around the button.
 				for(int y=-4;y<b.y1-b.y0+4;++y)
 					for(int x=b.x0-8;x<b.x1+8;++x)
-						blend_layer_pixel(cv.px[(b.y0+y)*screen_w+x],controls[(src+y)*screen_w+x]);
+						lay(cv.px,(b.y0+y)*screen_w+x,controls,(src+y)*screen_w+x,art);
 			}
 			draw_classic_label(cv,b,(hover>=0?hover:selected)==i);
 		}
@@ -1980,6 +2108,7 @@ struct App {
 	}
 	Font field_font{13,"AvenirNext-Regular",true,.25f};
 	std::string fit_text(const Font& font,std::string name,int width) {
+		name=lang::tr(name);
 		if(font.width(name)<=width) return name;
 		while(!name.empty() && font.width(name+"...")>width) {
 			size_t i=name.size()-1;
@@ -2009,8 +2138,9 @@ struct App {
 		atlas(cv, orbit::button, b.x0, b.y0, b.x1-b.x0, b.y1-b.y0);
 		const Font& f = orbit_label.width(b.label) > b.x1-b.x0-12 ? title_note : orbit_label;
 		int x = (b.x0+b.x1-f.width(b.label))/2, y = (b.y0+b.y1-f.height())/2;
-		plain_text(cv, f, b.label, x, y, hot ? 0xff91ce69u : t_text);
-		if (!hot) plain_text(cv, f, b.label.substr(0, (unsigned char)b.label[0] < 128 ? 1 : 2), x, y, 0xff91ce69u);
+		const auto label = lang::tr(b.label);
+		plain_text(cv, f, label, x, y, hot ? 0xff91ce69u : t_text);
+		if (!hot) plain_text(cv, f, label.substr(0, (unsigned char)label[0] < 128 ? 1 : 2), x, y, 0xff91ce69u);
 	}
 	void arrow(Canvas& cv, bool right, float cy, float alpha, bool active) {
 		const int edge=screen==Screen::missions?mission_arrow_x:39;
@@ -2023,8 +2153,9 @@ struct App {
 		const Font& face = small ? classic_small : classic;
 		const Font& font = face.width(b.label) < b.x1-b.x0-(small?2:8) ? face : title_episode;
 		const int x = (b.x0+b.x1-font.width(b.label))/2, y = (b.y0+b.y1-font.height())/2;
-		plain_text(cv,font,b.label,x,y,hot ? 0xffb7f36bu : 0xff62ac30u);
-		if (!hot && !b.label.empty()) plain_text(cv,font,b.label.substr(0,(unsigned char)b.label[0]<128?1:2),x,y,0xffa4de64u);
+		const auto label = lang::tr(b.label);
+		plain_text(cv,font,label,x,y,hot ? 0xffb7f36bu : 0xff62ac30u);
+		if (!hot && !label.empty()) plain_text(cv,font,label.substr(0,(unsigned char)label[0]<128?1:2),x,y,0xffa4de64u);
 	}
 	void draw_title(uint32_t* out) {
 		Canvas cv{out, screen_w, screen_h};
@@ -2038,7 +2169,7 @@ struct App {
 			draw_pedestal(cv,x,y,active);
 			draw_figure(cv,e,x,y+4,active);
 			draw_classic_label(cv,{items[e].label,true,"",x-80,y+24,x+80,y+24+classic.height()},active);
-			plain_center(cv,orbit_subtitle,std::string(tr("Episode ","Epizodas "))+roman(e),x,y+45,0xffb8c2f8u);
+			plain_center(cv,orbit_subtitle,std::string("Episode ")+roman(e),x,y+45,0xffb8c2f8u);
 		}
 		const auto& close = items[t_exit];
 		const float cx = (close.x0+close.x1)/2.f, cy = (close.y0+close.y1)/2.f;
@@ -2047,8 +2178,12 @@ struct App {
 		const float pos = eased_page();
 		arrow(cv,true,chevron_y(),1-pos,act==t_next);
 		arrow(cv,false,chevron_y(),pos,act==t_prev);
-		for (int id : {t_load,t_custom,t_multi,t_options}) draw_classic_label(cv,items[id],id==act);
-		if (act==t_multi) plain_center(cv,title_note,tr("Coming later","Bus vėliau"),screen_w/2,333-title_lift,0xffb8d1f8u);
+		for (int id : {t_load,t_custom,t_continue,t_options}) {
+			const auto& b=items[id];
+			if (b.enabled) draw_classic_label(cv,b,id==act);
+			else plain_center(cv,classic,b.label,(b.x0+b.x1)/2,(b.y0+b.y1-classic.height())/2,0xff59604eu);
+		}
+		if (act==t_continue && items[t_continue].enabled) plain_center(cv,title_note,continue_note,screen_w/2,333-title_lift,0xffb8d1f8u);
 		if (!message.empty()) plain_center(cv,title_note,message,screen_w/2,333-title_lift,0xffff7070u);
 	}
 	int card_count() const { return int(screen == Screen::load ? occupied.size() : episode_missions.size()); }
@@ -2134,7 +2269,7 @@ struct App {
 		}
 	}
 	MenuItem picker_button(bool right) const {
-		if (screen==Screen::load) return right?load_button("Cancel",557,713):load_button(saving_list?"Overwrite":"Load",348,534);
+		if (screen==Screen::load) return right?load_button("Cancel",557,713):load_button(saving_list?"Save":"Load",348,534);
 		return action_button(right?"Cancel":"Start",right);
 	}
 	void picker_event(const SDL_Event& e) {
@@ -2144,16 +2279,14 @@ struct App {
 			case SDLK_ESCAPE: case SDLK_F10: back(); return;
 			case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE:
 				if (count) activate(screen==Screen::load?occupied[cards.first]:cards.first);
-				else if(screen==Screen::load && saving_list)activate(int(saves.size()));
 				return;
 			}
 		}
 		if (e.type==SDL_MOUSEBUTTONDOWN) {
 			if (e.button.button==SDL_BUTTON_RIGHT) { back(); return; }
 			if (e.button.button!=SDL_BUTTON_LEFT) return;
-			if (screen==Screen::load && over_button(picker_left_button())) {
-				if(saving_list)activate(int(saves.size()));
-				else { cue(click_sound); cue(slide_out); departing=to_replays; }
+			if (screen==Screen::load && !saving_list && over_button(picker_left_button())) {
+				cue(click_sound); cue(slide_out); departing=to_replays;
 				return;
 			}
 			if (over_button(picker_button(true))) { back(); return; }
@@ -2227,7 +2360,7 @@ struct App {
 		draw_menu_art(out,"missions");
 		Canvas cv{out,screen_w,screen_h};
 		const auto light=0xffb8d1f8u, lime=0xff91ce69u;
-		plain_center(cv,title_race,race_label(episode_race(episode))+" - Episode "+roman(episode),screen_w/2,28,light);
+		plain_center(cv,title_race,race_label(episode_race(episode))+" – "+lang::tr(std::string("Episode ")+roman(episode)).c_str(),screen_w/2,28,light);
 		const int count=card_count(), at=cards.first, w=mission_stride()-10;
 		// Draw into a strip so the frame and arrows stay intact while scrolling.
 		constexpr int strip_h=card_bottom-card_top+6;
@@ -2266,6 +2399,7 @@ struct App {
 			std::string details=m.scenario==port3ds::campaign::tutorial_scenario
 				? "Learn how to gather resources, build a base and train units. As you complete missions, more will unlock here."
 				: orbit::synopsis(id);
+			details=lang::tr(details);
 			std::istringstream words(details);
 			std::string line,word;
 			int y=326;
@@ -2305,7 +2439,7 @@ struct App {
 		if(speech){
 			Canvas cv{out,screen_w,screen_h};
 			unsigned duration=brief.page<brief.ms.size()?brief.ms[brief.page]:0;
-			pc::speech(cv,speech_font,msg,x+inset(),y,width,rows,18,elapsed_ms-brief.page_start,duration?duration:6000);
+			pc::crawl(cv,speech_font,msg,x+inset(),y,width,rows,18,elapsed_ms-brief.page_start,duration?duration:6000);
 			return;
 		}
 		const auto& font=assets.font10;
@@ -2381,7 +2515,7 @@ struct App {
 			brief_text(out,brief.pages[brief.page],196,181,258,6,true);
 		}
 		text(out,title_episode,"Objectives",inset()+47,306,heading);
-		brief_text(out,brief.objectives.empty()?engine->campaign_objectives():brief.objectives,47,336,222,9,false);
+		brief_text(out,lang::say(brief.objectives.empty()?engine->campaign_objectives():brief.objectives),47,336,222,9,false);
 		for(int i=0;i<int(items.size());++i) {
 			auto label=items[i];
 			label.y0=i==0?(terran?322:protoss?353:358)-classic.height()/2:408;
@@ -2411,6 +2545,8 @@ struct App {
 		}
 	}
 	void render(uint32_t* out) {
+		lang::current()=language;
+		sharp().begin(out,screen_w,screen_h);
 		update_overlay(overlay_step);
 		const uint32_t gold = 0xffe8c860u;
 		switch (screen) {
@@ -2453,7 +2589,7 @@ struct App {
 			out=background;
 			break;
 		}
-		case Screen::pause: case Screen::save: case Screen::end_mission: case Screen::objectives:
+		case Screen::pause: case Screen::save: case Screen::end_mission: case Screen::confirm: case Screen::objectives:
 			if (game) {
 				game->render(out, false);
 				shade_rect(out, 0, 0, screen_w, screen_h, 0.35f);

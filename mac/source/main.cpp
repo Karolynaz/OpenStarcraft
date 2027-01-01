@@ -2,6 +2,7 @@
 // presented in the original 640x480 PC interface.
 #include "game_screen.h"
 #include "menus.h"
+#include "gamepad.h"
 #include "mac_audio.h"
 #include "mac_menu.h"
 #include <SDL.h>
@@ -117,7 +118,7 @@ int main(int argc, char** argv) {
 		else if (a == "--script") { std::ifstream f(next()); std::string l; while (std::getline(f, l)) if (!l.empty() && l[0] != '#') script.push_back(l); }
 	}
 	if (screenshot) SDL_setenv("SDL_VIDEODRIVER", "dummy", 1), SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
+	if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS | (screenshot ? 0 : SDL_INIT_GAMECONTROLLER)) != 0) {
 		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
 		return 1;
 	}
@@ -146,7 +147,7 @@ int main(int argc, char** argv) {
 	int applied_width = 0;
 	SDL_ShowCursor(SDL_DISABLE);
 	if (!screenshot) pc::install_menu_bar();
-	int applied_scale = -1; bool applied_mute = false;
+	int applied_scale = -1, applied_language = 0; bool applied_mute = false;
 
 	const bool test_audio = std::find(script.begin(),script.end(),"music") != script.end();
 	pc::Audio audio(assets.load, mute || (screenshot && !test_audio));
@@ -156,16 +157,47 @@ int main(int argc, char** argv) {
 	std::vector<uint32_t> frame(pc::screen_w * pc::screen_h);
 	SDL_Texture* startup=app.screen==pc::App::Screen::title?load_picture(renderer,"startup"):nullptr;
 	SDL_Texture* result_art=nullptr;
+	// Text and panels in the resolution of the window (sharp.h), laid over the game picture.
+	SDL_Texture* fine=nullptr; int fine_w=0,fine_h=0;
+	std::vector<uint32_t> fine_px;
+	std::vector<uint8_t> fine_rows;
+	const int test_scale=std::getenv("OPENBW_SHARP")?std::atoi(std::getenv("OPENBW_SHARP")):1;
+	auto refine=[&](bool see_through) {
+		auto& s=pc::sharp();
+		const int k=s.k,w=pc::screen_w,h=pc::screen_h;
+		fine_px.resize(size_t(w)*k*h*k); fine_rows.resize(h);
+		bool any=false;
+		for(int y=0;y<h;++y) {
+			bool row=false;
+			for(int x=0;x<w && !row;++x) row=s.screen.valid(y*w+x,frame[y*w+x]);
+			auto* to=&fine_px[size_t(y)*k*w*k];
+			if(!row) { if(fine_rows[y]) std::fill_n(to,size_t(w)*k*k,0u); fine_rows[y]=0; continue; }
+			fine_rows[y]=1; any=true;
+			for(int x=0;x<w;++x) {
+				const int i=y*w+x;
+				const bool valid=s.screen.valid(i,frame[i]);
+				const auto* from=valid?s.screen.spot(i):nullptr;
+				for(int n=0;n<k*k;++n) to[size_t(n/k)*w*k+x*k+n%k]=valid?from[n]:frame[i]&0xffffffu;
+				if(valid && see_through) frame[i]=0;
+			}
+		}
+		return any;
+	};
 	uint64_t last = now_ms();
 	unsigned rendered = 0;
+	pc::Gamepad gamepad;
+	pc::PadState scripted; // set by the test commands "pad" and "stick"
+	if (!screenshot) gamepad.open();
 	while (!app.quit) {
 		SDL_Event e;
 		while (SDL_PollEvent(&e)) {
 			if (e.type == SDL_QUIT) app.quit = true;
 			else if (e.type == pc::menu_event_type()) app.menu_command(e.user.code);
+			else if (e.type == SDL_CONTROLLERDEVICEADDED || e.type == SDL_CONTROLLERDEVICEREMOVED) gamepad.changed(e);
 			else app.event(e, now_ms());
 		}
 		const uint64_t now = now_ms();
+		if (gamepad.device || screenshot) gamepad.update(app, screenshot ? scripted : gamepad.read(), float(std::min<uint64_t>(now - last, 100)) / 1000.f, now);
 		app.update(float(std::min<uint64_t>(now - last, 250)) / 1000.f, now, screenshot != nullptr);
 		last = now;
 		// Keep the cursor inside the window while playing so edge scrolling works.
@@ -186,6 +218,7 @@ int main(int argc, char** argv) {
 			SDL_RenderSetLogicalSize(renderer, applied_width, pc::screen_h);
 			applied_scale = -1;
 		}
+		if (!screenshot && app.language != applied_language) pc::set_menu_language(applied_language = app.language);
 		if (app.scale_mode != applied_scale || app.muted != applied_mute) {
 			// Scaling: smooth (linear), sharp (nearest) or sharp at whole multiples.
 			applied_scale = app.scale_mode; applied_mute = app.muted;
@@ -213,9 +246,25 @@ int main(int argc, char** argv) {
 				SDL_RenderCopy(renderer,result_art,&src,nullptr);
 			}
 			SDL_SetTextureBlendMode(texture,result?SDL_BLENDMODE_BLEND:SDL_BLENDMODE_NONE);
+			{
+				int out_w=0,out_h=0;
+				SDL_GetRendererOutputSize(renderer,&out_w,&out_h);
+				pc::sharp().k=screenshot?std::max(1,std::min(3,test_scale)):out_h<=600?1:out_h<=1200?2:3;
+			}
 			app.render(frame.data());
+			const int k=pc::sharp().k;
+			const bool finer=k>1 && refine(result);
 			SDL_UpdateTexture(texture, nullptr, frame.data(), pc::screen_w * 4);
 			SDL_RenderCopy(renderer, texture, nullptr, nullptr);
+			if(finer) {
+				if(!fine || fine_w!=pc::screen_w*k || fine_h!=pc::screen_h*k) {
+					SDL_DestroyTexture(fine);
+					fine_w=pc::screen_w*k; fine_h=pc::screen_h*k;
+					fine=SDL_CreateTexture(renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,fine_w,fine_h);
+					if(fine) { SDL_SetTextureBlendMode(fine,SDL_BLENDMODE_BLEND); SDL_SetTextureScaleMode(fine,SDL_ScaleModeLinear); }
+				}
+				if(fine) { SDL_UpdateTexture(fine,nullptr,fine_px.data(),fine_w*4); SDL_RenderCopy(renderer,fine,nullptr,nullptr); }
+			}
 			if(screenshot && result) SDL_RenderReadPixels(renderer,nullptr,SDL_PIXELFORMAT_ARGB8888,frame.data(),pc::screen_w*4);
 		}
 		SDL_RenderPresent(renderer);
@@ -333,6 +382,45 @@ int main(int argc, char** argv) {
 				SDL_Surface* s = SDL_CreateRGBSurfaceWithFormatFrom(frame.data(), pc::screen_w, pc::screen_h, 32, pc::screen_w * 4, SDL_PIXELFORMAT_ARGB8888);
 				SDL_SaveBMP(s, arg); SDL_FreeSurface(s);
 			}
+			else if (op == "fine" && std::sscanf(line.c_str(), "%*s %511s", arg) == 1 && pc::sharp().k > 1) {
+				// The composed picture in k times the resolution.
+				const int k = pc::sharp().k, w = pc::screen_w * k, h = pc::screen_h * k;
+				app.render(frame.data());
+				refine(false);
+				std::vector<uint32_t> big(size_t(w) * h);
+				size_t spots = 0;
+				for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
+					const auto c = fine_px[size_t(y) * w + x];
+					spots += c >> 24 != 0;
+					big[size_t(y) * w + x] = c >> 24 ? c : frame[size_t(y / k) * pc::screen_w + x / k];
+				}
+				SDL_Surface* sf = SDL_CreateRGBSurfaceWithFormatFrom(big.data(), w, h, 32, w * 4, SDL_PIXELFORMAT_ARGB8888);
+				SDL_SaveBMP(sf, arg); SDL_FreeSurface(sf);
+				std::printf("fine %dx%d spots=%zu\n", w, h, spots);
+			}
+			else if (op == "part" && g && std::sscanf(line.c_str(), "%*s %d", &a) == 1) {
+				// Redraw between two simulation steps (A percent of the way).
+				g->view->step_part = float(a) / 100; g->render(frame.data(), false);
+				unsigned long sum = 0; for (auto p : g->frame8) sum = sum * 31 + p;
+				std::printf("part %d sum=%lu\n", a, sum);
+				g->view->step_part = 1;
+			}
+			else if (op == "lines" && app.engine) {
+				// Every text the mission map holds, and whether it has a translation.
+				for (unsigned id = 1; id < 2048; ++id) {
+					const auto s = app.engine->campaign_line(id);
+					if (!s.empty()) std::printf("line %u %d\n", id, int(pc::lang::spoken().count(pc::lang::text_key(s))));
+				}
+			}
+			else if (op == "pad" && std::sscanf(line.c_str(), "%*s %511s %d", arg, &a) == 2) {
+				const auto b = SDL_GameControllerGetButtonFromString(arg);
+				if (b >= 0) scripted.buttons = a ? scripted.buttons | 1u << b : scripted.buttons & ~(1u << b);
+				else if (!std::strcmp(arg, "lt")) scripted.lt = float(a); else if (!std::strcmp(arg, "rt")) scripted.rt = float(a);
+			}
+			else if (op == "stick" && std::sscanf(line.c_str(), "%*s %d %d %d %d", &a, &b, &c, &d) == 4) { scripted.lx = a / 100.f; scripted.ly = b / 100.f; scripted.rx = c / 100.f; scripted.ry = d / 100.f; }
+			else if (op == "pointer") std::printf("pointer %d,%d camera %d,%d screen=%d targeting=%d\n", g ? g->mouse_x : app.mouse_x, g ? g->mouse_y : app.mouse_y, g ? g->cam_x : 0, g ? g->cam_y : 0, int(app.screen), g ? int(g->targeting) : 0);
+			else if (op == "blur" && g) { app.focus_lost(); std::printf("blur screen=%d\n", int(app.screen)); }
+			else if (op == "autosave") { app.autosave(); std::printf("autosave frame=%u\n", app.engine ? app.engine->frame() : 0); }
 			else if (op == "save" && app.engine && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { app.save_slot(unsigned(a)); std::printf("save %d: frame=%u %s\n", a, app.engine ? app.engine->frame() : 0, app.game ? app.game->status.c_str() : "?"); }
 			else if (op == "load" && std::sscanf(line.c_str(), "%*s %d", &a) == 1) { pc::LaunchRequest r; r.kind = pc::LaunchRequest::load; r.map = app.slot_path(unsigned(a)); app.launch(r); }
 			else if (op == "sides" && app.engine && app.game) {
@@ -473,8 +561,10 @@ int main(int argc, char** argv) {
 		}
 		if (screenshot) SDL_Delay(1);
 	}
+	app.autosave();
 	if(result_art) SDL_DestroyTexture(result_art);
 	if (startup) SDL_DestroyTexture(startup);
+	SDL_DestroyTexture(fine);
 	SDL_DestroyTexture(texture);
 	SDL_DestroyRenderer(renderer);
 	SDL_DestroyWindow(window);

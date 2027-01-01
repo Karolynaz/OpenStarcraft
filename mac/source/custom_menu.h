@@ -51,7 +51,6 @@
 	int configured_map=-1;
 	int slot_count() const { return std::min(8,std::max(1,int(preview.players))); }
 	int player_y(int p) const {
-		if(lobby_tab) return 116+31*p;
 		// Slot zero is the human. Leave a small gap after the last computer.
 		const int computers=slot_count()-1;
 		return 110+30*(p ? p-1 : computers)+(!p && computers ? 10 : 0);
@@ -381,7 +380,7 @@
 				const char* strategy[]={"Standard timing for each difficulty.","Earlier attacks and shorter breaks between waves.","More workers and larger, later attack waves."};
 				plain_text(cv,field_font,strategy[skirmish_setup.pace],65,303,light);
 			}else{
-			int header=player_y(lobby_tab ? 0 : 1)-24;
+			int header=player_y(slot_count()>1)-24;
 			if(lobby_tab && skirmish_setup.game_type) plain_text(cv,field_font,"Free For All",player_left(),header,light);
 			plain_text(cv,field_font,lobby_tab?"Team":"Race",race_x(),header,light);
 			plain_text(cv,field_font,lobby_tab?"Color":"Difficulty",level_x(),header,light);
@@ -411,7 +410,7 @@
 			bool hot=over_button(b) || id-1==combo;
 			auto& value=c.names.at(c.value);
 			plain_text(cv,title_episode,value,b.x0+8,b.y0+(lobby?2:4),hot?0xffb7f36bu:0xff73c141u);
-			if(!hot) plain_text(cv,title_episode,value.substr(0,1),b.x0+8,b.y0+(lobby?2:4),0xffa4de64u);
+			if(!hot) plain_text(cv,title_episode,lang::initial(value),b.x0+8,b.y0+(lobby?2:4),0xffa4de64u);
 			for(int k=0;k<6;++k) cv.fill_rect(x-6+k,y-2+k,x+6-k,y-1+k,0xffdeb908u);
 		}
 		if(combo<0) return;

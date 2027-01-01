@@ -79,10 +79,24 @@ in this order:
 Save games, campaign progress and settings are stored in
 `~/Library/Application Support/OpenBW/OpenBW/`.
 
-**Save Game** lists existing saves. Choose **New Save** or select an entry
-and press **Overwrite** to edit its name. The × clears the field. Leaving
-it blank uses the mission name. **Save** commits the change and **Cancel**
-returns to the list. A name already used by another entry gets a numeric suffix.
+**Save Game** shows ten numbered places, the empty ones in grey. Choose one and
+press **Save** to name it: a used place starts with its old name, the × clears
+the field, and leaving it blank uses the mission name. Older saves beyond ten
+follow below. `saves/slots.txt` remembers which save stands where. A name
+already used by another entry gets a numeric suffix.
+
+The running match is also kept in `autosave.ob3` a second after it starts, every
+three minutes, and when you leave it or quit. **Continue** on the title opens it.
+Finishing the match removes it. Switching to another window pauses the battle.
+
+### Language
+
+**Options → Profile → Language** switches the whole interface, the stories, the
+briefings and everything the characters say between English and Lithuanian. The
+voices stay English, and so do the names of units, buildings and technologies.
+Interface texts are in `source/lithuanian.h`. The campaign texts are in
+`campaign/lithuanian.txt` in the data folder, which is not part of the
+repository; without that file those texts stay English.
 
 ## Controls
 
@@ -115,6 +129,24 @@ returns to the list. A name already used by another entry gets a numeric suffix.
 When a group fills the panel, the last slot shows how many additional units are
 selected. Mixed groups share an action card. Stim, Siege and Cloak take priority,
 and each command applies to eligible units. Use Tab to see the actions for a single type.
+
+### Game controller
+
+Any controller macOS knows works, also when connected during play.
+
+| Input | Action |
+|---|---|
+| Left stick / right stick | Pointer / scroll the view |
+| A | Select; hold and move to box-select; press a button under the pointer |
+| X | Right click: move, attack, gather, rally |
+| Y | Attack, then A on the target |
+| B | Cancel targeting or placement, step back in the card and in menus |
+| D-pad | Step over the command card, A uses the button; move the highlight in menus |
+| LT + D-pad / RT + D-pad | Recall / store groups 1–4 |
+| LB (hold) | Shift: queue orders, add to the selection |
+| RB | Next idle worker |
+| Left stick click / right stick click | Select the army / visit the last event |
+| Back / Start | Next type in the group or minimap terrain / game menu |
 
 ### Options → Game
 
@@ -251,7 +283,7 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
   not decode.
 - The title menu shows three campaign episodes at a time. Use the side
   arrows, Tab or Page Up/Down to switch pages. Options > Profile > Language
-  switches the title menu between English and Lithuanian.
+  switches between English and Lithuanian.
 - In Play Custom, use All Maps or filter by exact player capacity across
   folders. Choose the game type and a map, then select Next. Players
   sets races, participant count and each computer's difficulty. Teams sets
@@ -261,16 +293,18 @@ window) and `--script <file>` (one scripted input per frame; see `main.cpp`).
   fixes each player on a separate team. Use Map Settings follows the scenario.
 - Load Game shows five saves at a time. Browse with the wheel, arrow keys
   or red scrollbar. Keep each `.ob3.mini` file next to its `.ob3` save
-  when moving saves to retain the minimap preview. The Load Replay button
-  is a placeholder. Use the Game menu in the menu bar to watch recordings.
+  when moving saves to retain the minimap preview. **Watch Replays** there opens the recordings.
 - Options groups controls under Game, Speed, Sound, Graphics, Hotkeys and Profile. Set default keeps the player name. Cancel restores the settings from when
   you opened the dialog.
-- Campaign missions show their location for ten seconds and fade to the
-  story. Click or press a key to advance one screen at a time. Boot Camp
+- The story rises line by line, then the mission's location is shown for ten
+  seconds. Click or press a key to advance one screen at a time. Boot Camp
   opens directly in the briefing.
 - Command hotkeys come from `stat_txt.tbl` where a button text matches; the
   rest use the first free letter of the name.
 - There is no multiplayer.
+- Units move about 24 times a second in the simulation; the frames in between
+  show them part of the way. Text, lines and panels are drawn in the resolution
+  of the window (`source/sharp.h`), the battlefield in its original pixels.
 - Cheats that the engine does not model (`food for thought`, `the
   gathering`, `medieval man`, `modify the phase variance`, `staying alive`)
   are not available. `power overwhelming` restores your units every frame

@@ -9,5 +9,6 @@ enum class MenuCommand : int {
 };
 Uint32 menu_event_type();
 void install_menu_bar();
+void set_menu_language(int language);
 void set_menu_checks(int scale_mode, bool muted);
 }

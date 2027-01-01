@@ -13,12 +13,13 @@ MenuItem load_button(std::string label,int l,int r,bool moving=true) const {
 MenuItem action_button(std::string label,bool right,bool moving=true) const {
 	return load_button(std::move(label),right?557:348,right?713:534,moving);
 }
-MenuItem picker_left_button() const { return load_button(saving_list?"New Save":"Watch Replays",141,325); }
+MenuItem picker_left_button() const { return load_button("Watch Replays",141,325); }
 
 struct LoadArt {
 	int width=0;
 	std::vector<uint32_t> buttons,rim;
 	std::map<std::string,std::vector<uint32_t>> scenes;
+	std::map<const uint32_t*,FineArt> fine; // by the first pixel of the coarse picture
 	std::string folder;
 };
 LoadArt load_art;
@@ -40,6 +41,50 @@ void read_load_layer(std::vector<uint32_t>& pixels,const std::string& path,int w
 	}
 	CGImageRelease(image);
 }
+// The same picture in the display's resolution, made when it is first needed.
+const FineArt* fine_art(const std::vector<uint32_t>& scene,const std::string& path,bool opaque=false) {
+	const int k=sharp().k;
+	if(k<2 || scene.size()!=size_t(screen_w)*screen_h) return nullptr;
+	auto& art=load_art.fine[scene.data()];
+	if(art.k==k) return &art;
+	art.k=k;
+	std::vector<uint32_t> full;
+	read_load_layer(full,path,screen_w*k,screen_h*k);
+	art.px.resize(full.size()); art.detail.assign(scene.size(),0);
+	for(int y=0;y<screen_h;++y) for(int x=0;x<screen_w;++x) {
+		const int i=y*screen_w+x;
+		for(int n=0;n<k*k;++n) {
+			uint32_t c=full[size_t(y*k+n/k)*screen_w*k+x*k+n%k];
+			if(opaque) c|=0xff000000u;
+			art.px[size_t(i)*k*k+n]=c;
+			for(int s=0;s<32;s+=8) if(std::abs(int(c>>s&255)-int(scene[i]>>s&255))>6) art.detail[i]=1;
+		}
+	}
+	return &art;
+}
+std::map<const uint32_t*,std::pair<std::string,bool>> art_files;
+const FineArt* fine_of(const std::vector<uint32_t>& scene) {
+	auto file=art_files.find(scene.data());
+	return file==art_files.end()?nullptr:fine_art(scene,file->second.first,file->second.second);
+}
+// Lays pixel `from` of a panel over out[to], finer pixels included.
+void lay(uint32_t* out,int to,const std::vector<uint32_t>& layer,int from,const FineArt* art,uint32_t opaque=0) {
+	const uint32_t src=layer[from]|opaque;
+	if(!src) return;
+	const uint32_t before=out[to];
+	out[to]=over(before,src);
+	auto& s=sharp();
+	if(s.k<2) return;
+	const int n=s.k*s.k;
+	const uint32_t* fine=nullptr;
+	if(art) { if(art->detail[from]) fine=&art->px[size_t(from)*n]; }
+	else if(out==s.base && s.layer.valid(from,src)) fine=s.layer.spot(from);
+	if(!fine) return;
+	auto& store=s.store(out);
+	auto* p=store.open(to,before);
+	for(int i=0;i<n;++i) p[i]=over(p[i],fine[i]|(fine[i]?opaque:0));
+	store.after[to]=out[to];
+}
 const std::vector<uint32_t>& menu_scene(const std::string& kind) {
 	const std::string format=inset()?"wide-":"classic-";
 	if(load_art.width!=screen_w) {
@@ -49,14 +94,18 @@ const std::vector<uint32_t>& menu_scene(const std::string& kind) {
 		auto path=load_art.folder+"load-"+format;
 		read_load_layer(load_art.buttons,path+"buttons.png");
 		read_load_layer(load_art.rim,path+"rim.png");
-		load_art.scenes.clear();
+		load_art.scenes.clear(); load_art.fine.clear(); art_files.clear();
+		art_files[load_art.buttons.data()]={path+"buttons.png",false};
+		art_files[load_art.rim.data()]={path+"rim.png",false};
 		load_art.width=screen_w;
 	}
 	auto& scene=load_art.scenes[kind];
 	if(scene.empty()) {
 		auto name=kind=="load"?"load-"+format+"base":"menu-"+format+kind;
 		read_load_layer(scene,load_art.folder+name+".png");
-		if(kind=="browser" || kind=="missions" || kind=="dialog" || kind=="title") for(auto& c:scene) c|=0xff000000u;
+		const bool opaque=kind=="browser" || kind=="missions" || kind=="dialog" || kind=="title";
+		if(opaque) for(auto& c:scene) c|=0xff000000u;
+		art_files[scene.data()]={load_art.folder+name+".png",opaque};
 	}
 	return scene;
 }
@@ -64,11 +113,13 @@ void draw_menu_art(uint32_t* out,const std::string& kind) {
 	const auto& scene=menu_scene(kind);
 	const int shift=panel_shift();
 	const int slide=kind=="title"?std::min(screen_w,shift):0;
+	const auto* art=fine_of(scene);
 	for(int y=0;y<screen_h;++y) {
 		auto row=out+y*screen_w;
 		const int src_y=y+(kind=="title"?title_lift:0);
 		if(src_y>=screen_h) { std::fill_n(row,screen_w,0xff000000u); continue; }
-		std::copy_n(scene.data()+src_y*screen_w+slide,screen_w-slide,row);
+		if(art) for(int x=0;x<screen_w-slide;++x) { row[x]=0; lay(out,y*screen_w+x,scene,src_y*screen_w+slide+x,art); }
+		else std::copy_n(scene.data()+src_y*screen_w+slide,screen_w-slide,row);
 		std::fill(row+screen_w-slide,row+screen_w,0xff000000u);
 	}
 	if(kind=="title") draw_footer(out,false);
@@ -78,6 +129,7 @@ void finish_dialog(uint32_t* out,bool left_button=false) {
 	const int lift=dialog_lift();
 	if(lift) {
 		std::memmove(out,out+lift*screen_w,(screen_h-lift)*screen_w*sizeof(*out));
+		if(sharp().k>1) sharp().store(out).move_up(lift,screen_w,screen_h);
 		std::fill(out+(screen_h-lift)*screen_w,out+screen_h*screen_w,screen==Screen::result || game?0u:0xff000000u);
 	}
 	draw_footer(out,left_button);
@@ -86,6 +138,7 @@ void draw_footer(uint32_t* out,bool left_button) {
 	const int shift=panel_shift(), split=load_x(337), dy=footer_offset();
 	// Reflect only the metal assembly about the result button centres.
 	const bool flip=screen==Screen::result;
+	const auto* art=flip?nullptr:fine_of(load_art.buttons);
 	for(int y=flip?0:load_y(335)+dy;y<screen_h;++y) {
 		const int source=(flip?2*414-y:y)-dy;
 		if(source<load_y(335) || source>=screen_h) continue;
@@ -93,33 +146,30 @@ void draw_footer(uint32_t* out,bool left_button) {
 		auto buttons=load_art.buttons.data()+source*screen_w;
 		for(int x=left_button?0:split;x<screen_w;++x) {
 			int dest=x+(x<split?-shift:shift);
-			if(dest>=0 && dest<screen_w && buttons[x]) row[dest]=buttons[x]|0xff000000u;
+			if(dest<0 || dest>=screen_w || !buttons[x]) continue;
+			if(art) lay(out,y*screen_w+dest,load_art.buttons,source*screen_w+x,art,0xff000000u);
+			else row[dest]=buttons[x]|0xff000000u;
 		}
 	}
 }
 static void blend_layer_pixel(uint32_t& dst,uint32_t src) {
-	if(!src)return;
-	const unsigned a=255-(src>>24);
-	uint32_t c=src|0xff000000u;
-	for(int k=0;k<24;k+=8)c+=(((dst>>k)&255)*a/255)<<k;
-	dst=c;
+	dst=over(dst,src);
 }
 void overlay_radio(uint32_t* out,int dx) {
 	const auto& layer=menu_scene("radio");
+	const auto* art=fine_of(layer);
 	// The arm enters from the left. Clip each row independently at the viewport edge.
 	for(int y=0;y<80;++y)for(int x=std::max(0,-dx);x<102;++x){
 		int i=y*screen_w+x;
-		blend_layer_pixel(out[i+dx],layer[i]);
+		lay(out,i+dx,layer,i,art);
 	}
 }
 void overlay_art(uint32_t* out,const std::vector<uint32_t>& layer,int dy=0) {
 	// CoreGraphics supplies premultiplied ARGB.
 	const int offset=dy*screen_w;
 	const int end=int(layer.size())-std::max(0,offset);
-	for(int i=std::max(0,-offset);i<end;++i) {
-		const uint32_t src=layer[i];
-		blend_layer_pixel(out[i+offset],src);
-	}
+	const auto* art=fine_of(layer);
+	for(int i=std::max(0,-offset);i<end;++i) lay(out,i+offset,layer,i,art);
 }
 std::map<int,port3ds::MapPreview> slot_maps;
 
@@ -127,10 +177,11 @@ void draw_saved_detail(Canvas& cv,int id) {
 	const int center=load_x(588), side=load_y(247)-load_y(144);
 	const int left=center-side/2, top=load_y(144), width=load_x(698)-load_x(479);
 	const auto blue=0xffaec2efu, white=0xfff0f3ffu;
-	const auto& info=save_info[id];
-	const auto& thumb=thumbnails[id];
 	cv.fill_rect(left,top,left+side,top+side,0xff000000u);
 	card_edge(cv,left-1,top-1,left+side,top+side,false,false);
+	if(empty_place(id)){plain_center(cv,field_font,"Empty",center,top+side/2-9,0xff6c7690u);return;}
+	const auto& info=save_info[id];
+	const auto& thumb=thumbnails[id];
 	if(thumb.stamp) {
 		for(int y=0;y<side;++y) for(int x=0;x<side;++x)
 			cv.px[(top+y)*screen_w+left+x]=thumb.pixels[(y*128/side)*128+x*128/side]|0xff000000u;
@@ -148,7 +199,7 @@ void draw_saved_detail(Canvas& cv,int id) {
 	const Font& caption=inset()?field_font:title_note;
 	plain_center(cv,caption,fit_text(caption,name,width),center,top+side+2,white);
 	std::string description=map.description;
-	if(description.empty() && mission<port3ds::campaign::count) description=orbit::synopsis(mission);
+	if(description.empty() && mission<port3ds::campaign::count) description=lang::tr(orbit::synopsis(mission));
 	// Some maps prefix their prose with a recommended player count.
 	if(description.find("Suggested Players:")==0) {
 		auto start=description.find_first_not_of(" 0123456789-+",18);
@@ -177,7 +228,7 @@ void draw_saved_detail(Canvas& cv,int id) {
 void draw_picker(uint32_t* out) {
 	Canvas cv{out,screen_w,screen_h};
 	const auto& panels=menu_scene("load");
-	if(game) std::copy(panels.begin(),panels.end(),out);
+	if(game) { std::fill_n(out,screen_w*screen_h,0u); overlay_art(out,panels); }
 	else {
 		cv.clear(0xff000000u);
 		overlay_art(out,panels);
@@ -197,6 +248,12 @@ void draw_picker(uint32_t* out) {
 			bool hot=mouse_y>=y && mouse_y<y+slot_height() && mouse_x>=load_x(158) && mouse_x<x-6;
 			auto upper=active?0xff32b52bu:hot?0xffd5e5ffu:blue;
 			auto lower=active?0xffbaff67u:0xfff0f4ffu;
+			if(empty_place(id)){
+				const auto dim=active?0xff8fae62u:hot?0xff8b95aeu:0xff59604eu;
+				plain_text(cv,heading,"Slot "+std::to_string(j+1),left,y+(slot_height()-heading.height())/2,dim);
+				plain_text(cv,detail,"Empty",x-10-detail.width("Empty"),y+(slot_height()-detail.height())/2,dim);
+				continue;
+			}
 			const auto& info=save_info[id];
 			plain_text(cv,heading,fit_text(heading,saves[id],x-left-10),left,y,upper);
 			char date[32]{};
@@ -209,9 +266,10 @@ void draw_picker(uint32_t* out) {
 		draw_scroll(cv,load_bar(),scroll);
 		draw_saved_detail(cv,occupied[cards.first]);
 	}
-	finish_dialog(out,true);
+	finish_dialog(out,!saving_list);
 	for(const auto& b:{picker_left_button(),picker_button(false),picker_button(true)}) {
-		if(!count && (b.label=="Load" || b.label=="Overwrite"))
+		if(saving_list && b.label=="Watch Replays")continue;
+		if(!count && b.label=="Load")
 			plain_center(cv,classic,b.label,(b.x0+b.x1)/2,(b.y0+b.y1-classic.height())/2,0xff59604eu);
 		else draw_classic_label(cv,b,over_button(b));
 	}

@@ -290,14 +290,15 @@ void producer_badge(const port3ds::UnitView& item,int x,int y,TipLines* hint){
 	}
 }
 
-struct Notice {std::string title; xy pos; unsigned until;};
+// Quiet events have no line on screen; Space still visits them.
+struct Notice {std::string title; xy pos; unsigned until; bool quiet;};
 std::deque<Notice> history;
 unsigned notice_cursor=0,notice_at=0,attack_seen=0,base_cursor=0;
 bool supply_warned=false;
 struct Record {unsigned id=0; int work=0,level=0,ore=0;};
 std::array<Record,E::unit_capacity> tracked{};
-void notify_at(std::string label,xy pos){
-	history.push_front({label,pos,anim_ms+5200});
+void notify_at(std::string label,xy pos,bool quiet=false){
+	history.push_front({label,pos,anim_ms+5200,quiet});
 	if(history.size()>8)history.pop_back();
 	notice_at=notice_cursor=0;
 }
@@ -312,7 +313,7 @@ void event_tick(){
 	if(watching || !engine.ready())return;
 	auto alert=engine.latest_alert();
 	if(alert.frame && alert.frame!=attack_seen){
-		attack_seen=alert.frame;notify_at("Under attack",{alert.x,alert.y});
+		attack_seen=alert.frame;notify_at("Under attack",{alert.x,alert.y},true); // The voice and the minimap tell it.
 	}
 	if(engine.frame()%6)return;
 	unit_t* base=nullptr;
@@ -355,8 +356,10 @@ void event_tick(){
 }
 bool notifications(bool click,int x,int y){
 	if(!gameplay[Gameplay::Alerts] || watching || placing || targeting)return false;
-	for(unsigned i=0;i<history.size() && i<3;++i){
-		auto& n=history[i];if(anim_ms>=n.until)break;
+	unsigned i=0;
+	for(auto& n:history){
+		if(i>=3 || anim_ms>=n.until)break;
+		if(n.quiet)continue;
 		HudBox b{8,221-int(i)*20,std::min(236,digits.width(n.title)+16),18};
 		bool hot=b.contains(x,y);
 		if(click){
@@ -366,6 +369,7 @@ bool notifications(bool click,int x,int y){
 			hud_fill({b.x,b.y,2,b.h},i?0xff5978ae:0xffedb842);
 			text8(digits,n.title,b.x+7,b.y+2,hot?text_white:text_normal);
 		}
+		++i;
 	}
 	return false;
 }

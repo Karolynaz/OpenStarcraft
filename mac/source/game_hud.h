@@ -194,7 +194,7 @@ void draw_selection(const port3ds::SelectionInfo& info) {
 		const char* prefix=race_id==race_t::terran?"Terran ":race_id==race_t::protoss?"Protoss ":race_id==race_t::zerg?"Zerg ":"";
 		if(title.find(prefix)!=0 && digits.width(prefix+title)<=158+extra_width())title=prefix+title;
 	}
-	text8_center(hud.width(title)<=158+extra_width()?hud:digits,title,cx,info.work==Work::construction?399:387,text_normal);
+	text8_center(hud.width(title)<=158+extra_width()?hud:digits,title,cx,info.work==Work::construction?399:387,text_gold);
 	auto fraction=[](int n,int max){return std::to_string(n)+"/"+std::to_string(max);};
 	if(info.max_hp) {
 		int pct=100*info.hp/info.max_hp;

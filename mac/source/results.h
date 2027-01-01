@@ -122,7 +122,7 @@ void draw_results(uint32_t* out) {
 		const int x=(b.x0+b.x1-font.width(b.label))/2, y=(b.y0+b.y1-font.height())/2;
 		const auto green=0xffb7f36bu;
 		plain_text(cv,font,b.label,x,y,!b.enabled?pale:hot?green:0xff62ac30u);
-		if(b.enabled && !hot) plain_text(cv,font,b.label.substr(0,1),x,y,green);
+		if(b.enabled && !hot) plain_text(cv,font,lang::initial(b.label),x,y,green);
 	};
 	const int edge=screen_w-19, step=load_x(348)-18;
 	shade(19,58,edge,369,140);

@@ -10,6 +10,8 @@
 #include <vector>
 #include <cmath>
 #include <unordered_map>
+#include "lithuanian.h"
+#include "sharp.h"
 #include <CoreText/CoreText.h>
 #include <CoreGraphics/CoreGraphics.h>
 
@@ -107,7 +109,7 @@ struct Font {
 	const char* face = nullptr; // PostScript name; default Helvetica
 	bool smooth = false;        // anti-aliased (title screen) instead of hard pixels
 	float tracking = 0;         // extra pixels between letters
-	struct Raster { int w = 0, h = 0, ascent = 0; std::vector<uint8_t> alpha; };
+	struct Raster { int w = 0, h = 0, ascent = 0; std::vector<uint8_t> alpha; int fine_k = 0; std::vector<uint8_t> fine; };
 	mutable std::unordered_map<std::string, Raster> cache;
 	Font() = default;
 	Font(float s, bool b) : size(s), bold(b) {}
@@ -126,9 +128,33 @@ struct Font {
 		}
 		return out;
 	}
-	const Raster& raster(const std::string& text) const {
-		auto it = cache.find(text);
-		if (it != cache.end()) return it->second;
+	// Replaces a Lithuanian letter by its plain one; returns the mark.
+	static char plain_letter(UniChar& c) {
+		static const struct { UniChar from; char to, mark; } letters[] = {
+			{0x104,'A','o'},{0x105,'a','o'},{0x10c,'C','v'},{0x10d,'c','v'},{0x118,'E','o'},{0x119,'e','o'},{0x116,'E','.'},{0x117,'e','.'},
+			{0x12e,'I','o'},{0x12f,'i','o'},{0x160,'S','v'},{0x161,'s','v'},{0x172,'U','o'},{0x173,'u','o'},{0x16a,'U','-'},{0x16b,'u','-'},{0x17d,'Z','v'},{0x17e,'z','v'}};
+		for (auto& l : letters) if (c == l.from) { c = UniChar(l.to); return l.mark; }
+		return 0;
+	}
+	void draw_mark(CGContextRef ctx, char mark, double mid, double top, double right) const {
+		const double w = size * .17, gap = size * .12, line = std::max(1., size * .1);
+		CGContextSetGrayStrokeColor(ctx, 1, 1);
+		CGContextSetLineWidth(ctx, line);
+		CGContextBeginPath(ctx);
+		if (mark == 'v') { CGContextMoveToPoint(ctx, mid - w, top + gap + w); CGContextAddLineToPoint(ctx, mid, top + gap); CGContextAddLineToPoint(ctx, mid + w, top + gap + w); }
+		else if (mark == '-') { CGContextMoveToPoint(ctx, mid - w * 1.2, top + gap + line / 2); CGContextAddLineToPoint(ctx, mid + w * 1.2, top + gap + line / 2); }
+		else if (mark == '.') { CGContextFillRect(ctx, CGRectMake(mid - line * .7, top + gap, line * 1.4, line * 1.4)); return; }
+		else { CGContextMoveToPoint(ctx, right - size * .12, 0); CGContextAddLineToPoint(ctx, right - size * .22, -size * .13); CGContextAddLineToPoint(ctx, right - size * .02, -size * .17); }
+		CGContextStrokePath(ctx);
+	}
+	mutable int cache_language = 0;
+	const Raster& raster(const std::string& english) const {
+		if (cache_language != lang::current()) { cache.clear(); cache_language = lang::current(); }
+		auto it = cache.find(english);
+		if (it != cache.end() && (sharp().k == 1 || it->second.fine_k == sharp().k)) return it->second;
+		if (it != cache.end()) cache.erase(it);
+		lang::log_text(english);
+		const std::string text = lang::tr(english);
 		if (cache.size() > 4000) cache.clear();
 		Raster r;
 		// Glyph by glyph on whole-pixel advances, as a bitmap font would be.
@@ -148,15 +174,22 @@ struct Font {
 		}
 		if (name) CFRelease(name);
 		std::vector<UniChar> chars = decode(text);
+		// Orbitron has no Lithuanian letters: take the plain letter and add the mark.
+		const bool orbitron = face && std::strcmp(face, "Orbitron-Regular") == 0;
+		std::vector<char> marks(chars.size(), 0);
+		if (orbitron) for (size_t i = 0; i < chars.size(); ++i) marks[i] = plain_letter(chars[i]);
 		std::vector<CGGlyph> glyphs(chars.size());
-		if (!CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size())) &&
-			face && std::strcmp(face, "Orbitron-Regular") == 0) {
-			CFRelease(font);
-			font = CTFontCreateWithName(CFSTR("AvenirNext-DemiBold"), size, nullptr);
-			CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size()));
+		// Single characters a face lacks come from another one.
+		CTFontRef spare = nullptr;
+		std::vector<char> borrowed(chars.size(), 0);
+		if (!CTFontGetGlyphsForCharacters(font, chars.data(), glyphs.data(), CFIndex(chars.size())) && orbitron) {
+			spare = CTFontCreateWithName(CFSTR("AvenirNext-DemiBold"), size, nullptr);
+			for (size_t i = 0; i < chars.size(); ++i)
+				if (!glyphs[i] && CTFontGetGlyphsForCharacters(spare, &chars[i], &glyphs[i], 1)) borrowed[i] = 1;
 		}
 		std::vector<CGSize> adv(glyphs.size());
 		CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, glyphs.data(), adv.data(), CFIndex(glyphs.size()));
+		for (size_t i = 0; i < glyphs.size(); ++i) if (borrowed[i]) CTFontGetAdvancesForGlyphs(spare, kCTFontOrientationHorizontal, &glyphs[i], &adv[i], 1);
 		std::vector<CGPoint> pos(glyphs.size());
 		int pen = 0;
 		for (size_t i = 0; i < glyphs.size(); ++i) { pos[i] = CGPointMake(pen, 0); pen += std::max(1, int(std::lround(adv[i].width + tracking))); }
@@ -164,21 +197,32 @@ struct Font {
 		r.w = std::max(1, pen + 1);
 		r.h = std::max(1, int(std::ceil(ascent + descent)) + 1);
 		r.ascent = int(std::ceil(ascent));
-		r.alpha.assign(size_t(r.w) * r.h, 0);
 		CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-		CGContextRef ctx = CGBitmapContextCreate(r.alpha.data(), size_t(r.w), size_t(r.h), 8, size_t(r.w), gray, kCGImageAlphaNone);
-		if (ctx) {
+		auto paint = [&](std::vector<uint8_t>& out, int k) {
+			out.assign(size_t(r.w) * k * r.h * k, 0);
+			CGContextRef ctx = CGBitmapContextCreate(out.data(), size_t(r.w) * k, size_t(r.h) * k, 8, size_t(r.w) * k, gray, kCGImageAlphaNone);
+			if (!ctx) return;
 			CGContextSetGrayFillColor(ctx, 1, 1);
 			CGContextSetShouldSmoothFonts(ctx, false);
-			// Hard pixel edges, like the original bitmap fonts.
-			CGContextSetShouldAntialias(ctx, smooth);
+			// Hard pixel edges, like the original bitmap fonts, unless there are finer pixels.
+			CGContextSetShouldAntialias(ctx, smooth || k > 1);
+			CGContextScaleCTM(ctx, k, k);
 			CGContextTranslateCTM(ctx, 0, std::ceil(descent));
-			CTFontDrawGlyphs(font, glyphs.data(), pos.data(), glyphs.size(), ctx);
+			if (!spare) CTFontDrawGlyphs(font, glyphs.data(), pos.data(), glyphs.size(), ctx);
+			else for (size_t i = 0; i < glyphs.size(); ++i) CTFontDrawGlyphs(borrowed[i] ? spare : font, &glyphs[i], &pos[i], 1, ctx);
+			for (size_t i = 0; i < glyphs.size(); ++i) if (marks[i]) {
+				CGRect box;
+				CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &glyphs[i], &box, 1);
+				draw_mark(ctx, marks[i], pos[i].x + CGRectGetMidX(box), CGRectGetMaxY(box), pos[i].x + CGRectGetMaxX(box));
+			}
 			CGContextRelease(ctx);
-		}
+		};
+		paint(r.alpha, 1);
+		if (sharp().k > 1) paint(r.fine, r.fine_k = sharp().k);
 		CGColorSpaceRelease(gray);
 		CFRelease(font);
-		return cache.emplace(text, std::move(r)).first->second;
+		if (spare) CFRelease(spare);
+		return cache.emplace(english, std::move(r)).first->second;
 	}
 	int width(const std::string& s) const { return s.empty() ? 0 : raster(s).w - 1; }
 	int height() const { return int(size * 1.25f); }
@@ -188,8 +232,29 @@ struct Font {
 		if (s.empty()) return;
 		const auto& r = raster(s);
 		const int top = y + int(size) - r.ascent;
-		for (int yy = 0; yy < r.h; ++yy) for (int xx = 0; xx < r.w; ++xx)
-			if (uint8_t a = r.alpha[size_t(yy) * r.w + xx]) put(x + xx, top + yy, a);
+		each(r, [&](int xx, int yy, uint8_t a) { put(x + xx, top + yy, a); });
+	}
+	// Calls draw(x, y, alpha) for the covered pixels, with their finer coverage at hand.
+	template<typename Draw>
+	static void each(const Raster& r, Draw&& draw) {
+		auto& s = sharp();
+		const int k = s.k > 1 && r.fine_k == s.k ? s.k : 1;
+		float cover[16];
+		for (int yy = 0; yy < r.h; ++yy) for (int xx = 0; xx < r.w; ++xx) {
+			uint8_t a = r.alpha[size_t(yy) * r.w + xx];
+			if (k > 1) {
+				unsigned any = 0;
+				for (int n = 0; n < k * k; ++n) {
+					const unsigned v = r.fine[(size_t(yy) * k + n / k) * r.w * k + size_t(xx) * k + n % k];
+					any |= v; cover[n] = v / 255.f;
+				}
+				if (!any && !a) continue;
+				a = std::max<uint8_t>(a, 1);
+				s.cover = cover; s.whole = a / 255.f;
+			} else if (!a) continue;
+			draw(xx, yy, a);
+			s.cover = nullptr;
+		}
 	}
 };
 
@@ -199,7 +264,10 @@ inline void blend(uint32_t& p, uint32_t color, uint8_t a) {
 	const uint32_t r = ((p >> 16 & 255) * inv + (color >> 16 & 255) * a) / 255;
 	const uint32_t g = ((p >> 8 & 255) * inv + (color >> 8 & 255) * a) / 255;
 	const uint32_t b = ((p & 255) * inv + (color & 255) * a) / 255;
+	const uint32_t before = p;
 	p = 0xff000000u | r << 16 | g << 8 | b;
+	auto& s = sharp();
+	if (s.cover && s.k > 1 && s.base && &p >= s.base && &p < s.base + size_t(s.w) * s.h) s.draw(s.screen, int(&p - s.base), before, p, color, a / 255.f);
 }
 
 // Original-style text: a dark drop shadow and the colour shaded from bright
@@ -216,15 +284,10 @@ inline void draw_text(uint32_t* out, int w, int h, const Font& f, const std::str
 		return 0xff000000u | ch(16) | ch(8) | ch(0);
 	};
 	for (int pass = 0; pass < 2; ++pass)
-		for (int yy = 0; yy < r.h; ++yy) {
-			const uint32_t c = pass ? shade(yy) : 0xff000000u;
-			for (int xx = 0; xx < r.w; ++xx) {
-				const uint8_t a = r.alpha[size_t(yy) * r.w + xx];
-				if (!a) continue;
-				const int px = x + xx + (pass ? 0 : 1), py = top + yy + (pass ? 0 : 1);
-				if (px >= 0 && py >= 0 && px < w && py < h) blend(out[py * w + px], c, pass ? a : uint8_t(a * 3 / 4));
-			}
-		}
+		Font::each(r, [&](int xx, int yy, uint8_t a) {
+			const int px = x + xx + (pass ? 0 : 1), py = top + yy + (pass ? 0 : 1);
+			if (px >= 0 && py >= 0 && px < w && py < h) blend(out[py * w + px], pass ? shade(yy) : 0xff000000u, pass ? a : uint8_t(a * 3 / 4));
+		});
 }
 
 }

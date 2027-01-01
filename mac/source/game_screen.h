@@ -105,7 +105,7 @@ struct Assets {
 	}
 };
 
-enum TextColor : uint32_t { text_normal = 0xffc1c6f6u, text_yellow = 0xfff0d050u, text_white = 0xffffffffu, text_grey = 0xffa0a0a0u, text_red = 0xffff5040u, text_green = 0xff40f040u };
+enum TextColor : uint32_t { text_normal = 0xffc1c6f6u, text_yellow = 0xfff0d050u, text_white = 0xffffffffu, text_grey = 0xffa0a0a0u, text_red = 0xffff5040u, text_green = 0xff40f040u, text_gold = 0xffffde48u };
 
 struct MapView : ui_functions {
 	explicit MapView(state& s) : ui_functions(s) {}
@@ -119,6 +119,32 @@ struct MapView : ui_functions {
 			if(u->sprite)illusions.at(u->sprite->index)=1;
 			if(u->subunit && u->subunit->sprite)illusions.at(u->subunit->sprite->index)=1;
 		}
+	}
+	// The simulation moves about 24 times a second. Frames between two steps
+	// show every sprite part of the way there; the game state is never touched.
+	std::vector<xy> step_from;
+	std::vector<unsigned> step_seen;
+	unsigned step_id=1;
+	float step_part=1; // 0: where the last step began, 1: where it ended
+	void begin_step(){
+		++step_id;
+		for(auto& line:st.sprites_on_tile_line)for(auto* s:ptr(line)){
+			if(s->index>=step_from.size()){step_from.resize(s->index+256);step_seen.resize(step_from.size());}
+			step_from[s->index]=s->position;
+			step_seen[s->index]=step_id;
+		}
+	}
+	xy step_shift(const sprite_t* s)const{
+		if(step_part>=1 || s->index>=step_seen.size() || step_seen[s->index]!=step_id)return {};
+		const xy d=step_from[s->index]-s->position;
+		if((!d.x && !d.y) || std::abs(d.x)>40 || std::abs(d.y)>40)return {}; // Recalled or reused: no slide across the map.
+		return {int(std::lround(d.x*(1-step_part))),int(std::lround(d.y*(1-step_part)))};
+	}
+	void draw_sprite(const sprite_t* s,uint8_t* data,size_t pitch) override {
+		const xy camera=screen_pos,d=step_shift(s);
+		screen_pos=camera-d;
+		ui_functions::draw_sprite(s,data,pitch);
+		screen_pos=camera;
 	}
 	const uint8_t* sprite_tint(const sprite_t* s) const override {
 		return s->index<illusions.size() && illusions[s->index] ? blue.data() : nullptr;
@@ -1095,6 +1121,9 @@ struct GameScreen {
 			unsigned speaker=voiced?speaking.speaker:snap.speaker;
 			if (t.find("Circle Pad") != std::string::npos)
 				t = "TIP\nLeft-click selects a unit; drag a box to select a group. Right-click moves, attacks or gathers. "+keys.name(SDLK_LCTRL)+" + group key assigns a group. Press the key alone to recall it.";
+			if(lang::current() && t.find("TIP\nLeft-click")==0)
+				t="PATARIMAS\nKairysis pelės mygtukas pasirenka vienetą, o tempiant – grupę. Dešinysis juda, puola arba renka. "+keys.name(SDLK_LCTRL)+" + grupės klavišas įrašo grupę. Vien klavišas ją grąžina.";
+			else t=lang::say(t);
 			if(t!=radio_text || radio_id!=serial){
 				radio_start=anim_ms;radio_text=t;radio_id=serial;
 			}

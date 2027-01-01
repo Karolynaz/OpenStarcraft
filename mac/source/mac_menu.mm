@@ -75,6 +75,30 @@ void install_menu_bar() {
 		}
 }
 
+// Item titles in the game's language; the English ones are remembered.
+void set_menu_language(int language) {
+	static NSDictionary<NSString*, NSString*>* lt = @{
+		@"Game": @"Žaidimas", @"Game Menu": @"Žaidimo meniu", @"Pause / Resume": @"Pauzė / tęsti", @"Save Game…": @"Išsaugoti žaidimą…",
+		@"Load Game…": @"Įkelti žaidimą…", @"Watch Replays…": @"Žiūrėti įrašus…", @"Faster": @"Greičiau", @"Slower": @"Lėčiau",
+		@"Options…": @"Nustatymai…", @"End Mission…": @"Baigti misiją…", @"View": @"Vaizdas", @"Smooth Scaling": @"Švelnus mastelis",
+		@"Sharp Pixels": @"Ryškūs taškai", @"Sharp Pixels, Whole Multiples": @"Ryškūs taškai, sveikais kartais", @"Mute Sound": @"Išjungti garsą"};
+	static NSMutableDictionary<NSValue*, NSString*>* english = [NSMutableDictionary new];
+	for (NSMenuItem* top in [NSApp mainMenu].itemArray) {
+		NSMutableArray<NSMenuItem*>* items = [NSMutableArray new];
+		for (NSMenuItem* item in top.submenu.itemArray) if (item.target == target) [items addObject:item];
+		if (!items.count) continue;
+		[items addObject:top];
+		for (NSMenuItem* item in items) {
+			NSValue* id = [NSValue valueWithNonretainedObject:item];
+			if (!english[id]) english[id] = item.title;
+			NSString* title = english[id];
+			if (language == 1 && lt[title]) title = lt[title];
+			item.title = title;
+			if (item == top) top.submenu.title = title;
+		}
+	}
+}
+
 void set_menu_checks(int scale_mode, bool muted) {
 	NSMenu* bar = [NSApp mainMenu];
 	for (NSMenuItem* top in bar.itemArray) for (NSMenuItem* item in top.submenu.itemArray) {

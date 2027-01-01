@@ -993,7 +993,7 @@ def eight_player_custom_game():
         out = run(["key space", "wait 40", "menu 7", "wait 48", "click 190 111",
                    "click 200 285", "key End", "click 310 421", "wait 40",
                    "click 510 59",
-                   "click 490 335", "click 490 177", "click 310 421", "wait 150",
+                   "click 490 302", "click 490 134", "click 310 421", "wait 150",
                    "sides", "save 0", "load 0", "wait 15", "sides", "replay 0",
                    "wait 300", "replaystate"], args=[], env={"OPENBW_TEST_PROFILE": tmp})
         assert out.count("sides ai=7 bases=8 color7=0") == 2, out
@@ -1018,8 +1018,8 @@ def custom_lobby_and_preview():
         script = ["key space", "wait 40", "menu 7", "wait 48"] + ["key Down"] * 13
         script += ["click 320 421", "wait 40", "screen", "click 540 421", "wait 40", "screen",
                    "click 320 421", "wait 40",
-                   "click 520 122", "click 520 151", "click 510 59", "click 344 156",
-                   "click 344 188", "click 498 125", "click 498 257", "click 310 421",
+                   "click 520 122", "click 520 151", "click 510 59", "click 344 122",
+                   "click 344 151", "click 498 192", "click 498 321", "click 310 421",
                    "wait 30", "screen", "save 0", "chat black sheep wall", "wait 15",
                    "save 1", "load 0", "wait 12", "screen"]
         out = run(script, args=[], env={"OPENBW_TEST_PROFILE": tmp})
@@ -1087,7 +1087,7 @@ def briefing_controls():
 @test
 def game_dialogs():
     out = run(["wait 8", "key space", "key space", "key Return", "wait 15", "key F10",
-               "screen", "click 320 146", "wait 35", "screen", "click 150 404", "wait 25",
+               "screen", "click 320 146", "wait 35", "screen", "click 332 404", "wait 25",
                "screen", "click 412 305", "wait 35", "screen", "click 495 404", "wait 25", "screen",
                "click 320 248", "screen", "click 320 381", "screen", "click 320 282",
                "screen", "click 320 327", "screen", "click 320 362", "screen"],
@@ -1289,6 +1289,92 @@ def scv_repairs_on_right_click():
 
 
 @test
+def save_places_are_remembered():
+    with tempfile.TemporaryDirectory() as tmp:
+        os.mkdir(os.path.join(tmp, "saves"))
+        run(["wait 8", "menucmd 3", "wait 35", "key End", "key Return", "wait 25", "text Last", "key Return",
+             "menucmd 3", "wait 35", "key Home", "key Return", "wait 25", "text First", "key Return"],
+            env={"OPENBW_TEST_PROFILE": tmp})
+        with open(os.path.join(tmp, "saves", "slots.txt")) as f:
+            assert f.read() == "1 First\n10 Last\n"
+
+
+@test
+def continue_from_autosave():
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"OPENBW_TEST_PROFILE": tmp}
+        out = run(["wait 40", "autosave", "units"], env=env)
+        frame = field(lines(out, "autosave")[0], "frame")
+        assert frame and os.path.exists(os.path.join(tmp, "autosave.ob3")), out
+        # Quitting saved again, so Continue opens that frame or a later one.
+        out = run(["key space", "wait 60", "menu 10", "wait 60", "replaystate"], args=[], env=env)
+        assert "ready=1" in out and field(lines(out, "replaystate")[0], "frame") >= frame, out
+        # A finished match leaves nothing to continue.
+        run(["wait 6", "chat there is no cow level", "wait 120", "result"], env=env)
+        assert not os.path.exists(os.path.join(tmp, "autosave.ob3"))
+
+
+@test
+def leaving_the_window_pauses():
+    out = run(["wait 10", "screen", "blur", "units", "wait 30", "units"])
+    assert lines(out, "blur")[0] == "blur screen=10", out
+    a, b = lines(out, "units")
+    assert field(a, "frame") == field(b, "frame"), out
+
+
+@test
+def smooth_movement_between_steps():
+    out = run(["wait 20", CAMERA, "drag 1 60 635 300", "rclick 560 60", "wait 30",
+               "units", "part 0", "part 50", "part 100", "units"])
+    sums = [line.rsplit("=", 1)[1] for line in lines(out, "part")]
+    assert len(set(sums)) == 3, out
+    assert field(lines(out, "units")[0], "sel_mean_x") > 0, out
+
+
+@test
+def exit_to_title_asks_first():
+    out = run(["wait 8", "key space", "key space", "key Return", "wait 15", "key F10", "menu 5", "menu 1", "screen",
+               "menu 1", "screen", "menu 1", "menu 0", "wait 5", "screen"], args=["--campaign", "0"])
+    assert [line.split()[1] for line in lines(out, "screen")] == ["18", "13", "1"], out
+
+
+@test
+def lithuanian_interface_and_speech():
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "settings.txt"), "w") as f:
+            f.write("lang 1\n")
+        log = os.path.join(tmp, "texts.log")
+        out = run(["wait 20", "key space", "wait 3", "key space", "wait 20", "lines", "menu 0", "wait 20",
+                   "key F10", "menu 4", "wait 30"], args=["--campaign", "6"],
+                  env={"OPENBW_TEST_PROFILE": tmp, "OPENBW_TEXT_LOG": log})
+        with open(log, errors="replace") as f:
+            texts = f.read()
+        assert "UNTRANSLATED" not in texts, [l for l in texts.splitlines() if "UNTRANSLATED" in l][:3]
+        assert "Raynor turi" in texts and "TERANAI #" in texts, texts[-800:]
+        assert sum(l.endswith(" 1") for l in lines(out, "line")) >= 10, out
+
+
+@test
+def finer_text_and_panels():
+    for scale, size in (("2", "1280x960"), ("3", "1920x1440")):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = run(["wait 20", "key F10", "wait 60", "fine " + os.path.join(tmp, "a.bmp")], env={"OPENBW_SHARP": scale})
+            line = lines(out, "fine")[0]
+            assert size in line and field(line, "spots") > 20000, out
+
+
+@test
+def game_controller():
+    out = run(["wait 30", CAMERA, "move 320 160", "pad a 1", "wait 2", "pad a 0", "wait 2", "pad dpright 1", "wait 2",
+               "pad dpright 0", "pad a 1", "wait 2", "pad a 0", "wait 5", "hud", "pointer", "stick 0 0 100 0", "wait 40",
+               "stick 0 0 0 0", "pointer", "pad start 1", "wait 2", "pad start 0", "pointer", "pad b 1", "wait 2", "pad b 0", "pointer"])
+    assert field(lines(out, "hud")[0], "queue") == 1, out           # an SCV from the command card
+    p = lines(out, "pointer")
+    assert int(p[1].split("camera ")[1].split(",")[0]) > int(p[0].split("camera ")[1].split(",")[0]), out
+    assert [field(x, "screen") for x in p] == [9, 9, 10, 9], out
+
+
+@test
 def under_attack_voice_and_ping():
     out = run(["wait 5", CAMERA, "damage 106", "wait 3", "alert"], env={"OPENBW_SOUND_LOG": "1"})
     assert "sound 118" in out, out                     # Terran "base under attack"
@@ -1379,7 +1465,8 @@ def pause_from_menu_bar():
 @test
 def named_desktop_saves():
     with tempfile.TemporaryDirectory() as tmp:
-        new_save = ["menucmd 3","wait 35","click 150 404","wait 25"]
+        # The highlight starts on the latest save; the next place down is empty.
+        new_save = ["menucmd 3","wait 35","key Down","key Return","wait 25"]
         out = run(["wait 8","key space","key space","key Return","wait 6",
                    *new_save,"text Alpha","key Return",*new_save,"key Return",
                    *new_save,"text Alpha","key Return","menucmd 4","wait 35","screen",
@@ -1405,7 +1492,7 @@ def overwrite_desktop_save():
         files = os.listdir(os.path.join(tmp,"saves"))
         assert [f for f in files if f.endswith(".ob3")] == ["Beta.ob3"], (files,out)
         assert "Alpha.ob3.bak" in files and "Alpha.ob3.mini" not in files, files
-        assert out.count("screen 4 items=3") == 2 and "replaystate ready=1" in out, out
+        assert out.count("screen 4 items=11") == 3 and "screen 4 items=2" in out and "replaystate ready=1" in out, out
 
 
 @test

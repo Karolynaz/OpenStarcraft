@@ -32,6 +32,35 @@ struct Faces {
 		return true;
 	}
 };
+// Whole lines rise from the lower edge while the words are spoken, fading over
+// one line height at both edges. One row stays free when the voice ends.
+inline void rising_lines(Canvas& cv,const Font& font,const std::vector<std::string>& lines,int x,int y,int height,int step,float risen,uint32_t color,bool shadow){
+	for(int i=0;i<int(lines.size());++i){
+		const float top=y+height-risen+i*step;
+		const float seen=std::min(1.f,std::min((top+step-y)/step,(y+height-top)/step));
+		if(seen<=.02f || lines[i].empty())continue;
+		for(int pass=shadow?1:0;pass>=0;--pass)
+			font.draw(lines[i],x+pass,int(std::lround(top))+pass,[&](int a,int b,uint8_t alpha){cv.blend(a,b,pass?0xff000000:color,alpha/255.f*seen);});
+	}
+}
+inline void crawl(Canvas& cv,const Font& font,const std::string& msg,int x,int y,int width,int rows,int step,unsigned ms,unsigned duration){
+	std::vector<std::string> lines;
+	std::istringstream input(msg);
+	std::string para,word;
+	while(std::getline(input,para)){
+		std::istringstream words(para);
+		bool first=true;
+		while(words>>word){
+			if(first || font.width(lines.back()+" "+word)>width){lines.emplace_back();first=false;}
+			auto& l=lines.back();
+			if(!l.empty())l+=' ';
+			l+=word;
+		}
+	}
+	if(lines.empty())return;
+	const float part=std::min(1.f,ms/std::max(1.f,duration*.92f));
+	rising_lines(cv,font,lines,x,y,rows*step,step,(1+lines.size()*part)*step,0xffc7d2ff,true);
+}
 // Wrap whole words before revealing them. Only the arrival of an overflowing
 // line moves the viewport, with fractional progress clipped at both edges.
 inline void speech(Canvas& cv,const Font& font,const std::string& msg,int x,int y,int width,int rows,int step,unsigned ms,unsigned duration,const Font* label_font=nullptr){
@@ -40,7 +69,7 @@ inline void speech(Canvas& cv,const Font& font,const std::string& msg,int x,int 
 	size_t body=0;
 	if(label_font){
 		auto sep=msg.find_first_of("\n:");
-		if(sep>0 && sep<=32 && (msg[sep]=='\n' || msg.substr(0,sep)=="TIP")){
+		if(sep>0 && sep<=32 && (msg[sep]=='\n' || msg.substr(0,sep)=="TIP" || msg.substr(0,sep)=="PATARIMAS")){
 			label=msg.substr(0,sep)+":";
 			body=msg.find_first_not_of(" :\n",sep);
 			if(body==std::string::npos){body=0;label.clear();}
