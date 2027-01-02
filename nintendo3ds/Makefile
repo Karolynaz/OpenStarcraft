@@ -208,6 +208,12 @@ build/frontend-test: tests/frontend.cpp $(HEADERS) | build
 test-frontend: build/frontend-test
 	./build/frontend-test
 
+build/language-test: tests/language.cpp $(HEADERS) | build
+	$(HOST_CXX) -std=c++14 -O1 -g -fsanitize=address -DOPENBW_MAC_LOBBY -Iinclude tests/language.cpp -o $@
+.PHONY: test-language
+test-language: build/language-test
+	./build/language-test local-data/3ds/openbw
+
 build/custom-match-test: tests/custom_match.cpp source/engine.cpp $(HEADERS) build/source_id.h | build
 	$(HOST_CXX) $(COMMON) -O1 -g -fsanitize=address -fno-omit-frame-pointer tests/custom_match.cpp source/engine.cpp -o $@
 .PHONY: test-custom-match

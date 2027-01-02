@@ -35,6 +35,9 @@ for race in ('terran', 'protoss', 'zerg'):
     folder = 'audio' if race == 'terran' else f'audio/{race}'
     required += [f'{folder}/effects.bin', f'{folder}/manifest.json']
     required += [f'{folder}/{race}{n}.pcm' for n in range(1, 4)]
+# The Lithuanian campaign texts are optional; without them those stay English.
+if (a.source/'campaign/lithuanian.txt').is_file():
+    required.append('campaign/lithuanian.txt')
 for name in required:
     path = a.source / name
     if not path.is_file() or not path.stat().st_size:

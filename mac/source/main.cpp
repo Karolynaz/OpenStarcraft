@@ -409,7 +409,8 @@ int main(int argc, char** argv) {
 				// Every text the mission map holds, and whether it has a translation.
 				for (unsigned id = 1; id < 2048; ++id) {
 					const auto s = app.engine->campaign_line(id);
-					if (!s.empty()) std::printf("line %u %d\n", id, int(pc::lang::spoken().count(pc::lang::text_key(s))));
+					std::string lt;
+					if (!s.empty()) std::printf("line %u %d\n", id, int(pc::lang::spoken().find(pc::lang::text_key(s), lt)));
 				}
 			}
 			else if (op == "pad" && std::sscanf(line.c_str(), "%*s %511s %d", arg, &a) == 2) {

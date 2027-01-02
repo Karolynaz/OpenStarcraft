@@ -13,7 +13,7 @@ inline void draw_speech(const SpeechText& speech,float risen,UiRect area,float s
   // Lines come and go whole, fading over their own height at both edges.
   const float seen=std::min({1.f,(y+step-area.y)/step,(bottom-y)/step});
   if(seen<=.02f || speech.lines[i].empty())continue;
-  ui_text(text,speech.lines[i].c_str(),area.x,y,size,(color&0xffffffu)|unsigned(seen*255)<<24);
+  ui_line(text,speech.lines[i].c_str(),area.x,y,size,(color&0xffffffu)|unsigned(seen*255)<<24);
  }
 }
 inline void draw_campaign_top(const Frontend& f,BriefingArt& art,C2D_TextBuf text,bool loading=false){
@@ -41,11 +41,11 @@ inline void draw_campaign_bottom(const Frontend& f,BriefingArt& art,C2D_TextBuf 
  const auto green=C2D_Color32(104,205,68,255);
  if(f.dialog==Frontend::Dialog::story){
   art.story_bottom();
-  SpeechText place;place.wrap(f.location,288,[](const char* line){return ui_width(text_scratch(),line,.62f);});
+  SpeechText place;place.wrap(f.location,288,[](const char* line){return ui_width(text_scratch(),line,.62f,true);});
   const float y=232-std::min(12u,unsigned(place.lines.size()))*18.6f;
   // A dark edge keeps the letters clear of bright planets.
   for(int pass=0;pass<5;++pass)for(unsigned i=0;i<place.lines.size() && i<12;++i)
-   ui_text(text,place.lines[i].c_str(),16+(pass<4?pass%2*2-1:0),y+i*18.6f+(pass<4?pass/2*2-1:0),.62f,pass<4?ink::rgb(0):green);
+   ui_line(text,place.lines[i].c_str(),16+(pass<4?pass%2*2-1:0),y+i*18.6f+(pass<4?pass/2*2-1:0),.62f,pass<4?ink::rgb(0):green);
   return;
  }
  art.room(f,animation,tick);
@@ -107,9 +107,9 @@ inline void draw_figures(const Frontend& f,MenuAnimation& animation,unsigned fra
   }
   static const char* roman[]={"I","II","III","IV","V","VI"};
   const unsigned race=Frontend::episode_race(e);
-  const char* name=race==0?f.tr("Zerg","Zergai"):race==2?f.tr("Protoss","Protosai"):f.tr("Terran","Teranai");
+  const char* name=race==0?"Zerg":race==2?"Protoss":"Terran";
   menu_art().caption({int(cx)-46,int(feet)+12,92,16},name,hover);
-  char episode[32];std::snprintf(episode,sizeof episode,"%s%s",f.tr("Episode ","Epizodas "),roman[e]);
+  char episode[32];std::snprintf(episode,sizeof episode,"Episode %s",roman[e]);
   menu_art().label({int(cx)-46,int(feet)+27,92,16},episode,ink::rgb(0xb4c0f8),0,false);
  }
  for(unsigned next=0;next<2;++next){

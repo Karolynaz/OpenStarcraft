@@ -116,7 +116,7 @@ public:
  MenuPage page(const Settings& s,int key,bool in_game,bool new_3ds)const{
   MenuPage p;p.key=key;p.panel=Layer::options;
   auto tr=[&](const char* en,const char* lt){return s.tr(en,lt);};
-  const char* names[]={tr("Game","Žaisti"),tr("Speed","Greitis"),tr("Sound","Garsas"),tr("Video","Vaizdas"),tr("Profile","Profilis")};
+  const char* names[]={tr("Game","Žaidimas"),tr("Speed","Greitis"),tr("Sound","Garsas"),tr("Video","Vaizdas"),tr("Profile","Profilis")};
   p.add_selector(names,tab_);
   // The contents keep clear of the red line on every side.
   constexpr int left=28,right=292,wide=right-left,first_y=42;
@@ -154,24 +154,24 @@ public:
    slider(scroll,132,tr("Edge Scroll Speed","Slinkimo greitis"),std::to_string(s.scroll+1),s.scroll,6);
   }else if(tab_==2){
    slider(music,50,tr("Music","Muzika"),std::to_string(s.music)+"%",s.music/10,10);
-   slider(effects,108,tr("Sound Effects","Efektai"),std::to_string(s.effects)+"%",s.effects/10,10);
-   for(int y:{83,141}){p.line(tr("off","išjungta"),left,y,ink::light,-1,0,1,TextLine::small);p.line(tr("max","garsiausiai"),right,y,ink::light,1,0,1,TextLine::small);}
+   slider(effects,108,tr("Sound Effects","Garso efektai"),std::to_string(s.effects)+"%",s.effects/10,10);
+   for(int y:{83,141}){p.line(tr("off","išjungta"),left,y,ink::light,-1,0,1,TextLine::small);p.line(tr("max","didžiausia"),right,y,ink::light,1,0,1,TextLine::small);}
   }else if(tab_==3){
    field(frame_rate,48,tr("Frame Rate","Kadrai"),{"Auto","60 FPS","30 FPS"},int(s.frame_rate));
-   check(portraits,84,tr("Unit portraits","Dalinių portretai"),s.portraits);
+   check(portraits,84,tr("Unit portraits","Vienetų portretai"),s.portraits);
    check(fast_cpu,110,tr("New 3DS full speed (804 MHz)","New 3DS visas greitis (804 MHz)"),s.fast_cpu && new_3ds,new_3ds);
    p.line(tr("3D slider zooms the battlefield.","3D slankiklis keičia mastelį."),left,144,ink::light,-1,0,1,TextLine::small);
   }else{
    field(language,46,tr("Language","Kalba"),{"English","Lietuvių"},int(s.language));
    p.line(tr("Name","Vardas"),left,78,ink::text);
    p.add(name,Widget::field,{right-142,74,142,22},"",s.name);
-   check(auto_replay,104,tr("Auto-save replays","Įrašyti pakartojimus"),s.auto_replay);
+   check(auto_replay,104,tr("Auto-save replays","Automatiškai saugoti įrašus"),s.auto_replay);
    if(in_game){
     p.add(cheat,Widget::field,{left,134,126,24},"",tr("Cheat code...","Kodas..."));
     p.add(developer,Widget::field,{right-126,134,126,24},"",tr("Developer...","Kūrėjui..."));
    }
   }
-  p.buttons({{defaults,tr("Default","Pradiniai")},{ok,tr("OK","Gerai")},{cancel,tr("Cancel (B)","Atšaukti (B)")}});
+  p.buttons({{defaults,tr("Default","Numatyti")},{ok,tr("OK","Gerai")},{cancel,tr("Cancel (B)","Atšaukti (B)")}});
   return p;
  }
  Result act(Settings& s,MenuAction a){

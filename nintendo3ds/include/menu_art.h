@@ -1,6 +1,7 @@
 #pragma once
 #include "lz11.h"
 #include "menu_page.h"
+#include "lithuanian.h"
 #include <3ds.h>
 #include <citro2d.h>
 #include <algorithm>
@@ -55,7 +56,7 @@ class MenuArt {
   #include "../art/menu-font.h"
   unsigned c=*p++;
   if(c>=192 && c<224 && (*p&192)==128)c=((c&31)<<6)|(*p++&63);
-  else if(c>=224)while((*p&192)==128)++p;
+  else if(c>=224 && (*p&192)==128 && (p[1]&192)==128){c=((c&15)<<12)|((p[0]&63)<<6)|(p[1]&63);p+=2;}
   if(c>=32 && c<127)return int(c)-32;
   for(int i=0;extra[i];++i)if(extra[i]==c)return 95+i;
   return -1;
@@ -121,7 +122,9 @@ public:
   draw(Layer::control,left,top,{30,0,60,32},middle/60.f);
   draw(Layer::control,left+r.w+8-120,top,{90,0,30,32});
  }
- static int width(const char* str,bool large=true){
+ static int width(const char* str,bool large=true){return span(pc::lang::shown(str),large);}
+ // Text that is already in the chosen language.
+ static int span(const char* str,bool large){
   auto p=reinterpret_cast<const unsigned char*>(str);
   int w=0;
   while(*p){const int id=decode(p);if(id<0)return -1;w+=advance(large,id);}
@@ -129,7 +132,8 @@ public:
  }
  // Orbitron, as on the Mac. Returns false when the text has other glyphs.
  bool type(const char* str,int x,int y,unsigned color,bool large=true,unsigned first=0,int tight=0){
-  if(width(str,large)<0)return false;
+  str=pc::lang::shown(str);
+  if(span(str,large)<0)return false;
   if(!font_.data){
    if(!C3D_TexInit(&font_,256,256,GPU_A8))return false;
    std::memcpy(font_.data,menu_font_pixels,256*256);
@@ -154,7 +158,9 @@ public:
   if(large && w>r.w){large=false;w=width(str,false);}
   // Letters move one pixel closer rather than cross the edge of a tab.
   int tight=0;
-  if(!large && w>r.w-6){tight=1;w-=int(std::strlen(str))-1;}
+  int letters=-1;
+  for(auto p=pc::lang::shown(str);*p;++p)letters+=(*p&192)!=128;
+  while(!large && w>r.w-6 && tight<(w>r.w?2:1)){++tight;w-=letters;}
   return type(str,r.x+(r.w-w)/2,r.y+(r.h-16)/2-(large?0:1),color,large,first,tight);
  }
  void caption(UiRect r,const char* str,bool lit,bool enabled=true,bool large=true){

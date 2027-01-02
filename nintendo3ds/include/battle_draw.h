@@ -90,8 +90,8 @@ inline void draw_labels(const std::vector<Tactics::Mark>& marks,float cx,float c
   fill(x-w/2-3,y,w+6,12,ink::rgb(0x030712,173));ui_text(text,m.text.c_str(),x,y,.4f,m.color,true);
  }
 }
-inline void shadow_text(C2D_TextBuf text,const char* s,float x,float y,float size,unsigned color){
- ui_text(text,s,x+1,y+1,size,ink::rgb(0));ui_text(text,s,x,y,size,color);
+inline void shadow_text(C2D_TextBuf text,const char* s,float x,float y,float size,unsigned color,bool raw=false){
+ ui_text(text,s,x+1,y+1,size,ink::rgb(0),false,raw);ui_text(text,s,x,y,size,color,false,raw);
 }
 // The black box with a red edge that explains a command.
 inline void draw_tip(const Tactics::Tip& tip,Graphics& graphics,const Engine& engine,C2D_TextBuf text,int bottom){
@@ -194,7 +194,9 @@ struct RadioView {
   if(!words.empty() && id==serial)return;
   serial=id;since=now;
   // "Raynor\nLet's go": the name and the first words share a line.
-  std::string line=value;
+  std::string line=lang::say(value);
+  if(lang::current() && !value.compare(0,14,"TIP\nCircle Pad"))
+   line="PATARIMAS\nCircle Pad judina žymeklį. A pasirenka arba įsako, B atšaukia. SELECT pasirenka vienetus ekrane, R+X – armiją, R+Y – darbininkus.";
   const auto name=line.find('\n');
   if(name!=std::string::npos && name && name<=32){
    auto body=line.find_first_not_of(" \n",name);
@@ -202,7 +204,7 @@ struct RadioView {
    line=label+": "+(body==std::string::npos?std::string():line.substr(body));
   }
   std::replace(line.begin(),line.end(),'\n',' ');
-  words.wrap(line,float(392-left(face)),[](const char* s){return ui_width(text_scratch(),s,size);});
+  words.wrap(line,float(392-left(face)),[](const char* s){return ui_width(text_scratch(),s,size,true);});
   duration=face?std::max(1.2f,frames*.042f):0;  // Tips are read, not heard.
  }
  void clear(){words.clear();}
@@ -217,7 +219,7 @@ struct RadioView {
    const float at=y+(i-scroll)*step;
    if(at<=y-step || (duration>0 && at>=y+rows*step))continue;
    const auto line=words.visible(i,count);
-   if(!line.empty())shadow_text(text,line.c_str(),x,at,size,ink::rgb(0xffffff));
+   if(!line.empty())shadow_text(text,line.c_str(),x,at,size,ink::rgb(0xffffff),true);
   }
   if(scroll>0)clip_off();
  }

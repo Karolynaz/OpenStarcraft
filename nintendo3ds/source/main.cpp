@@ -44,7 +44,7 @@ constexpr const char* replays_folder="sdmc:/3ds/openbw/replays/";
 bool ask(const char* hint,std::string& value,unsigned limit){
  SwkbdState keyboard;char text[128]{};
  swkbdInit(&keyboard,SWKBD_TYPE_NORMAL,2,int(std::min(limit,unsigned(sizeof text-1)/3)));
- swkbdSetHintText(&keyboard,hint);swkbdSetInitialText(&keyboard,value.c_str());
+ swkbdSetHintText(&keyboard,pc::lang::shown(hint));swkbdSetInitialText(&keyboard,value.c_str());
  swkbdSetValidation(&keyboard,SWKBD_ANYTHING,0,0);
  const bool ok=swkbdInputText(&keyboard,text,sizeof text)==SWKBD_BUTTON_CONFIRM;
  C2D_Prepare();
@@ -204,6 +204,7 @@ int main() {
         while(aptMainLoop()){
             hidScanInput();const u32 down=hidKeysDown();circlePosition stick{};hidCircleRead(&stick);
             const auto now=now_us();const float menu_dt=std::min<u64>(now-last,50000)/1000000.f;last=now;
+            pc::lang::current()=int(options.language);
             if(!art_ok){
                 if(down&KEY_START)break;
                 C3D_FrameBegin(C3D_FRAME_SYNCDRAW);C2D_TextBufClear(text_buf);
@@ -251,10 +252,10 @@ int main() {
                 front.entry=port3ds::Frontend::Entry::none;last=now_us();
             }
             if(front.dialog==Dialog::briefing && !front.briefing_paginated){
-                if(auto measure=C2D_TextBufNew(160)){front.paginate_briefing([&](const char* line){return port3ds::ui_width(measure,line,port3ds::Frontend::briefing_font);},port3ds::Frontend::briefing_width,port3ds::Frontend::briefing_rows);C2D_TextBufDelete(measure);}
+                if(auto measure=C2D_TextBufNew(160)){front.paginate_briefing([&](const char* line){return port3ds::ui_width(measure,line,port3ds::Frontend::briefing_font,true);},port3ds::Frontend::briefing_width,port3ds::Frontend::briefing_rows);C2D_TextBufDelete(measure);}
             }
             if(front.dialog==Dialog::story && front.story_text.empty()){
-                if(auto measure=C2D_TextBufNew(160)){front.layout_story([&](const char* line){return port3ds::ui_width(measure,line,port3ds::Frontend::story_font);},port3ds::Frontend::story_width);C2D_TextBufDelete(measure);}
+                if(auto measure=C2D_TextBufNew(160)){front.layout_story([&](const char* line){return port3ds::ui_width(measure,line,port3ds::Frontend::story_font,true);},port3ds::Frontend::story_width);C2D_TextBufDelete(measure);}
             }
             const std::string wanted_animation=front.rich_briefing && front.presentation()?(front.dialog==Dialog::story?"":std::string(root)+"campaign/"+port3ds::campaign::missions[front.mission].key+"-animations.bin"):std::string(root)+"ui/animations.bin";
             if(animation_path!=wanted_animation){animation.clear();animation_path=wanted_animation;if(!animation_path.empty() && !animation.load(animation_path.c_str())){std::snprintf(front.error,sizeof front.error,"Install the updated briefing animation package.");front.dialog=Dialog::error;front.play=false;}}
@@ -414,7 +415,7 @@ int main() {
         bool audio_paused_last=true;
         u64 last_log_flush_us=0;
         const char* action = "Loading player vs AI...";
-        C2D_Text message{};
+        std::string message[2];
         bool minimap_terrain=true,alliances_only=false;int map_button=-1;
         port3ds::CachedHudText clock_text,replay_title,replay_action,replay_exit;
         C2D_Text resource_values[3]{};
@@ -712,6 +713,7 @@ int main() {
                 menu=Menu::none;
             };
             auto apply_options=[&]{
+                pc::lang::current()=int(options.language);
                 sound.set_volume(options.music,options.effects);osSetSpeedupEnable(options.fast_cpu);
                 render_interval=options.frame_rate==2?2:1;calm_seconds=busy_seconds=0;next_text=0;
                 tactics.apply(options.gameplay);front.save();rows_revision=~u64(0);
@@ -1231,11 +1233,9 @@ int main() {
             if(dim_before>0 && dim<=0)redraw.reset();
             if(!tip.empty() && card_touch<0 && sample_time>=tip_until){tip={};redraw.reset();}
             if (sample_time >= next_text || down) {
-                char error[220];
                 C2D_TextBufClear(text_buf);
                 if(menu==Menu::catalogue)choice=std::min(choice,option_count?option_count-1:0u);
-                std::snprintf(error, sizeof error, "%s\n%.100s", action, !engine.ready()?engine.error():!sound_stats.ready ? sound.error() : graphics.ready() ? engine.error() : graphics.error());
-                C2D_TextParse(&message, text_buf, error); C2D_TextOptimize(&message);
+                message[0]=action;message[1]=!engine.ready()?engine.error():!sound_stats.ready ? sound.error() : graphics.ready() ? engine.error() : graphics.error();
                 char values[3][32];
                 std::snprintf(values[0],sizeof values[0],"%d",state.minerals);
                 std::snprintf(values[1],sizeof values[1],"%d",state.gas);
@@ -1404,7 +1404,7 @@ int main() {
                     port3ds::ui_text(hud_buf,note,200,185,.46f,port3ds::ink::rgb(0xf0d050),true);
                 }
             }
-            if(pending_load || !engine.ready())C2D_DrawText(&message,C2D_WithColor|C2D_WordWrap,8,204,0,.46f,.46f,white,384.f);
+            if(pending_load || !engine.ready())for(int i=0;i<2;++i)port3ds::ui_limited(hud_buf,message[i].c_str(),8,204+14*i,.46f,384,1,white);
             auto cursor=engine.cursor_kind(controls.world_x(),controls.world_y(),attacking);
             if(menu!=Menu::none)cursor=port3ds::CursorKind::arrow;
             else if(placing){const auto site=get_placement(placing_code&65535,controls.world_x(),controls.world_y());cursor=site.valid?port3ds::CursorKind::target:port3ds::CursorKind::target_enemy;}

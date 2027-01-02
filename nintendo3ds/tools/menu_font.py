@@ -1,5 +1,6 @@
 """Pack the Mac Orbitron face as a native-resolution 3DS A8 texture (Pillow).
 
+Orbitron has no Lithuanian letters, so their marks are set pixel by pixel.
 Two sizes share one 256x256 page: 10 px for tabs and small captions, 12 px for
 buttons and headings. The weight matches the stroke that the Mac menus add.
 """
@@ -7,7 +8,26 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 root = Path(__file__).resolve().parents[1]
-chars = ''.join(map(chr, range(32, 127))) + 'ĄČĘĖĮŠŲŪŽąčęėįšųūž'
+chars = ''.join(map(chr, range(32, 127))) + 'ĄČĘĖĮŠŲŪŽąčęėįšųūž„“–…'
+plain = dict(zip('ĄČĘĖĮŠŲŪŽąčęėįšųūž', 'ACEEISUUZaceeisuuz')) | {'„': '"', '“': '"', '–': '-'}
+
+def mark(cell, c):
+    """Caron, macron, dot and ogonek around the ink of the plain letter."""
+    left, top, right, bottom = cell.point(lambda v: 255*(v > 90)).getbbox()
+    mid, put = (left + right - 1)/2, cell.putpixel
+    if c in 'ČŠŽčšž':
+        x = round(mid)
+        for px, py in ((x-1, top-3), (x+1, top-3), (x, top-2)):
+            put((px, py), 255)
+    elif c in 'Ūū':
+        for px in range(round(mid-1.5), round(mid+1.5)+1):
+            put((px, top-2), 255)
+    elif c in 'Ėė':
+        for px in (int(mid), int(mid)+1):
+            put((px, top-2), 255)
+    elif c in 'ĄĘĮŲąęįų':
+        x = min(right-1, 14)
+        put((x-1, bottom), 255); put((x-1, bottom+1), 255); put((x, bottom+1), 255)
 atlas = Image.new('L', (256, 256))
 pen = ImageDraw.Draw(atlas)
 widths = []
@@ -17,9 +37,11 @@ for page, (size, weight, base) in enumerate(((10, 560, 11), (12, 620, 12))):
     row = []
     for i, c in enumerate(chars):
         cell = Image.new('L', (16, 16))
-        ImageDraw.Draw(cell).text((1, base), c, font=font, fill=255, anchor='ls')
+        ImageDraw.Draw(cell).text((1, base), plain.get(c, c), font=font, fill=255, anchor='ls')
+        if c in plain:
+            mark(cell, c)
         atlas.paste(cell, (16*(i % 16), 128*page + 16*(i//16)))
-        row.append(round(font.getlength(c)))
+        row.append(round(font.getlength(plain.get(c, c))))
     widths.append(row)
 pixels = bytearray(256*256)
 for y in range(256):

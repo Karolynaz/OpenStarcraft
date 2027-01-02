@@ -18,7 +18,7 @@ class MissionObjectivesPanel {
     if(at==value.size())break;
     size_t end=at,space=at;
     while(end<value.size() && value[end]!='\n' && value[end]!='\r' && end-at<240){
-     if(ui_width(text_scratch(),value.substr(at,end-at+1).c_str(),size_)>328)break;
+     if(ui_width(text_scratch(),value.substr(at,end-at+1).c_str(),size_,true)>328)break;
      if(value[end]==' ')space=end;
      ++end;
     }
@@ -31,13 +31,14 @@ class MissionObjectivesPanel {
   }
  }
 public:
- void draw(const std::string& value,C2D_TextBuf text,int shift){
+ void draw(const std::string& english,C2D_TextBuf text,int shift){
+  const std::string value=lang::say(english);
   menu_art().draw(Layer::objectives,0,-shift);
   C2D_ViewTranslate(0,-shift);
   menu_art().label({36,21,328,18},"Mission Objectives",ink::heading);
   if(value_!=value)layout(value);
   for(unsigned i=0;i<lines_.size();++i)
-   ui_text(text,lines_[i].c_str(),36,50+30.f*size_*i,size_,ink::text);
+   ui_line(text,lines_[i].c_str(),36,50+30.f*size_*i,size_,ink::text);
   C2D_ViewReset();
  }
 };

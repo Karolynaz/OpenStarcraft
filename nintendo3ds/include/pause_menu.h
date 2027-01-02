@@ -63,7 +63,7 @@ struct PauseMenu {
   switch(page){
   case Page::system:{
    p.title=tr("Game Menu","Žaidimo meniu");
-   std::vector<std::pair<int,std::string>> list={{save,tr("Save Game","Įrašyti")},{load,tr("Load Game","Įkelti")},{options_row,tr("Options","Nustatymai")}};
+   std::vector<std::pair<int,std::string>> list={{save,tr("Save Game","Išsaugoti")},{load,tr("Load Game","Įkelti")},{options_row,tr("Options","Nustatymai")}};
    if(!c.players.empty())list.push_back({alliances_row,tr("Alliances","Sąjungos")});
    list.push_back({end_mission,tr("End Mission","Baigti misiją")});
    list.push_back({resume,tr("Return (B)","Grįžti (B)")});
@@ -73,7 +73,7 @@ struct PauseMenu {
   }
   case Page::mission:
    p.title=tr("End Mission","Baigti misiją");
-   stack(p,{{restart,tr("Restart Mission","Iš naujo")},{give_up,tr("Surrender","Pasiduoti")},{leave,tr("Exit to Title","Į pradžią")},{previous,tr("Previous (B)","Atgal (B)")}});
+   stack(p,{{restart,tr("Restart Mission","Kartoti misiją")},{give_up,tr("Surrender","Pasiduoti")},{leave,tr("Exit to Title","Į pradžią")},{previous,tr("Previous (B)","Atgal (B)")}});
    for(auto& w:p.items)w.active=w.id==leave;
    break;
   case Page::surrender:
@@ -82,7 +82,7 @@ struct PauseMenu {
    p.add(previous,Widget::control,{74,140,172,26},tr("Cancel (B)","Atšaukti (B)")).active=true;
    break;
   case Page::leaving: // The battle is lost unless it has been saved.
-   p.panel=Layer::end;p.title=tr("Exit to Title?","Išeiti į pradžią?");p.title_y=64;
+   p.panel=Layer::end;p.title=tr("Exit to Title?","Grįžti į pradžią?");p.title_y=64;
    p.add(leave_now,Widget::control,{74,104,172,26},tr("Exit","Išeiti"));
    p.add(previous,Widget::control,{74,140,172,26},tr("Cancel (B)","Atšaukti (B)")).active=true;
    break;

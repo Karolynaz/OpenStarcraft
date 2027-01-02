@@ -47,8 +47,9 @@ inline void draw_selection_info(const SelectionInfo& info,Graphics& graphics,con
  const int wire=info.max_shields?147:151;
  if(!graphics.ui_image(engine.unit_wireframe(info.type,info.hp,info.max_hp,info.shields),10,wire,1,engine))graphics.ui_image(engine.command_icon(info.type),24,wire+15,1,engine);
  if(info.max_shields)fraction(info.shields,info.max_shields,210,'B');
- if(info.max_hp)fraction(info.hp,info.max_hp,info.max_shields?221:218,'G');
- panel_text(art,info.name,left,156,'Y',room);
+ // Minerals and geysers have no life to show, and no name in the catalogues.
+ if(info.max_hp && !info.resource)fraction(info.hp,info.max_hp,info.max_shields?221:218,'G');
+ panel_text(art,info.resource?(info.minerals?"Mineral Field":"Vespene Geyser"):info.name,left,156,'Y',room);
  const bool working=info.work!=WorkKind::none;
  // A Carrier keeps its count in view while it builds another Interceptor.
  if(working)std::snprintf(text,sizeof text,"%s",info.work==WorkKind::training?"Training":info.work==WorkKind::research?"Researching":info.work==WorkKind::upgrade?"Upgrading":info.work==WorkKind::morph?"Morphing":info.work==WorkKind::addon?"Building add-on":"Under Construction");

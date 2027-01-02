@@ -184,7 +184,7 @@ struct App {
 		CGDataProviderRelease(provider);
 		CFRelease(data);
 		assets.hotkeys_mac.read(user_dir);
-		lang::load_spoken(root + "/campaign/lithuanian.txt");
+		lang::spoken().path = root + "/campaign/lithuanian.txt";
 		load_settings();
 		load_progress();
 		scan_maps();

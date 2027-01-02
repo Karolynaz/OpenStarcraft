@@ -1,19 +1,24 @@
 #pragma once
 #include "menu_page.h"
+#include "letters.h"
 #include <citro2d.h>
 #include <array>
 #include <cstring>
 #include <string>
 namespace port3ds {
-inline void ui_text(C2D_TextBuf buf,const char* text,float x,float y,float size,unsigned color,bool center=false){C2D_Text t;C2D_TextParse(&t,buf,text);C2D_TextOptimize(&t);if(center){float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);x-=w/2;}C2D_DrawText(&t,C2D_WithColor,x,y,0,size,size,color);}
+inline void ui_text(C2D_TextBuf buf,const char* text,float x,float y,float size,unsigned color,bool center=false,bool raw=false){
+ UiString t;t.parse(buf,text,raw);if(center)x-=t.width(size)/2;t.draw(x,y,size,color);
+}
+// A piece of a text that was translated as a whole.
+inline void ui_line(C2D_TextBuf buf,const char* text,float x,float y,float size,unsigned color){ui_text(buf,text,x,y,size,color,false,true);}
 inline void ui_centered(C2D_TextBuf buf,const char* value,UiRect r,float size,unsigned color){
- C2D_Text t;C2D_TextParse(&t,buf,value);C2D_TextOptimize(&t);float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);
- C2D_DrawText(&t,C2D_WithColor,r.x+(r.w-w)/2,r.y+(r.h-h)/2+1.5f,0,size,size,color);
+ UiString t;t.parse(buf,value);float h=0;const float w=t.width(size,&h);
+ t.draw(r.x+(r.w-w)/2,r.y+(r.h-h)/2+1.5f,size,color);
 }
 inline void ui_border(UiRect r,unsigned color){C2D_DrawLine(r.x,r.y,color,r.x+r.w,r.y,color,1,0);C2D_DrawLine(r.x,r.y+r.h,color,r.x+r.w,r.y+r.h,color,1,0);C2D_DrawLine(r.x,r.y,color,r.x,r.y+r.h,color,1,0);C2D_DrawLine(r.x+r.w,r.y,color,r.x+r.w,r.y+r.h,color,1,0);}
 inline C2D_TextBuf text_scratch(){static C2D_TextBuf buf=C2D_TextBufNew(256);return buf;}
 // Fit readable text by ellipsis/line limits, keeping the font size fixed.
-inline float ui_width(C2D_TextBuf buf,const char* value,float size){C2D_TextBufClear(buf);C2D_Text t;C2D_TextParse(&t,buf,value);float w,h;C2D_TextGetDimensions(&t,size,size,&w,&h);return w;}
+inline float ui_width(C2D_TextBuf buf,const char* value,float size,bool raw=false){C2D_TextBufClear(buf);UiString t;t.parse(buf,value,raw);return t.width(size);}
 inline bool ui_fits(const char* value,float size,float width){return ui_width(text_scratch(),value,size)<=width;}
 // Measure each word once. Split an overlong word on the first line and
 // reserve room for the ellipsis on the final line.
@@ -32,7 +37,7 @@ void ui_wrap(C2D_TextBuf measure,const char* value,float size,float width,unsign
    while(value[length] && value[length]!=' ' && value[length]!='\n' &&
          value[length]!='\r' && length<150){word[length]=value[length];++length;}
    if(!length){++value;continue;}
-   const float word_width=ui_width(measure,word,size);
+   const float word_width=ui_width(measure,word,size,true);
    if(used && (used_width+space+word_width>width || used+length>=150))break;
    if(used){line[used++]=' ';used_width+=space;}
    if(word_width>width){
@@ -40,7 +45,7 @@ void ui_wrap(C2D_TextBuf measure,const char* value,float size,float width,unsign
     while(lo<hi){
      unsigned mid=(lo+hi+1)/2;
      const char saved=word[mid];word[mid]=0;
-     const bool fits=ui_width(measure,word,size)<=width;
+     const bool fits=ui_width(measure,word,size,true)<=width;
      word[mid]=saved;
      if(fits)lo=mid;else hi=mid-1;
     }
@@ -54,7 +59,7 @@ void ui_wrap(C2D_TextBuf measure,const char* value,float size,float width,unsign
   if(row+1==lines && *value){
    do{
     std::memcpy(line+used,"...",4);
-    if(ui_width(measure,line,size)<=width || !used)break;
+    if(ui_width(measure,line,size,true)<=width || !used)break;
     --used;
    }while(true);
   }
@@ -62,16 +67,17 @@ void ui_wrap(C2D_TextBuf measure,const char* value,float size,float width,unsign
  }
 }
 inline void ui_limited(C2D_TextBuf buf,const char* value,float x,float y,float size,float width,unsigned lines,unsigned color){
- ui_wrap(text_scratch(),value,size,width,lines,[&](const char* line,unsigned row){
-  ui_text(buf,line,x,y+row*size*30,size,color);
+ const std::string whole=lang::shown(value);
+ ui_wrap(text_scratch(),whole.c_str(),size,width,lines,[&](const char* line,unsigned row){
+  ui_line(buf,line,x,y+row*size*30,size,color);
  });
 }
 
 class CachedHudText {
  C2D_TextBuf buffer_=nullptr,measure_=nullptr;
- std::array<C2D_Text,6> lines_{};
+ std::array<UiString,6> lines_{};
  unsigned count_=0;
- std::string previous_;
+ std::string previous_;int language_=0;
 public:
  ~CachedHudText(){if(buffer_)C2D_TextBufDelete(buffer_);if(measure_)C2D_TextBufDelete(measure_);}
  void draw(const char* value,float x,float y,float size,unsigned color,bool centered=false,float width=0){
@@ -79,21 +85,21 @@ public:
   if(!buffer_)return;
   if(width && !measure_)measure_=C2D_TextBufNew(160);
   if(width && !measure_)return;
-  if(previous_!=value){
-   previous_=value;
+  if(previous_!=value || language_!=lang::current()){
+   previous_=value;language_=lang::current();
    count_=0;
    C2D_TextBufClear(buffer_);
    auto parse=[&](const char* line,unsigned){
-    C2D_TextParse(&lines_[count_],buffer_,line);
-    C2D_TextOptimize(&lines_[count_++]);
+    lines_[count_++].parse(buffer_,line,true);
    };
-   if(width)ui_wrap(measure_,value,size,width,lines_.size(),parse);
-   else parse(value,0);
+   const std::string whole=lang::shown(value);
+   if(width)ui_wrap(measure_,whole.c_str(),size,width,lines_.size(),parse);
+   else parse(whole.c_str(),0);
   }
   for(unsigned i=0;i<count_;++i){
    float w=0,h=0;
-   if(centered)C2D_TextGetDimensions(&lines_[i],size,size,&w,&h);
-   C2D_DrawText(&lines_[i],C2D_WithColor,x-w/2,y+i*size*30-h/2,0,size,size,color);
+   if(centered)w=lines_[i].width(size,&h);
+   lines_[i].draw(x-w/2,y+i*size*30-h/2,size,color);
   }
  }
 };

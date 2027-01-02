@@ -94,7 +94,7 @@ Finishing the match removes it. Switching to another window pauses the battle.
 **Options → Profile → Language** switches the whole interface, the stories, the
 briefings and everything the characters say between English and Lithuanian. The
 voices stay English, and so do the names of units, buildings and technologies.
-Interface texts are in `source/lithuanian.h`. The campaign texts are in
+Interface texts are in `nintendo3ds/include/lithuanian.h`, shared with the 3DS. The campaign texts are in
 `campaign/lithuanian.txt` in the data folder, which is not part of the
 repository; without that file those texts stay English.
 

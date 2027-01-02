@@ -16,8 +16,10 @@
 #include "settings.h"
 #include "save_menu.h"
 #include "speech_text.h"
+#include "lithuanian.h"
 #include "../art/orbit.h"
 namespace port3ds {
+namespace lang=pc::lang;
 // Windows of tools/menu_layers.py; drawing and touch share these rectangles.
 struct BriefingLayout {
  static UiRect face(unsigned slot){const UiRect slots[]={{25,144,73,67},{39,20,73,67},{134,20,73,67},{222,41,73,67}};return slots[std::min(slot,3u)];}
@@ -469,9 +471,13 @@ struct Frontend {
     if(!file){std::snprintf(error,sizeof error,"Mission data for \"%s\" (%s) is missing. Prepare the campaign package again.",campaign::missions[mission].title,campaign::missions[mission].key);dialog=Dialog::error;return;}
     std::string page;for(unsigned n=0;n<16384;++n){int c=std::fgetc(file);if(c==EOF){if(!page.empty())briefing.push_back(page);break;}if(c=='\f'){briefing.push_back(page);page.clear();}else if(c=='\r'){}else if(c>=32 || c=='\n')page+=char(c);}std::fclose(file);
     if(briefing.empty()){std::snprintf(error,sizeof error,"Campaign briefing is empty.");dialog=Dialog::error;return;}
+    lang::spoken().path=campaign_folder()+"lithuanian.txt";
+    for(auto& p:briefing)p=lang::say(p);
     briefing_voices.assign(briefing.size(),0);if(FILE* voices=std::fopen((path+"-audio").c_str(),"r")){for(auto& id:briefing_voices){unsigned value=0;if(std::fscanf(voices,"%u",&value)!=1)break;if(value>=1200 && value<2300)id=value;}std::fclose(voices);}
     const auto stem=campaign_folder()+campaign::missions[mission].key;
-    story=read_text(stem+".intro");location=read_text(stem+".location");
+    story=lang::say(read_text(stem+".intro"));location.clear();
+    {const auto place=read_text(stem+".location");
+     for(std::size_t at=0;at<place.size();){const auto end=std::min(place.find('\n',at),place.size());location+=(at?"\n":"")+lang::say(place.substr(at,end-at));at=end+1;}}
     if(!story.empty()){if(FILE* meta=std::fopen((stem+".brief-info").c_str(),"r")){
       std::vector<std::string> spoken;std::vector<unsigned> voices;bool valid=true;FILE* cast_file=std::fopen((stem+".brief-cast").c_str(),"r");
       for(unsigned i=0;i<briefing.size();++i){unsigned type,portrait,ms;if(std::fscanf(meta,"%u%u%u",&type,&portrait,&ms)!=3){valid=false;break;}
@@ -485,6 +491,11 @@ struct Frontend {
     dialog=rich_briefing?Dialog::story:Dialog::briefing;
  }
 
+ std::vector<std::string> team_names()const{
+  std::vector<std::string> names;
+  for(int i=1;i<=8;++i)names.push_back(tr("Team ","Kom. ")+std::to_string(i));
+  return names;
+ }
  // ---- What each window contains -------------------------------------------
  MenuPage build()const{
   const int key=int(dialog)+1;
@@ -571,14 +582,14 @@ struct Frontend {
   p.panel=Layer::lobby;p.title="Lobby";p.title_x=54;p.title_y=5;
   p.buttons({{start,"Start"},{lobby_back,"Back (B)"}});
   if(setup.game_type==2){
-   p.add_tabs({"Players","Rules","Teams"},106,-1);for(auto& w:p.items)if(w.kind==Widget::tab)w.enabled=false;
+   p.add_tabs({"Players","Rules",tr("Teams","Pusės")},106,-1);for(auto& w:p.items)if(w.kind==Widget::tab)w.enabled=false;
    p.tabs=0;
    p.line("Use Map Settings",160,56,ink::heading,0,0,1,TextLine::title);
    p.line(preview.title,160,84,ink::hot,0,264);
    p.line("This scenario controls players, races, teams and AI.",32,112,ink::light,-1,256,3);
    return;
   }
-  p.add_tabs({"Players","Rules","Teams"},106,lobby_tab);
+  p.add_tabs({"Players","Rules",tr("Teams","Pusės")},106,lobby_tab);
   auto field=[&](int id,UiRect r,std::vector<std::string> names,int level){
    auto& w=p.add(id,Widget::field,r,"",names.at(unsigned(level)));w.names=std::move(names);w.level=level;
    w.active=id==lobby_race || (lobby_tab==2 && id==(setup.game_type?lobby_color:lobby_team)); // Where the highlight starts.
@@ -605,7 +616,7 @@ struct Frontend {
    }else if(closed)p.line("Off",124,y+(h-13)/2,ink::light,-1,0,1,TextLine::small);
    else{
     if(setup.game_type)p.line("Solo",124,y+(h-13)/2,ink::light,-1,0,1,TextLine::small);
-    else field(lobby_team+int(i),{120,y,90,h},{"Team 1","Team 2","Team 3","Team 4","Team 5","Team 6","Team 7","Team 8"},int(setup.teams[i]));
+    else field(lobby_team+int(i),{120,y,90,h},team_names(),int(setup.teams[i]));
     field(lobby_color+int(i),{214,y,80,h},{"Red","Blue","Teal","Purple","Orange","Brown","White","Yellow"},int(setup.colors[i]));
    }
   }

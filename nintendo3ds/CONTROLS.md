@@ -125,6 +125,13 @@ excludes bases. Game Menu contains Save, Load, End, Options and Return (B).
 Options contains test scenarios, auto-camera, CSV, reload and exit. CSV drains
 on exit. Both screens dim while the game is paused.
 
+## Language
+
+Options -> Profile -> Language switches menus, tooltips, stories, briefings and
+everything the characters say between English and Lithuanian. Voices, units,
+buildings and technologies stay English. The campaign texts are read from
+`3ds/openbw/campaign/lithuanian.txt`; without that file they stay English.
+
 ## Saves and replays
 
 START -> Save Game shows ten numbered places; unused ones are grey. A or Save
